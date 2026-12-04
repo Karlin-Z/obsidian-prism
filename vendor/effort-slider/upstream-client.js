@@ -489,7 +489,7 @@ if (!tp && idx <= first) return lo;
 if (isClaude && n === 3 && idx === 1) return "#a78bfa";
 return mixHex(lo, hi, clamp01((idx - first) / Math.max(1, n - 1 - first)));
 }
-var SLIDER_CSS = "@keyframes ces-sweep{0%{transform:translateX(100%)}100%{transform:translateX(-100%)}}@keyframes ces-star-sweep{0%{transform:translate3d(0,0,0);opacity:0}6%,94%{opacity:1}100%{transform:translate3d(-100%,0,0);opacity:0}}.ces-inline,.ces-root,.ces-track,.ces-ag-section,.ces-ag-effort-row{box-sizing:border-box}.ces-inline,.ces-root,.ces-ag-section{user-select:none!important;-webkit-user-select:none!important;-webkit-tap-highlight-color:transparent!important}.ces-inline{width:100%;padding-top:6px}.ces-root{position:relative;width:100%;outline:none!important;box-shadow:none!important}.ces-track{position:relative;width:100%;height:28px;border-radius:999px;background:rgba(128,128,145,.18);box-shadow:inset 0 1px 2px rgba(0,0,0,.24),inset 0 0 0 1px rgba(255,255,255,.06);cursor:pointer;touch-action:none;transition:opacity .15s,box-shadow .2s}.ces-root[data-energy='1'] .ces-track{box-shadow:0 0 calc(var(--ces-energy,0) * 16px) rgba(168,85,247,.5),inset 0 1px 2px rgba(0,0,0,.24)}.ces-root[data-energy='0'] .ces-star,.ces-root[data-energy='0'] .ces-energy__sweep{animation-play-state:paused}.ces-track.is-locked{opacity:.45;cursor:not-allowed;filter:saturate(.25)}.ces-fill,.ces-energy,.ces-stars{position:absolute;top:0;left:0;bottom:0;width:var(--ces-fill,14px);border-radius:14px 0 0 14px;pointer-events:none}.ces-fill{background:var(--ces-fill-bg,#4d93f8);overflow:hidden}.ces-energy{overflow:hidden;opacity:var(--ces-energy,0);transition:opacity .2s;background:linear-gradient(90deg,#3b1178,#6d28d9 30%,#9333ea 62%,#c084fc)}.ces-energy__sweep{position:absolute;inset:0;background:linear-gradient(100deg,transparent 18%,rgba(255,255,255,.3) 50%,transparent 82%);transform:translateX(100%);animation:ces-sweep 2.4s linear infinite;pointer-events:none}.ces-stars{opacity:var(--ces-star-opacity,0);transition:opacity .2s;overflow:hidden}.ces-star{position:absolute;left:0;right:0;height:3px;margin-top:-1.5px;pointer-events:none;animation:ces-star-sweep linear infinite}.ces-star__dot{position:absolute;left:100%;top:0;width:3px;height:3px;margin-left:-1.5px;border-radius:50%;background:#f5f3ff;box-shadow:0 0 5px rgba(216,180,254,.95);opacity:var(--ces-b,1);transform:scale(var(--ces-b,1))}.ces-ticks{position:absolute;inset:0;pointer-events:none}.ces-tick{position:absolute;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;background:rgba(255,255,255,.28);pointer-events:none;transition:background-color .12s}.ces-tick.is-on{background:rgba(255,255,255,.65)}.ces-tick.is-dim{background:rgba(255,255,255,.28)}.ces-knob{position:absolute;top:50%;left:var(--ces-fill,14px);width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.34),0 0 0 .5px rgba(0,0,0,.06);pointer-events:none}.ces-root[data-ces-dragging='1'] .ces-knob{will-change:transform}.ces-root[data-theme='claude'] .ces-stars,.ces-root[data-theme='claude'] .ces-energy{display:none!important}.ces-root[data-theme='claude'] .ces-track{background:rgba(128,128,145,.16);box-shadow:inset 0 1px 2px rgba(0,0,0,.22),inset 0 0 0 1px rgba(255,255,255,.08)}.ces-root[data-theme='claude'][data-energy='1'] .ces-track{box-shadow:0 0 16px rgba(167,139,250,.45),inset 0 1px 2px rgba(0,0,0,.22)}.ces-root[data-theme='claude'] .ces-knob{width:24px;height:30px;margin:-15px 0 0 -12px;border-radius:7px;box-shadow:0 2px 6px rgba(0,0,0,.4),0 0 0 .5px rgba(0,0,0,.12);display:flex;align-items:center;justify-content:center}.ces-knob-notch{display:none;width:2px;height:10px;border-radius:999px;background:rgba(0,0,0,.28)}.ces-root[data-theme='claude'] .ces-knob-notch{display:block}.ces-claude-canvas{position:absolute;left:0;top:0;border-radius:14px 0 0 14px;display:none;pointer-events:none}.ces-root[data-theme='claude'][data-energy='1'] .ces-claude-canvas{display:block}@keyframes ces-claude-rise{0%{transform:translateY(20%) scale(.98);opacity:.15}60%{opacity:1}85%{transform:translateY(-2%) scale(1.01)}100%{transform:none;opacity:1}}.ces-ag-effort-value:is(.is-claude-changing,.ces-text-rise){animation:ces-claude-rise .24s cubic-bezier(.2,.85,.25,1)}html [data-ces-panel-shell='1'],html .agy-overlay[data-ag-cs-model-overlay='1']{width:min(368px,calc(100vw - 24px))!important;min-width:min(368px,calc(100vw - 24px))!important;max-width:min(368px,calc(100vw - 24px))!important;box-sizing:border-box!important}[data-testid='model-selector-panel'].ces-ag-panel-enhanced{width:min(368px,calc(100vw - 24px))!important;min-width:min(368px,calc(100vw - 24px))!important;max-width:min(368px,calc(100vw - 24px))!important;box-sizing:border-box!important;overflow-x:hidden!important;max-height:26rem!important}html [data-ces-panel-shell='1'] [data-testid='model-selector-panel'].ces-ag-panel-enhanced,html .agy-overlay[data-ag-cs-model-overlay='1'] [data-testid='model-selector-panel'].ces-ag-panel-enhanced{width:100%!important;min-width:0!important;max-width:100%!important}[data-testid='model-selector-panel'] [role='menuitem']{max-width:100%;min-width:0;box-sizing:border-box}[data-testid='model-selector-panel'] [role='menuitem']>:is(div,span):not(.shrink-0):not(.rounded-full):not([data-ces-has-icon='1']),[data-testid='model-selector-panel'] [role='menuitem'] [data-testid='model-selector-effort-group']{min-width:0;overflow:hidden;text-overflow:ellipsis}.ces-ag-section,.ces-ag-effort-row,.ces-track{outline:none!important}.ces-ag-section,.ces-ag-effort-row{display:flex;flex-direction:column;width:100%;max-width:100%;min-width:0}.ces-ag-section{flex-shrink:0;pointer-events:auto!important}.ces-ag-effort-row{padding:6px 8px 8px;border-radius:6px;transition:box-shadow .2s,background-color .2s}.ces-ag-effort-row:hover{background:rgba(128,128,145,.08)}.ces-ag-effort-row[data-ces-max='true'],[data-ces-effort-row='true'][data-ces-max='true']{box-shadow:inset 0 0 0 1px rgba(139,92,246,.42),0 0 14px -4px rgba(139,92,246,.45)!important;background:rgba(139,92,246,.06)}.ces-ag-effort-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:18px;padding:1px 2px;font-size:12px;line-height:16px;overflow-y:clip;overflow-clip-margin:10px}.ces-ag-effort-title{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;font-weight:500;opacity:.9}.ces-ag-effort-value{position:relative;z-index:1;display:inline-block;flex-shrink:0;white-space:nowrap;text-align:right;font-size:12px;font-weight:600;transition:color .15s}.ces-ag-effort-value::before,.ces-ag-effort-value::after{content:'';position:absolute;border-radius:999px;pointer-events:none;opacity:0;z-index:-1}.ces-ag-effort-value::before{inset:-4px -8px;background:radial-gradient(ellipse,rgba(255,255,255,.45),var(--ces-glow-color,rgba(192,132,252,.55)) 48%,transparent 76%)}.ces-ag-effort-value::after{top:50%;left:50%;width:74px;height:26px;transform:translate(-50%,-50%) scale(.6);background:radial-gradient(ellipse,var(--ces-glow-color,rgba(168,85,247,.85)),var(--ces-glow-color,rgba(168,85,247,.45)) 45%,transparent 75%);filter:blur(8px)}@keyframes ces-glow-flash{0%{opacity:.95;transform:translate(-50%,-50%) scale(.65)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.18)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.55)}}@keyframes ces-text-bloom{0%{opacity:.85;transform:scale(.92)}30%{opacity:1;transform:scale(1.12)}100%{opacity:0;transform:scale(1.24)}}.ces-ag-effort-value.is-glowing::before{animation:ces-text-bloom .4s cubic-bezier(.16,1,.3,1) forwards}.ces-ag-effort-value.is-glowing::after{animation:ces-glow-flash .4s cubic-bezier(.16,1,.3,1) forwards}@media (prefers-reduced-motion:reduce){:root:not([data-ag-cs-ignore-rm='1']) :is(.ces-panel-shaking,.ces-ag-effort-value.is-glowing,.ces-ag-effort-value.is-glowing::before,.ces-ag-effort-value.is-glowing::after,.ces-ag-effort-value.ces-text-rise,.ces-ag-effort-value.is-claude-changing){animation:none!important}}html[data-ces-slider-ready='1'] [data-ces-hide-panel='1'],html[data-ces-slider-ready='1'] [data-ag-cs-orch-l3='1']{display:none!important;visibility:hidden!important;pointer-events:none!important;opacity:0!important}html[data-ces-slider-ready='1'] :is([role='menuitem'][data-ces-effort-group-item='1'],[data-testid='orchestrator-picker-row'][aria-haspopup='menu'])>span.shrink-0:last-child,html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>svg:last-child:not(:first-child):not(.lucide-check),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>span[data-ces-has-icon='1']:last-child:not(:first-child),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>:is(div,span):last-child>svg:last-child:not(.lucide-check){display:none!important}html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>.group-hover\\:hidden,html[data-ces-slider-ready='1'] :is([data-ces-orch-row='1'],[data-testid='orchestrator-picker-row']) .group-hover\\:hidden,html[data-ces-slider-ready='1'] :is([role='menuitem'][data-ces-effort-group-item='1'],[data-ces-orch-row='1'],[data-testid='orchestrator-picker-row']) .can-hover\\:group-hover\\:hidden{display:flex!important}html[data-ces-slider-ready='1'] :is([role='menuitem'][data-ces-effort-group-item='1'],[data-ces-orch-row='1']):not([data-disabled]):hover{background:var(--secondary,rgba(128,128,145,.12));color:var(--foreground,inherit)}[role='menuitem'][data-ces-model-selected='true'],[data-ces-orch-row='1'][data-ces-model-selected='true']{background:rgba(128,128,145,.14)}.ces-set{position:fixed;z-index:2147483646;width:268px;padding:12px;border-radius:10px;background:rgba(24,24,28,.96);color:#f4f4f6;border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 32px rgba(0,0,0,.55);backdrop-filter:blur(12px);font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:12px;box-sizing:border-box;user-select:none}.ces-set-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08);font-weight:600;font-size:12.5px}.ces-set-ver{font-size:11px;font-weight:400;opacity:.55}.ces-set-group{margin-bottom:10px}.ces-set-label{margin-bottom:5px;font-size:11px;opacity:.72}.ces-set-opts{display:flex;gap:4px}.ces-set-opt{flex:1;padding:5px 6px;border-radius:6px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#d4d4d8;font-size:11.5px;cursor:pointer;text-align:center;transition:background-color .12s ease,border-color .12s ease,color .12s ease}.ces-set-opt:hover{background:rgba(255,255,255,.1);color:#fff}.ces-set-opt.is-on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.75);color:#fff;font-weight:600}.ces-set-actions{display:flex;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)}.ces-set-btn{flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#e4e4e7;font-size:11px;cursor:pointer}.ces-set-btn:hover{background:rgba(255,255,255,.14)}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']{grid-template-rows:auto auto}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>[role='separator']{grid-row:1;grid-column:1}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>:is(.ces-ag-effort-row,[data-testid='orchestrator-effort-bar']){grid-row:2!important;grid-column:1!important}html[data-ag-cs-style][data-ag-cs-win-blur='1']:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-perf-mode='eco']) :is(.ces-star,.ces-energy__sweep){animation-play-state:paused!important}html[data-ag-cs-style][data-ag-cs-perf-mode='performance'] :is(.ces-star,.ces-energy__sweep){animation-timing-function:steps(24)!important}html[data-ag-cs-style]:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-motion='off']) .ces-set{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(24,24,28,.99)}";
+var SLIDER_CSS = ".ces-ag-exec-wrap{display:flex;flex-direction:column;padding:1px 6px 3px 22px;position:relative}.ces-ag-exec-bar{display:flex;align-items:center;gap:6px;min-height:26px;padding:3px 8px;border-radius:8px;font-size:12.5px;line-height:17px;cursor:pointer;color:var(--secondary-foreground);background:color-mix(in srgb,var(--foreground) 4%,transparent);border:1px solid color-mix(in srgb,var(--foreground) 8%,transparent);transition:background .13s ease,border-color .13s ease,box-shadow .13s ease}.ces-ag-exec-bar:hover{background:color-mix(in srgb,var(--foreground) 7%,transparent);border-color:color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) 34%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) 12%,transparent)}.ces-ag-exec-wrap.is-open .ces-ag-exec-bar{border-color:color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) 46%,transparent);background:color-mix(in srgb,var(--foreground) 8%,transparent)}.ces-ag-exec-branch{opacity:.45;font-size:12px;line-height:12px;flex-shrink:0}.ces-ag-exec-lbl{opacity:.72;flex-shrink:0}.ces-ag-exec-val{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-weight:500;color:var(--foreground)}.ces-ag-exec-caret{opacity:.5;font-size:11px;flex-shrink:0}.ces-ag-exec-flyout{position:fixed;z-index:2147483000;display:none;flex-direction:column;gap:2px;min-width:216px;max-width:288px;max-height:300px;overflow-y:auto;padding:5px;border-radius:13px;background-color:var(--ag-cs-menu-bg,rgba(13,14,18,.94));background-image:var(--ag-cs-menu-sheen,linear-gradient(#B6CEFF0C,#FFFFFF05 24%,#0000 52%));backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);border:1px solid var(--ag-cs-menu-bd,rgba(255,255,255,.11));box-shadow:inset 0 1px 0 #EBF3FF1D,0 20px 46px -14px #000000B3;color:var(--foreground);font-family:inherit;scrollbar-width:thin}.ces-ag-exec-flyout.is-open{display:flex}.ces-ag-exec-flyout.is-l3{min-width:150px;max-width:200px}html[data-ag-cs-theme='light'] .ces-ag-exec-flyout{background-color:var(--ag-cs-menu-bg-l,rgba(252,253,255,.975));background-image:linear-gradient(#FFFFFFEB,#FFFFFF52 32%,#0000 60%);border-color:rgba(15,23,42,.1);box-shadow:inset 0 1px 0 #FFFFFFF5,0 0 0 1px #0F172A0F,0 18px 38px -12px #0F172A24}html[data-ag-cs-style]:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-motion='off']) .ces-ag-exec-flyout{backdrop-filter:none;-webkit-backdrop-filter:none}.ces-ag-exec-head{padding:3px 8px 4px;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;opacity:.45;flex-shrink:0}.ces-ag-exec-opt{display:flex;align-items:center;gap:8px;min-height:28px;padding:4px 9px;border-radius:8px;font-size:13px;line-height:18px;cursor:pointer;color:var(--secondary-foreground);transition:background .12s ease,color .12s ease}.ces-ag-exec-opt:hover{background:color-mix(in srgb,var(--foreground) 6.5%,transparent);color:var(--foreground)}.ces-ag-exec-opt.is-sub-open{background:color-mix(in srgb,var(--foreground) 6.5%,transparent);color:var(--foreground)}.ces-ag-exec-opt.is-active{background:color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) 15%,transparent);color:var(--foreground);font-weight:500}.ces-ag-exec-opt-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ces-ag-exec-opt-sub{flex-shrink:0;font-size:11.5px;opacity:.68}.ces-ag-exec-opt-arr{flex-shrink:0;font-size:12px;opacity:.5}.ces-ag-exec-opt-dot{flex-shrink:0;width:6px;height:6px;border-radius:999px;background:var(--ag-cs-accent,var(--primary,#669DF6));box-shadow:0 0 7px color-mix(in srgb,var(--ag-cs-accent,var(--primary,#669DF6)) 55%,transparent);opacity:0}.ces-ag-exec-opt.is-active .ces-ag-exec-opt-dot{opacity:1}@keyframes ces-sweep{0%{transform:translateX(100%)}100%{transform:translateX(-100%)}}@keyframes ces-star-sweep{0%{transform:translate3d(0,0,0);opacity:0}6%,94%{opacity:1}100%{transform:translate3d(-100%,0,0);opacity:0}}.ces-inline,.ces-root,.ces-track,.ces-ag-section,.ces-ag-effort-row{box-sizing:border-box}.ces-inline,.ces-root,.ces-ag-section{user-select:none!important;-webkit-user-select:none!important;-webkit-tap-highlight-color:transparent!important}.ces-inline{width:100%;padding-top:6px}.ces-root{position:relative;width:100%;outline:none!important;box-shadow:none!important}.ces-track{position:relative;width:100%;height:28px;border-radius:999px;background:rgba(128,128,145,.18);box-shadow:inset 0 1px 2px rgba(0,0,0,.24),inset 0 0 0 1px rgba(255,255,255,.06);cursor:pointer;touch-action:none;transition:opacity .15s,box-shadow .2s}.ces-root[data-energy='1'] .ces-track{box-shadow:0 0 calc(var(--ces-energy,0) * 16px) rgba(168,85,247,.5),inset 0 1px 2px rgba(0,0,0,.24)}.ces-root[data-energy='0'] .ces-star,.ces-root[data-energy='0'] .ces-energy__sweep{animation-play-state:paused}.ces-track.is-locked{opacity:.45;cursor:not-allowed;filter:saturate(.25)}.ces-fill,.ces-energy,.ces-stars{position:absolute;top:0;left:0;bottom:0;width:var(--ces-fill,14px);border-radius:14px 0 0 14px;pointer-events:none}.ces-fill{background:var(--ces-fill-bg,#4d93f8);overflow:hidden}.ces-energy{overflow:hidden;opacity:var(--ces-energy,0);transition:opacity .2s;background:linear-gradient(90deg,#3b1178,#6d28d9 30%,#9333ea 62%,#c084fc)}.ces-energy__sweep{position:absolute;inset:0;background:linear-gradient(100deg,transparent 18%,rgba(255,255,255,.3) 50%,transparent 82%);transform:translateX(100%);animation:ces-sweep 2.4s linear infinite;pointer-events:none}.ces-stars{opacity:var(--ces-star-opacity,0);transition:opacity .2s;overflow:hidden}.ces-star{position:absolute;left:0;right:0;height:3px;margin-top:-1.5px;pointer-events:none;animation:ces-star-sweep linear infinite}.ces-star__dot{position:absolute;left:100%;top:0;width:3px;height:3px;margin-left:-1.5px;border-radius:50%;background:#f5f3ff;box-shadow:0 0 5px rgba(216,180,254,.95);opacity:var(--ces-b,1);transform:scale(var(--ces-b,1))}.ces-ticks{position:absolute;inset:0;pointer-events:none}.ces-tick{position:absolute;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;background:rgba(255,255,255,.28);pointer-events:none;transition:background-color .12s}.ces-tick.is-on{background:rgba(255,255,255,.65)}.ces-tick.is-dim{background:rgba(255,255,255,.28)}.ces-knob{position:absolute;top:50%;left:var(--ces-fill,14px);width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.34),0 0 0 .5px rgba(0,0,0,.06);pointer-events:none}.ces-root[data-ces-dragging='1'] .ces-knob{will-change:transform}.ces-root[data-theme='claude'] .ces-stars,.ces-root[data-theme='claude'] .ces-energy{display:none!important}.ces-root[data-theme='claude'] .ces-track{background:rgba(128,128,145,.16);box-shadow:inset 0 1px 2px rgba(0,0,0,.22),inset 0 0 0 1px rgba(255,255,255,.08)}.ces-root[data-theme='claude'][data-energy='1'] .ces-track{box-shadow:0 0 16px rgba(167,139,250,.45),inset 0 1px 2px rgba(0,0,0,.22)}.ces-root[data-theme='claude'] .ces-knob{width:24px;height:30px;margin:-15px 0 0 -12px;border-radius:7px;box-shadow:0 2px 6px rgba(0,0,0,.4),0 0 0 .5px rgba(0,0,0,.12);display:flex;align-items:center;justify-content:center}.ces-knob-notch{display:none;width:2px;height:10px;border-radius:999px;background:rgba(0,0,0,.28)}.ces-root[data-theme='claude'] .ces-knob-notch{display:block}.ces-claude-canvas{position:absolute;left:0;top:0;border-radius:14px 0 0 14px;display:none;pointer-events:none}.ces-root[data-theme='claude'][data-energy='1'] .ces-claude-canvas{display:block}@keyframes ces-claude-rise{0%{transform:translateY(20%) scale(.98);opacity:.15}60%{opacity:1}85%{transform:translateY(-2%) scale(1.01)}100%{transform:none;opacity:1}}.ces-ag-effort-value:is(.is-claude-changing,.ces-text-rise){animation:ces-claude-rise .24s cubic-bezier(.2,.85,.25,1)}html [data-ces-panel-shell='1'],html .agy-overlay[data-ag-cs-model-overlay='1']{width:min(368px,calc(100vw - 24px))!important;min-width:min(368px,calc(100vw - 24px))!important;max-width:min(368px,calc(100vw - 24px))!important;box-sizing:border-box!important}[data-testid='model-selector-panel'].ces-ag-panel-enhanced{width:min(368px,calc(100vw - 24px))!important;min-width:min(368px,calc(100vw - 24px))!important;max-width:min(368px,calc(100vw - 24px))!important;box-sizing:border-box!important;overflow-x:hidden!important;max-height:26rem!important}html [data-ces-panel-shell='1'] [data-testid='model-selector-panel'].ces-ag-panel-enhanced,html .agy-overlay[data-ag-cs-model-overlay='1'] [data-testid='model-selector-panel'].ces-ag-panel-enhanced{width:100%!important;min-width:0!important;max-width:100%!important}[data-testid='model-selector-panel'] [role='menuitem']{max-width:100%;min-width:0;box-sizing:border-box}[data-testid='model-selector-panel'] [role='menuitem']>:is(div,span):not(.shrink-0):not(.rounded-full):not([data-ces-has-icon='1']),[data-testid='model-selector-panel'] [role='menuitem'] [data-testid='model-selector-effort-group']{min-width:0;overflow:hidden;text-overflow:ellipsis}.ces-ag-section,.ces-ag-effort-row,.ces-track{outline:none!important}.ces-ag-section,.ces-ag-effort-row{display:flex;flex-direction:column;width:100%;max-width:100%;min-width:0}.ces-ag-section{flex-shrink:0;pointer-events:auto!important}.ces-ag-effort-row{padding:6px 8px 8px;border-radius:6px;transition:box-shadow .2s,background-color .2s}.ces-ag-effort-row:hover{background:rgba(128,128,145,.08)}.ces-ag-effort-row[data-ces-max='true'],[data-ces-effort-row='true'][data-ces-max='true']{box-shadow:inset 0 0 0 1px rgba(139,92,246,.42),0 0 14px -4px rgba(139,92,246,.45)!important;background:rgba(139,92,246,.06)}.ces-ag-effort-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:18px;padding:1px 2px;font-size:12px;line-height:16px;overflow-y:clip;overflow-clip-margin:10px}.ces-ag-effort-title{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;font-weight:500;opacity:.9}.ces-ag-effort-value{position:relative;z-index:1;display:inline-block;flex-shrink:0;white-space:nowrap;text-align:right;font-size:12px;font-weight:600;transition:color .15s}.ces-ag-effort-value::before,.ces-ag-effort-value::after{content:'';position:absolute;border-radius:999px;pointer-events:none;opacity:0;z-index:-1}.ces-ag-effort-value::before{inset:-4px -8px;background:radial-gradient(ellipse,rgba(255,255,255,.45),var(--ces-glow-color,rgba(192,132,252,.55)) 48%,transparent 76%)}.ces-ag-effort-value::after{top:50%;left:50%;width:74px;height:26px;transform:translate(-50%,-50%) scale(.6);background:radial-gradient(ellipse,var(--ces-glow-color,rgba(168,85,247,.85)),var(--ces-glow-color,rgba(168,85,247,.45)) 45%,transparent 75%);filter:blur(8px)}@keyframes ces-glow-flash{0%{opacity:.95;transform:translate(-50%,-50%) scale(.65)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.18)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.55)}}@keyframes ces-text-bloom{0%{opacity:.85;transform:scale(.92)}30%{opacity:1;transform:scale(1.12)}100%{opacity:0;transform:scale(1.24)}}.ces-ag-effort-value.is-glowing::before{animation:ces-text-bloom .4s cubic-bezier(.16,1,.3,1) forwards}.ces-ag-effort-value.is-glowing::after{animation:ces-glow-flash .4s cubic-bezier(.16,1,.3,1) forwards}@media (prefers-reduced-motion:reduce){:root:not([data-ag-cs-ignore-rm='1']) :is(.ces-panel-shaking,.ces-ag-effort-value.is-glowing,.ces-ag-effort-value.is-glowing::before,.ces-ag-effort-value.is-glowing::after,.ces-ag-effort-value.ces-text-rise,.ces-ag-effort-value.is-claude-changing){animation:none!important}}html[data-ces-slider-ready='1'] [data-ces-hide-panel='1'],html[data-ces-slider-ready='1'] [data-ag-cs-orch-l3='1']{display:none!important;visibility:hidden!important;pointer-events:none!important;opacity:0!important}html[data-ces-slider-ready='1'] :is([role='menuitem'][data-ces-effort-group-item='1'],[data-testid='orchestrator-picker-row'][aria-haspopup='menu'])>span.shrink-0:last-child,html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>svg:last-child:not(:first-child):not(.lucide-check),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>span[data-ces-has-icon='1']:last-child:not(:first-child),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>:is(div,span):last-child>svg:last-child:not(.lucide-check){display:none!important}html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>.group-hover\\:hidden,html[data-ces-slider-ready='1'] :is([data-ces-orch-row='1'],[data-testid='orchestrator-picker-row']) .group-hover\\:hidden,html[data-ces-slider-ready='1'] :is([role='menuitem'][data-ces-effort-group-item='1'],[data-ces-orch-row='1'],[data-testid='orchestrator-picker-row']) .can-hover\\:group-hover\\:hidden{display:flex!important}html[data-ces-slider-ready='1'] :is([role='menuitem'][data-ces-effort-group-item='1'],[data-ces-orch-row='1']):not([data-disabled]):hover{background:var(--secondary,rgba(128,128,145,.12));color:var(--foreground,inherit)}[role='menuitem'][data-ces-model-selected='true'],[data-ces-orch-row='1'][data-ces-model-selected='true']{background:rgba(128,128,145,.14)}.ces-set{position:fixed;z-index:2147483646;width:268px;padding:12px;border-radius:10px;background:rgba(24,24,28,.96);color:#f4f4f6;border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 32px rgba(0,0,0,.55);backdrop-filter:blur(12px);font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:12px;box-sizing:border-box;user-select:none}.ces-set-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08);font-weight:600;font-size:12.5px}.ces-set-ver{font-size:11px;font-weight:400;opacity:.55}.ces-set-group{margin-bottom:10px}.ces-set-label{margin-bottom:5px;font-size:11px;opacity:.72}.ces-set-opts{display:flex;gap:4px}.ces-set-opt{flex:1;padding:5px 6px;border-radius:6px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#d4d4d8;font-size:11.5px;cursor:pointer;text-align:center;transition:background-color .12s ease,border-color .12s ease,color .12s ease}.ces-set-opt:hover{background:rgba(255,255,255,.1);color:#fff}.ces-set-opt.is-on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.75);color:#fff;font-weight:600}.ces-set-actions{display:flex;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)}.ces-set-btn{flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#e4e4e7;font-size:11px;cursor:pointer}.ces-set-btn:hover{background:rgba(255,255,255,.14)}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']{grid-template-rows:auto auto}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>[role='separator']{grid-row:1;grid-column:1}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>:is(.ces-ag-effort-row,[data-testid='orchestrator-effort-bar']){grid-row:2!important;grid-column:1!important}html[data-ag-cs-style][data-ag-cs-win-blur='1']:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-perf-mode='eco']) :is(.ces-star,.ces-energy__sweep){animation-play-state:paused!important}html[data-ag-cs-style][data-ag-cs-perf-mode='performance'] :is(.ces-star,.ces-energy__sweep){animation-timing-function:steps(24)!important}html[data-ag-cs-style]:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-motion='off']) .ces-set{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(24,24,28,.99)}";
 function installStyles(doc) {
 var d = doc || _doc();
 if (!d || !d.head) return null;
@@ -1533,7 +1533,7 @@ var _effMap = _loadedMem.models, _orchEffMap = _loadedMem.orch;
 var _curEffMap = () => (rememberEffort ? _effMap : null);
 var _recEff = (m, b, e) => { if (!rememberEffort || !b || !e || !_EFF_V[e] || m.get(b) === e) return; m.set(b, e); _saveEffMem(win, _effMap, _orchEffMap); };
 var lk = null, qM = typeof queueMicrotask === "function" ? queueMicrotask : (fn) => Promise.resolve().then(fn);
-var activeMount = null, activePanel = null, activeShell = null, activeSection = null, activeRow = null, activeValueEl = null, activeHostEl = null, _seatLs = new Set(), activeBaseOverride = null, _actOptOvr = null, _orchPlanOvr = null, _lastHostLbl = "", _ovrTrig = null, _mntTrig = null, _boundSubs = new Set(), _hiddenL3 = new Map(), _hiddenEffSubs = new Set(), observer = null, _intMut = false, trackedTrigger = null, trackedPane = null;
+var activeMount = null, activePanel = null, activeShell = null, activeSection = null, activeRow = null, activeValueEl = null, activeHostEl = null, activeExecWrap = null, _seatLs = new Set(), activeBaseOverride = null, _actOptOvr = null, _orchPlanOvr = null, _lastHostLbl = "", _ovrTrig = null, _mntTrig = null, _boundSubs = new Set(), _hiddenL3 = new Map(), _hiddenEffSubs = new Set(), observer = null, _intMut = false, trackedTrigger = null, trackedPane = null;
 function syncPanelShell(panel) {
 var nextShell = _MS?.findPanelShell ? _MS.findPanelShell(doc, panel) : null;
 if (activeShell && activeShell !== nextShell) { try { activeShell.removeAttribute(PANEL_SHELL_ATTR); } catch (e) {} }
@@ -1586,6 +1586,460 @@ c.orchDomOpt = _parseOrchText(_orchTxt(t), oi);
 c.orchRowOpt = _parseOrchText(_orchTxt(p?.querySelector?.(_S_MO)), oi);
 }
 return c;
+}
+/* ---------------- 执行器模型（L2 模型家族 / L3 思考深度 两级浮层） ---------------- */
+var _execStoreCache = null, _execStoreAt = 0;
+var activeExecFlyout = null, activeExecL3Flyout = null;
+var _execHoverTimer = null, _execHideTimer = null, _execL3Timer = null, _execActiveFamily = null;
+
+function _findSettingsStore() {
+var now = Date.now();
+if (_execStoreCache && now - _execStoreAt < 4000) return _execStoreCache;
+_execStoreAt = now; _execStoreCache = null;
+try {
+var rootEl = (doc.getElementById && doc.getElementById("root")) || (doc.body && doc.body.firstElementChild);
+if (!rootEl) return null;
+var fk = Object.keys(rootEl).find(function (k) { return k.indexOf("__reactFiber$") === 0 || k.indexOf("__reactContainer$") === 0; });
+if (!fk) return null;
+var q = [rootEl[fk]], seen = typeof WeakSet === "function" ? new WeakSet() : null, n = 0;
+while (q.length && n < 4500) {
+var f = q.shift();
+if (!f || (seen && seen.has(f))) continue;
+if (seen) seen.add(f);
+n += 1;
+var val = f.memoizedProps && f.memoizedProps.value;
+if (val && typeof val.getState === "function") {
+var st = null;
+try { st = val.getState(); } catch (e) { st = null; }
+if (st && typeof st.getPrefValue === "function" && typeof st.setPrefValue === "function") { _execStoreCache = st; return st; }
+}
+if (f.child) q.push(f.child);
+if (f.sibling) q.push(f.sibling);
+}
+} catch (e) {}
+return null;
+}
+function _readModelOptionsFromTrigger() {
+try {
+var trig = doc.querySelector('[data-testid="model-selector-trigger"]');
+if (!trig) return null;
+var fk = Object.keys(trig).find(function (k) { return k.indexOf("__reactFiber$") === 0; });
+if (!fk) return null;
+var f = trig[fk], steps = 0;
+while (f && steps < 40) {
+steps += 1;
+var p = f.memoizedProps;
+if (p && Array.isArray(p.modelOptions)) return p.modelOptions;
+f = f.return;
+}
+} catch (e) {}
+return null;
+}
+function _getExecModelOptions(ctx) {
+var src = _readModelOptionsFromTrigger() || (ctx && (ctx.modelOptions || ctx.options || ctx.allOptions)) || [];
+var out = [], used = {};
+for (var i = 0; i < src.length; i++) {
+var m = src[i];
+if (!m || m.disabled === true || !m.label) continue;
+var v = m.value;
+if (typeof v !== "number" || v <= 0 || used[v]) continue;
+var mid = String(m.modelId || ""), lb = String(m.label || "").trim();
+if (!lb) continue;
+if (/orchestrator/i.test(mid) || /^orchestrator\b/i.test(lb)) continue;
+used[v] = 1;
+out.push({ value: v, label: lb });
+}
+return out;
+}
+function _findOrchRow(panel) {
+if (!panel || !panel.querySelectorAll) return null;
+var rows = panel.querySelectorAll('[role^="menuitem"]');
+for (var i = 0; i < rows.length; i += 1) {
+var r = rows[i];
+if (!r || !r.tagName) continue;
+if (r.getAttribute("data-testid") === "orchestrator-picker-row") continue;
+if (r.closest && r.closest(".ces-ag-section,.ces-ag-exec-wrap")) continue;
+var t = String(r.textContent || "").replace(/\s+/g, " ").trim();
+if (/^(Orchestrator|编排器)/i.test(t)) return r;
+}
+return null;
+}
+function _execIsZh(panel) {
+try {
+var lang = String((doc.documentElement && doc.documentElement.lang) || "");
+if (/^zh/i.test(lang)) return true;
+var bodyLang = doc.body && doc.body.getAttribute && doc.body.getAttribute("lang");
+if (bodyLang && /^zh/i.test(String(bodyLang))) return true;
+if (!panel || !panel.querySelectorAll) return false;
+var rows = panel.querySelectorAll('[role^="menuitem"]');
+for (var i = 0; i < rows.length; i += 1) {
+var r = rows[i];
+if (r.closest && r.closest(".ces-ag-exec-wrap")) continue;
+if (/[\u4e00-\u9fff]/.test(String(r.textContent || ""))) return true;
+}
+} catch (e) {}
+return false;
+}
+function _execDefaultLabel(zh) { return zh ? "默认（自动）" : "Default (Auto)"; }
+function _execEffortZh(zh, effort, fallback) {
+if (!zh) return fallback;
+var m = { low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高", minimal: "极低", off: "关闭" };
+return m[effort] || fallback;
+}
+function _clearExecTimers() {
+if (_execHoverTimer) { clearTimeout(_execHoverTimer); _execHoverTimer = null; }
+if (_execHideTimer) { clearTimeout(_execHideTimer); _execHideTimer = null; }
+if (_execL3Timer) { clearTimeout(_execL3Timer); _execL3Timer = null; }
+}
+function _clearExecHide() { if (_execHideTimer) { clearTimeout(_execHideTimer); _execHideTimer = null; } }
+function _scheduleExecHide() {
+_clearExecHide();
+_execHideTimer = setTimeout(function () {
+_execHideTimer = null;
+_closeExecL3();
+_closeExecL2();
+}, 220);
+}
+function _groupExecOptions(opts, zh) {
+var out = [{ kind: "single", key: "__default__", label: _execDefaultLabel(zh), value: 0 }], byBase = Object.create(null);
+for (var i = 0; i < opts.length; i += 1) {
+var o = opts[i], pi = parseModelLabel(o.label);
+if (pi && pi.base && pi.effort) {
+var k = pi.base.toLowerCase(), g = byBase[k];
+if (!g) { g = byBase[k] = { kind: "family", key: k, base: pi.base, efforts: [] }; out.push(g); }
+g.efforts.push({ value: o.value, effort: pi.effort, label: pi.effortLabel || AG_EFFORT_LABELS[pi.effort] || pi.effort, modelLabel: o.label });
+} else {
+out.push({ kind: "single", key: "v:" + o.value, label: o.label, value: o.value });
+}
+}
+var final = [];
+for (var j = 0; j < out.length; j += 1) {
+var it = out[j];
+if (it.kind === "family") {
+if (it.efforts.length < 2) {
+var e0 = it.efforts[0];
+final.push({ kind: "single", key: "v:" + e0.value, label: e0.modelLabel, value: e0.value });
+} else {
+it.efforts.sort(function (x, y) { return AG_EFFORT_ORDER.indexOf(x.effort) - AG_EFFORT_ORDER.indexOf(y.effort); });
+final.push(it);
+}
+} else final.push(it);
+}
+return final;
+}
+function _execLabelForValue(groups, v, zh) {
+for (var i = 0; i < groups.length; i += 1) {
+var g = groups[i];
+if (g.kind === "single") { if (g.value === v) return g.label; }
+else { for (var j = 0; j < g.efforts.length; j += 1) if (g.efforts[j].value === v) return g.efforts[j].modelLabel; }
+}
+return _execDefaultLabel(zh);
+}
+function _unmntExecWrap() {
+_clearExecTimers();
+_closeExecL3();
+_closeExecL2();
+if (activeExecWrap && activeExecWrap.parentNode) activeExecWrap.parentNode.removeChild(activeExecWrap);
+activeExecWrap = null;
+if (activeExecFlyout && activeExecFlyout.parentNode) activeExecFlyout.parentNode.removeChild(activeExecFlyout);
+activeExecFlyout = null;
+if (activeExecL3Flyout && activeExecL3Flyout.parentNode) activeExecL3Flyout.parentNode.removeChild(activeExecL3Flyout);
+activeExecL3Flyout = null;
+_execActiveFamily = null;
+}
+function _stopEvt(ev) { if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation(); }
+function _positionNextTo(anchorRect, flyout, gap) {
+if (!anchorRect || !flyout) return;
+try {
+var fw = flyout.offsetWidth || 200, fh = flyout.offsetHeight || 180;
+var vw = (win && win.innerWidth) || 1280, vh = (win && win.innerHeight) || 800;
+var left = anchorRect.right + (gap || 6);
+if (left + fw > vw - 8) left = Math.max(8, anchorRect.left - fw - (gap || 6));
+var top = anchorRect.top - 4;
+if (top + fh > vh - 8) top = Math.max(8, vh - fh - 8);
+flyout.style.left = Math.round(left) + "px";
+flyout.style.top = Math.round(top) + "px";
+} catch (e) {}
+}
+function _closeExecL3() {
+if (_execL3Timer) { clearTimeout(_execL3Timer); _execL3Timer = null; }
+if (activeExecL3Flyout) activeExecL3Flyout.classList.remove("is-open");
+if (activeExecFlyout) {
+var rows = activeExecFlyout.querySelectorAll(".ces-ag-exec-opt.is-sub-open");
+for (var i = 0; i < rows.length; i += 1) rows[i].classList.remove("is-sub-open");
+}
+_execActiveFamily = null;
+}
+function _openExecL3(family, rowEl) {
+if (!family || !rowEl || !activeExecL3Flyout) return;
+_execActiveFamily = family;
+var l3 = activeExecL3Flyout, wrap = activeExecWrap;
+var zh = !!(wrap && wrap.__cesZh);
+if (l3.__cesKey !== family.key) {
+l3.__cesKey = family.key;
+l3.textContent = "";
+var head = doc.createElement("div");
+head.className = "ces-ag-exec-head";
+head.textContent = family.base;
+markNoTranslate(head);
+l3.appendChild(head);
+for (var i = 0; i < family.efforts.length; i += 1) {
+var e = family.efforts[i];
+var d = doc.createElement("div");
+d.className = "ces-ag-exec-opt";
+d.setAttribute("data-ces-exec-val", String(e.value));
+d.setAttribute("role", "menuitemradio");
+var dot = doc.createElement("span"); dot.className = "ces-ag-exec-opt-dot";
+var nm = doc.createElement("span"); nm.className = "ces-ag-exec-opt-name";
+nm.textContent = _execEffortZh(zh, e.effort, e.label);
+d.appendChild(dot); d.appendChild(nm);
+[d, dot, nm].forEach(function (n) { markNoTranslate(n); });
+l3.appendChild(d);
+}
+}
+var curVal = wrap && wrap.__cesCurVal;
+var items = l3.querySelectorAll(".ces-ag-exec-opt");
+for (var k = 0; k < items.length; k += 1) items[k].classList.toggle("is-active", Number(items[k].getAttribute("data-ces-exec-val")) === curVal);
+l3.classList.add("is-open");
+var _l2r = activeExecFlyout ? activeExecFlyout.getBoundingClientRect() : null;
+var _rowr = rowEl.getBoundingClientRect();
+_positionNextTo({ left: _l2r ? _l2r.left : _rowr.left, right: _l2r ? _l2r.right : _rowr.right, top: _rowr.top }, l3, 6);
+if (activeExecFlyout) {
+var rows = activeExecFlyout.querySelectorAll(".ces-ag-exec-opt");
+for (var m = 0; m < rows.length; m += 1) {
+var isThis = rows[m].getAttribute("data-ces-exec-key") === family.key;
+if (isThis !== rows[m].classList.contains("is-sub-open")) rows[m].classList.toggle("is-sub-open", isThis);
+}
+}
+}
+function _closeExecL2() {
+_clearExecHide();
+if (activeExecFlyout) activeExecFlyout.classList.remove("is-open");
+if (activeExecWrap) activeExecWrap.classList.remove("is-open");
+}
+function _openExecL2(panel, bar) {
+if (!activeExecFlyout || !bar) return;
+_clearExecTimers();
+activeExecFlyout.classList.add("is-open");
+if (activeExecWrap) activeExecWrap.classList.add("is-open");
+try {
+var pr = panel.getBoundingClientRect(), br = bar.getBoundingClientRect();
+var fw = activeExecFlyout.offsetWidth || 220, fh = activeExecFlyout.offsetHeight || 240;
+var vw = (win && win.innerWidth) || 1280, vh = (win && win.innerHeight) || 800;
+var left = pr.right + 6;
+if (left + fw > vw - 8) left = Math.max(8, pr.left - fw - 6);
+var top = br.top - 4;
+if (top + fh > vh - 8) top = Math.max(8, vh - fh - 8);
+activeExecFlyout.style.left = Math.round(left) + "px";
+activeExecFlyout.style.top = Math.round(top) + "px";
+} catch (e) {}
+}
+function _applyExecValue(v) {
+var wrap = activeExecWrap;
+if (!wrap || !isFinite(v)) return;
+var store = _findSettingsStore();
+if (!store || typeof store.setPrefValue !== "function") return;
+try { store.setPrefValue("orchestratorExecutorModel", v); } catch (e) { return; }
+var zh = !!wrap.__cesZh, groups = wrap.__cesGroups || [];
+wrap.__cesCurVal = v;
+var lbl = _execLabelForValue(groups, v, zh);
+var valEl = wrap.querySelector(".ces-ag-exec-val");
+if (valEl && valEl.textContent !== lbl) valEl.textContent = lbl;
+_renderExecL2(wrap, groups, v, zh);
+_closeExecL3();
+_closeExecL2();
+}
+function _ensureExecFlyout(l3) {
+var cur = l3 ? activeExecL3Flyout : activeExecFlyout;
+if (cur && cur.parentNode) return cur;
+var fly = doc.createElement("div");
+fly.className = l3 ? "ces-ag-exec-flyout is-l3" : "ces-ag-exec-flyout";
+fly.setAttribute("data-ag-prism-own", "1");
+fly.setAttribute("role", "presentation");
+fly.setAttribute(l3 ? "data-ag-exec-l3" : "data-ag-exec-l2", "1");
+markNoTranslate(fly);
+["pointerdown", "mousedown", "pointerup", "mouseup", "contextmenu"].forEach(function (n) {
+fly.addEventListener(n, _stopEvt, true);
+});
+fly.addEventListener("pointerover", function () { _clearExecHide(); }, true);
+fly.addEventListener("pointerout", function (ev) {
+var rel = ev && ev.relatedTarget;
+if (rel && ((activeExecWrap && activeExecWrap.contains && activeExecWrap.contains(rel)) || (activeExecFlyout && activeExecFlyout.contains && activeExecFlyout.contains(rel)) || (activeExecL3Flyout && activeExecL3Flyout.contains && activeExecL3Flyout.contains(rel)))) return;
+_scheduleExecHide();
+}, true);
+fly.addEventListener("click", function (ev) {
+_stopEvt(ev);
+var t = ev && ev.target;
+if (!t || typeof t.closest !== "function") return;
+var opt = t.closest(".ces-ag-exec-opt");
+if (!opt) return;
+var isFam = opt.getAttribute("data-ces-exec-kind") === "family";
+if (isFam) {
+var fam = (activeExecWrap && activeExecWrap.__cesGroups || []).filter(function (g) { return g.kind === "family" && g.key === opt.getAttribute("data-ces-exec-key"); })[0];
+if (fam) _openExecL3(fam, opt);
+return;
+}
+var v = Number(opt.getAttribute("data-ces-exec-val"));
+if (isFinite(v)) _applyExecValue(v);
+}, true);
+fly.addEventListener("pointerover", function (ev) {
+var t = ev && ev.target;
+if (!t || typeof t.closest !== "function") return;
+var opt = t.closest(".ces-ag-exec-opt");
+if (!opt) return;
+if (activeExecL3Flyout && activeExecL3Flyout.contains && activeExecL3Flyout.contains(t)) return;
+if (opt.getAttribute("data-ces-exec-kind") !== "family") { _closeExecL3(); return; }
+var key = opt.getAttribute("data-ces-exec-key");
+if (_execActiveFamily && _execActiveFamily.key === key) return;
+if (_execL3Timer) { clearTimeout(_execL3Timer); _execL3Timer = null; }
+var groups = (activeExecWrap && activeExecWrap.__cesGroups) || [];
+var fam = groups.filter(function (g) { return g.kind === "family" && g.key === key; })[0];
+if (!fam) return;
+_execL3Timer = setTimeout(function () { _execL3Timer = null; _openExecL3(fam, opt); }, 80);
+}, true);
+if (doc.body) doc.body.appendChild(fly);
+if (l3) activeExecL3Flyout = fly; else activeExecFlyout = fly;
+return fly;
+}
+function _buildExecWrap() {
+var wrap = doc.createElement("div");
+wrap.className = "ces-ag-exec-wrap";
+wrap.setAttribute("data-ag-exec-row", "1");
+wrap.setAttribute("data-ag-prism-own", "1");
+wrap.setAttribute("role", "presentation");
+markNoTranslate(wrap);
+var bar = doc.createElement("div");
+bar.className = "ces-ag-exec-bar";
+bar.setAttribute("data-ces-part", "exec-bar");
+var branch = doc.createElement("span"); branch.className = "ces-ag-exec-branch"; branch.textContent = "\u2514";
+var lbl = doc.createElement("span"); lbl.className = "ces-ag-exec-lbl"; lbl.textContent = "Executor";
+var val = doc.createElement("span"); val.className = "ces-ag-exec-val"; val.textContent = "Default (Auto)";
+var caret = doc.createElement("span"); caret.className = "ces-ag-exec-caret"; caret.textContent = "\u203a";
+bar.appendChild(branch); bar.appendChild(lbl); bar.appendChild(val); bar.appendChild(caret);
+[bar, branch, lbl, val, caret].forEach(function (n) { markNoTranslate(n); });
+wrap.appendChild(bar);
+["pointerdown", "mousedown", "pointerup", "mouseup", "contextmenu"].forEach(function (n) {
+wrap.addEventListener(n, _stopEvt, true);
+});
+wrap.addEventListener("click", function (ev) {
+_stopEvt(ev);
+var t = ev && ev.target;
+if (!t || typeof t.closest !== "function" || !t.closest(".ces-ag-exec-bar")) return;
+if (activeExecFlyout && activeExecFlyout.classList.contains("is-open")) { _closeExecL3(); _closeExecL2(); }
+else _openExecL2(wrap.__cesPanel, wrap.querySelector(".ces-ag-exec-bar"));
+}, true);
+wrap.addEventListener("pointerover", function (ev) {
+var t = ev && ev.target;
+if (!t || typeof t.closest !== "function" || !t.closest(".ces-ag-exec-bar")) return;
+_clearExecHide();
+if (_execHoverTimer || (activeExecFlyout && activeExecFlyout.classList.contains("is-open"))) return;
+_execHoverTimer = setTimeout(function () {
+_execHoverTimer = null;
+_openExecL2(wrap.__cesPanel, wrap.querySelector(".ces-ag-exec-bar"));
+}, 120);
+}, true);
+wrap.addEventListener("pointerout", function (ev) {
+var t = ev && ev.target;
+if (!t || typeof t.closest !== "function" || !t.closest(".ces-ag-exec-bar")) return;
+var rel = ev && ev.relatedTarget;
+if (rel && activeExecFlyout && activeExecFlyout.contains && activeExecFlyout.contains(rel)) return;
+_scheduleExecHide();
+}, true);
+return wrap;
+}
+function _renderExecL2(wrap, groups, curVal, zh) {
+var l2 = activeExecFlyout;
+if (!wrap || !l2) return;
+wrap.__cesGroups = groups;
+wrap.__cesCurVal = curVal;
+wrap.__cesZh = zh;
+var lblEl = wrap.querySelector(".ces-ag-exec-lbl");
+if (lblEl) { var lt = zh ? "\u6267\u884c\u5668" : "Executor"; if (lblEl.textContent !== lt) lblEl.textContent = lt; }
+var bar = wrap.querySelector(".ces-ag-exec-bar");
+if (bar) {
+var tip = zh ? "\u7f16\u6392\u5668\u4f7f\u7528\u7684\u6267\u884c\u5668\u6a21\u578b\u4e0e\u601d\u8003\u6df1\u5ea6" : "Executor model and thinking depth used by Orchestrator";
+if (bar.getAttribute("title") !== tip) bar.setAttribute("title", tip);
+}
+var sig = zh + "|" + groups.map(function (g) {
+return g.kind === "single" ? "s:" + g.value + ":" + g.label : "f:" + g.key + ":" + g.efforts.map(function (e) { return e.value; }).join(".");
+}).join(",");
+if (l2.__cesSig !== sig) {
+l2.__cesSig = sig;
+l2.textContent = "";
+for (var i = 0; i < groups.length; i += 1) {
+var g = groups[i];
+var d = doc.createElement("div");
+d.className = "ces-ag-exec-opt";
+d.setAttribute("role", "menuitemradio");
+var dot = doc.createElement("span"); dot.className = "ces-ag-exec-opt-dot";
+var nm = doc.createElement("span"); nm.className = "ces-ag-exec-opt-name";
+d.appendChild(dot); d.appendChild(nm);
+if (g.kind === "single") {
+d.setAttribute("data-ces-exec-kind", "single");
+d.setAttribute("data-ces-exec-val", String(g.value));
+nm.textContent = g.label;
+} else {
+d.setAttribute("data-ces-exec-kind", "family");
+d.setAttribute("data-ces-exec-key", g.key);
+nm.textContent = g.base;
+var sub = doc.createElement("span"); sub.className = "ces-ag-exec-opt-sub";
+var arr = doc.createElement("span"); arr.className = "ces-ag-exec-opt-arr"; arr.textContent = "\u203a";
+d.appendChild(sub); d.appendChild(arr);
+markNoTranslate(sub); markNoTranslate(arr);
+}
+[d, dot, nm].forEach(function (n) { markNoTranslate(n); });
+l2.appendChild(d);
+}
+}
+var rows = l2.querySelectorAll(".ces-ag-exec-opt");
+var curLabel = _execDefaultLabel(zh);
+for (var j = 0; j < rows.length; j += 1) {
+var row = rows[j];
+var isFam = row.getAttribute("data-ces-exec-kind") === "family";
+var on = false, subTxt = "";
+if (isFam) {
+var key = row.getAttribute("data-ces-exec-key");
+var fam = groups.filter(function (gg) { return gg.kind === "family" && gg.key === key; })[0];
+if (fam) {
+for (var m = 0; m < fam.efforts.length; m += 1) {
+if (fam.efforts[m].value === curVal) { on = true; subTxt = _execEffortZh(zh, fam.efforts[m].effort, fam.efforts[m].label); curLabel = fam.efforts[m].modelLabel; }
+}
+if (!on) subTxt = zh ? "\u5c55\u5f00" : "Open";
+var subEl = row.querySelector(".ces-ag-exec-opt-sub");
+if (subEl && subEl.textContent !== subTxt) subEl.textContent = subTxt;
+}
+} else {
+on = Number(row.getAttribute("data-ces-exec-val")) === curVal;
+if (on) curLabel = String(row.querySelector(".ces-ag-exec-opt-name").textContent || "");
+}
+if (on !== row.classList.contains("is-active")) row.classList.toggle("is-active", on);
+}
+var valEl = wrap.querySelector(".ces-ag-exec-val");
+if (valEl && valEl.textContent !== curLabel) valEl.textContent = curLabel;
+}
+function _syncExecPicker(panel, ctx) {
+try {
+if (!panel || !panel.querySelector) { _unmntExecWrap(); return; }
+var row = _findOrchRow(panel);
+var store = row ? _findSettingsStore() : null;
+var opts = (row && store) ? _getExecModelOptions(ctx) : null;
+if (!row || !store || !opts || !opts.length) { _unmntExecWrap(); return; }
+var curVal = 0;
+try { curVal = store.getPrefValue("orchestratorExecutorModel"); } catch (e) { curVal = 0; }
+if (typeof curVal !== "number") curVal = 0;
+var zh = _execIsZh(panel);
+var groups = _groupExecOptions(opts, zh);
+if (!activeExecWrap) activeExecWrap = _buildExecWrap();
+activeExecWrap.__cesPanel = panel;
+var host = row.parentNode || panel;
+if (activeExecWrap.parentNode !== host || activeExecWrap.previousSibling !== row) {
+if (activeExecWrap.parentNode) activeExecWrap.parentNode.removeChild(activeExecWrap);
+host.insertBefore(activeExecWrap, row.nextSibling);
+}
+_ensureExecFlyout(false);
+_ensureExecFlyout(true);
+_renderExecL2(activeExecWrap, groups, curVal, zh);
+} catch (e) {}
 }
 function getActiveProfile(ctx) {
 return ctx ? resolveModelEffortProfile(ctx, _actOptOvr || activeBaseOverride || ctx.selectedModel, _curEffMap(), _orchPlanOvr) : null;
@@ -1916,7 +2370,7 @@ function _bindPnl(panel) {
 if (!panel || panel.__cesAgBound) return;
 panel.__cesAgBound = true;
 function rKeep(target) {
-if (_isTrigLocked(doc, _resolveCurTrigger()) || !target || typeof target.closest !== "function" || target.closest('.ces-ag-section,.ces-set,button[aria-label="Edit Model"]')) return null;
+if (_isTrigLocked(doc, _resolveCurTrigger()) || !target || typeof target.closest !== "function" || target.closest('.ces-ag-section,.ces-ag-exec-wrap,.ces-ag-exec-flyout,.ces-set,button[aria-label="Edit Model"]')) return null;
 var menuItem = target.closest('[role^="menuitem"]');
 if (_isDis(target, menuItem)) return null;
 var oe = target.closest(_S_MO) || (menuItem?.querySelector?.(_S_MO));
@@ -2022,6 +2476,7 @@ if (activeValueEl) { delete activeValueEl.__cesLastLabel; delete activeValueEl._
 _clrSibs(activePanel);
 if (activeMount) { activeMount.unmount(); activeMount = null; }
 if (activeSection && activeSection.parentNode) activeSection.parentNode.removeChild(activeSection);
+_unmntExecWrap();
 activeSection = activeRow = activeValueEl = activeHostEl = activePanel = activeBaseOverride = _actOptOvr = _orchPlanOvr = _ovrTrig = _mntTrig = null;
 }
 function _mntSec(panel, ctx, mTrig) {
@@ -2104,6 +2559,7 @@ if (!ctx || !_isOrch(effModel) || lp?.opt?.value === _orchPlanOvr.value) _orchPl
 }
 var panel = findAntigravityPanel(doc);
 if (!panel) {
+_unmntExecWrap();
 activeSection || activePanel ? _unmntSec() : _setReady(false);
 if (ctx) _syncAgDom(ctx, getActiveProfile(ctx));
 return;
@@ -2121,6 +2577,7 @@ activeMount?.refresh?.();
 _setReady(Boolean(activeMount && activeSection));
 var liveProf = getActiveProfile(ctx);
 _syncAgDom(ctx, liveProf); _sySubs(panel, ctx, liveProf); panel.__cesAgSyncUsageTrack?.(); notifySeatListeners();
+_syncExecPicker(panel, ctx);
 if ((didMount || !wasOt) && activeSection && panel.getAttribute(_A_OT) === "true") _syP();
 });
 }
