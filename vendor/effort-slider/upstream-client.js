@@ -1943,6 +1943,7 @@ var t = ev && ev.target;
 if (!t || typeof t.closest !== "function" || !t.closest(".ces-ag-exec-bar")) return;
 var rel = ev && ev.relatedTarget;
 if (rel && activeExecFlyout && activeExecFlyout.contains && activeExecFlyout.contains(rel)) return;
+if (_execHoverTimer) { clearTimeout(_execHoverTimer); _execHoverTimer = null; }
 _scheduleExecHide();
 }, true);
 return wrap;
@@ -2262,6 +2263,28 @@ ok ? (lc.getAttribute(_A_HI) !== "1" && lc.setAttribute(_A_HI, "1")) : lc.remove
 }
 }
 }
+function _closeOrchSubMenu(m) {
+  try {
+    if (!m || m.isConnected === false) return;
+    var fk = Object.keys(m).filter(function (k) { return k.indexOf("__reactFiber$") === 0 || k.indexOf("__reactContainer$") === 0; })[0];
+    if (!fk) return;
+    var f = m[fk], st = null, steps = 0, cands, vi, v;
+    while (f && steps < 30 && !st) {
+      steps += 1;
+      var pr = f.memoizedProps, sn = f.stateNode;
+      cands = [pr && pr.value && pr.value.store, pr && pr.value, pr && pr.store, sn && sn.store];
+      for (vi = 0; vi < cands.length; vi += 1) {
+        v = cands[vi];
+        if (v && typeof v.setOpen === "function") { st = v; break; }
+      }
+      f = f.return;
+    }
+    if (!st) return;
+    var pev = null;
+    try { pev = new PointerEvent("pointerleave"); } catch (e0) { pev = null; }
+    st.setOpen(false, { reason: "trigger-hover", event: pev, cancel: function () {}, allowPropagation: function () {}, isCanceled: false, isPropagationAllowed: false });
+  } catch (e) {}
+}
 function _bdSub(m) {
 if (!m || m.__cesSubBd) return;
 m.__cesSubBd = true;
@@ -2300,8 +2323,42 @@ _syncAgDom(a.ctx, p, a.need ? a.oo : null); _sySubDom(m, a.ctx, p); _sySubs(acti
 }
 var evs = [["pointerenter", onHv], ["pointerover", onHv], ["pointermove", onHv], ["mouseenter", onHv], ["mouseover", onHv], ["mousemove", onHv], ["keydown", onKd], ["pointerdown", onUp], ["mousedown", onMd], ["pointerup", onUp], ["mouseup", onUp], ["click", onCk]], i;
 for (i = 0; i < evs.length; i += 1) m.addEventListener(evs[i][0], evs[i][1], true);
+  /* 离开兜底：Base UI 在「指针从子菜单移回父面板非 menuitem 区域」时可能不下发关闭，这里自行收起。 */
+  var subTrig = null, subEntered = false, subLeaveT = null;
+  try {
+    var lblId = String(m.getAttribute("aria-labelledby") || "");
+    subTrig = (lblId && doc.getElementById && doc.getElementById(lblId)) || _findOrchRow(activePanel);
+    subTrig = (subTrig && subTrig.closest && subTrig.closest('[role^="menuitem"]')) || subTrig;
+  } catch (e1) { subTrig = null; }
+  function clrSubLeave() { if (subLeaveT) { clearTimeout(subLeaveT); subLeaveT = null; } }
+  function armSubLeave() { if (subLeaveT) return; subLeaveT = setTimeout(function () { subLeaveT = null; _closeOrchSubMenu(m); }, 220); }
+  function onSubEnter() { subEntered = true; clrSubLeave(); }
+  function onSubDocMove(ev) {
+    if (m.isConnected === false) return;
+    var t = ev && ev.target;
+    if (!t || typeof t.nodeType !== "number") return;
+    if (m.contains && m.contains(t)) { subEntered = true; clrSubLeave(); return; }
+    if (subTrig && subTrig.contains && subTrig.contains(t)) { clrSubLeave(); return; }
+    if (subEntered) armSubLeave();
+  }
+  function onSubLeave(ev) {
+    if (!subEntered) return;
+    var rel = ev && ev.relatedTarget;
+    if (rel && m.contains && m.contains(rel)) return;
+    if (rel && subTrig && subTrig.contains && subTrig.contains(rel)) return;
+    armSubLeave();
+  }
+  m.addEventListener("pointerenter", onSubEnter, false);
+  m.addEventListener("pointerleave", onSubLeave, false);
+  doc.addEventListener("pointermove", onSubDocMove, { capture: true, passive: true });
 m.__cesSubUb = function () {
 for (var u = 0; u < evs.length; u += 1) m.removeEventListener(evs[u][0], evs[u][1], true);
+try {
+  m.removeEventListener("pointerenter", onSubEnter, false);
+  m.removeEventListener("pointerleave", onSubLeave, false);
+  doc.removeEventListener("pointermove", onSubDocMove, true);
+  clrSubLeave();
+} catch (e2) {}
 try {
 m.removeAttribute(_A_SUB); m.removeAttribute(_A_L2);
 for (var w of ovs) if (w && w !== m) w.removeAttribute(_A_SUB);
