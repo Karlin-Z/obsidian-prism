@@ -389,12 +389,29 @@ if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventLi
     });
   }
 
+  // 外置右键菜单扩展项：<rootDir>/context-menu-custom.json（可选，缺失或非法时返回 []）
+  // 支持直接数组或 { "items": [...] }，默认不引入任何自定义项，保持上游行为不变
+  function readCustomContextMenuItems() {
+    try {
+      const filePath = path.join(rootDir, 'context-menu-custom.json');
+      if (!fs.existsSync(filePath)) return [];
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const list = Array.isArray(raw) ? raw : Array.isArray(raw && raw.items) ? raw.items : [];
+      return list.filter((it) => it && typeof it === 'object');
+    } catch {
+      return [];
+    }
+  }
+
   function buildContextMenuChannelExpression(config = null, opts = null) {
     const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['contextMenu', 'codexFlow', 'language', 'lang', 'motionLevel']);
     const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
     if (!shouldEnableContextMenu(cfg)) return '';
     const { minRuntime, codeHash } = readCompiledContextMenuAssets(resolvedOpts);
     if (!minRuntime || !codeHash) return '';
+
+    // 外置自定义菜单项（无该文件时为空数组）
+    const customItemsJson = serializeJsonForEval(readCustomContextMenuItems());
 
     const bootCfgJson = serializeJsonForEval(cfg);
     const hashJson = serializeJsonForEval(codeHash);
@@ -438,6 +455,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         turnBarEnabled: effectiveCfg.codexFlow !== 'off' && effectiveCfg.codexFlow !== false,
         lang: effectiveCfg.language || effectiveCfg.lang || 'auto',
         motionLevel: effectiveCfg.motionLevel || 'ultra',
+        customItems: ${customItemsJson},
       };
       const existing = window.__agPrismContextMenu || globalThis.__agPrismContextMenu;
       if (existing && !existing.getState?.()?.destroyed && existing.__prismCodeHash === targetHash) {

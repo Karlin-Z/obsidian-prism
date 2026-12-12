@@ -31,7 +31,7 @@ const tr = (k, v, fb) => i18nMod()?.t?.(lang, k, v) ?? fb ?? k;
 let enabled = env.enabled !== false, turnBarOn = env.turnBarEnabled !== false && env.turnBarEnabled !== 'off', dead = false, bound = false, oBnd = false, sBusy = false;
 let lang = rLg(env.lang || 'auto'), mLvl = String(env.motionLevel || ga(de, 'data-ag-cs-motion') || 'ultra');
 let menuEl = null, subEl = null, subTid = null, toastEl = null, toastTid = null, styleEl = null, tbCtl = null;
-let curSel = '', items = [], actI = -1, lPos = null, rawPos = null, aZone = null;
+let curSel = '', items = [], actI = -1, lPos = null, rawPos = null, aZone = null, customList = [], customCmds = new Set();
 const clean = new Set(), fail = (reason, ex) => ({ ok: false, reason, ...ex }), inSide = (el) => !!el?.closest?.(SIDE);
 const vp = () => [+(win?.innerWidth || de?.clientWidth || 1280), +(win?.innerHeight || de?.clientHeight || 800)];
 const defer = (fn, ms) => { let c; const r = ms < 0 && reqRaf, run = () => { clean.delete(c); if (!dead) fn(); }, id = r ? reqRaf(run) : setT(run, ms < 0 ? Math.min(16, stepMs) : ms); clean.add(c = () => (r ? cxlRaf?.(id) : clrT(id))); return c; };
@@ -40,6 +40,12 @@ const mk = (t, txt) => { const n = doc.createElement(t); if (txt != null) n.text
 const infI = (id, ex, map) => { const fn = mod('__agPrismContextMenuInferIcon', 'inferIcon'); return fn ? fn(id, ex, map) : (ex && map?.[ex] ? ex : /copy/i.test(id) ? 'copy' : /btw/i.test(id) ? 'btw' : 'sparkle'); };
 const mkSvg = (name, sz = 15) => {
   if (!doc?.createElementNS) return mk('span');
+  // 兼容外置配置里的裸 SVG path（16x16 坐标系），有则直绘，不进图标表
+  if (typeof name === 'string' && /^[Mm]\s*[-+\d]/.test(name.trim())) {
+    const svg = sa(doc.createElementNS(NS, 'svg'), { width: String(sz), height: String(sz), viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+    svg.appendChild(sa(doc.createElementNS(NS, 'path'), { d: name.trim() }));
+    return svg;
+  }
   const map = iMap(), svg = sa(doc.createElementNS(NS, 'svg'), { width: String(sz), height: String(sz), viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
   for (const d of map[name] || FB_ICONS[name] || FB_ICONS.sparkle) svg.appendChild(sa(doc.createElementNS(NS, 'path'), { d }));
   return svg;
@@ -159,16 +165,74 @@ const runBtw = (selTxt = '', targetEl = null) => {
   else insT(ed, text ? '/btw ' + clip(text, 1200, 1) : '/btw ');
   return { ok: true, mode: 'fallback-composer', quoted: !!text };
 };
-const runCmd = async (cmd, selTxt = '') => {
+const CTX_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/i;
+const BUILTIN_CTX_IDS = new Set(['copy', 'btw', 'compact', 'learn', 'grill-me', 'plan', 'separator']);
+// 外置自定义项的命令归一化：自动补前导斜杠，非法命令返回空串
+const normCmdStr = (raw) => {
+  let s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s[0] !== '/') s = '/' + s;
+  return /^\/[a-z0-9][a-z0-9_-]{0,47}$/.test(s) ? s : '';
+};
+const pickCustomLabel = (it) => {
+  const lb = it && it.labels && typeof it.labels === 'object' ? it.labels : null;
+  return String((lb && (lb[lang] || lb.en || lb['zh-CN'])) || it?.label || it?.id || '');
+};
+const normCustomNode = (raw, inherit) => {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim();
+  if (!CTX_ID_RE.test(id) || BUILTIN_CTX_IDS.has(id)) return null;
+  const command = normCmdStr(raw.command) || (inherit ? inherit.command : '');
+  const args = String(raw.args ?? (inherit ? inherit.args : '') ?? '').trim().slice(0, 64);
+  const passSelection = raw.passSelection !== undefined ? raw.passSelection !== false : inherit ? inherit.passSelection : true;
+  const selectionOnly = raw.selectionOnly !== undefined ? raw.selectionOnly === true : inherit ? inherit.selectionOnly : false;
+  const node = {
+    id, command, args, passSelection, selectionOnly,
+    label: String(raw.label || '').trim(),
+    labels: raw.labels && typeof raw.labels === 'object' ? raw.labels : null,
+    icon: typeof raw.icon === 'string' ? raw.icon.trim() : '',
+    disabled: raw.disabled === true,
+    children: [],
+  };
+  if (Array.isArray(raw.children)) {
+    const seen = new Set();
+    for (const c of raw.children) {
+      const cn = normCustomNode(c, { command: node.command, args: '', passSelection, selectionOnly });
+      if (!cn || seen.has(cn.id)) continue;
+      seen.add(cn.id);
+      node.children.push(cn);
+    }
+  }
+  if (!command && !node.children.length) return null;
+  return node;
+};
+const setCustomItems = (list) => {
+  customList = [];
+  customCmds = new Set();
+  if (!Array.isArray(list)) return;
+  const seen = new Set();
+  for (const raw of list) {
+    const it = normCustomNode(raw, null);
+    if (!it || seen.has(it.id)) continue;
+    seen.add(it.id);
+    customList.push(it);
+    if (it.command) customCmds.add(it.command);
+    for (const c of it.children) if (c.command) customCmds.add(c.command);
+  }
+};
+const runCmd = async (cmd, selTxt = '', cmdOpts = null) => {
   if (dead) return fail('destroyed');
   const raw = String(cmd || '').trim().toLowerCase(), norm = raw[0] === '/' ? raw : '/' + raw, cx = { command: norm };
   if (norm === '/btw') return runBtw(selTxt);
-  if (!CMDS.has(norm)) return fail('unsupported-command', cx);
+  if (!CMDS.has(norm) && !customCmds.has(norm)) return fail('unsupported-command', cx);
   if (sBusy) return fail('busy', cx);
   sBusy = true;
   try {
     const { ed, rootEl, err } = await findActEmp(cx); if (err) return err;
-    const scid = gCid(ed), guard = () => (dead ? fail('destroyed', cx) : ed.isConnected === false || (scid && gCid() !== scid) ? fail('session-changed', cx) : null), quote = norm === '/compact' ? '' : clip(selTxt, 1200, 1);
+    // 外置项可携带参数后缀（如 pro-review pro）并可选择不附带选区
+    const argsStr = String(cmdOpts?.args || '').trim().slice(0, 64);
+    const passSel = cmdOpts?.passSelection !== false && norm !== '/compact';
+    const scid = gCid(ed), guard = () => (dead ? fail('destroyed', cx) : ed.isConnected === false || (scid && gCid() !== scid) ? fail('session-changed', cx) : null), quote = passSel ? clip(selTxt, 1200, 1) : '';
     insT(ed, norm);
     const bare = norm.slice(1), re = new RegExp('(?:^|\\s)/?' + bare.replace('-', '\\-') + '(?:\\s|$)', 'i');
     let opt = null, pickEl = null;
@@ -186,13 +250,14 @@ const runCmd = async (cmd, selTxt = '') => {
     pickEl = pickEl || opt; const picked = !!pickEl?.click;
     if (picked) safe(() => pickEl.click());
     else { const cur = edTxt(ed).toLowerCase(); if (cur.startsWith(norm) && cur.slice(norm.length).trimStart().startsWith(norm)) return fail('duplicate-command', cx); }
-    if (quote) { if (picked) { await waitStep(); const ab = guard(); if (ab) return ab; } insT(ed, '\n' + quote); }
+    if (argsStr) { if (picked) { await waitStep(); const ab = guard(); if (ab) return ab; } insT(ed, ' ' + argsStr); }
+    if (quote) { if (picked && !argsStr) { await waitStep(); const ab = guard(); if (ab) return ab; } insT(ed, '\n' + quote); }
     await waitStep(); const ab = guard(); if (ab) return ab;
     let sb = null;
     for (const sc of [rootEl, ed.closest?.(BOX), doc]) { if (!sc) continue; for (const b of qa(SEND, sc)) if (!inSide(b) && !b.disabled && ga(b, 'aria-disabled') !== 'true' && !b.hasAttribute?.('disabled')) { sb = b; break; } if (sb) break; }
     let sm = 'enter-key';
     if (sb?.click) { safe(() => sb.click()); sm = 'click-send-button'; } else fireEvt(ed, 'KeyboardEvent', 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true });
-    return { ok: true, command: norm, pickedFromMenu: picked, hasQuote: !!quote, submitMethod: sm };
+    return { ok: true, command: norm, pickedFromMenu: picked, hasQuote: !!quote, submitMethod: sm, ...(argsStr ? { args: argsStr } : null) };
   } finally { sBusy = false; }
 };
 const cpSel = async (text) => {
@@ -223,7 +288,7 @@ const close = (imm = false) => {
 };
 const runAct = (fn) => (e) => { stop(e); close(); const r = safe(() => fn?.()); if (typeof r?.catch === 'function') r.catch(() => {}); };
 const mkBox = (cls, extra) => { const b = sa(noTr(mk('div')), { class: cls, role: 'menu', 'data-ag-prism-ctx-menu': '1', 'data-ag-cs-prism-box': '1', 'data-ag-cs-prism-reflect': 'bottom', ...extra }); b.addEventListener('mousedown', (e) => e.preventDefault?.()); return b; };
-const mkRowBtn = (row, sz = 14) => { const b = sa(mk('button'), { class: 'ag-cs-ctx-item', role: 'menuitem', 'data-ctx-action': row.id, type: 'button' }); if (row.disabled) b.disabled = true; b.appendChild(mkSvg(infI(row.id, row.icon, iMap()), sz)); const l = mk('span', row.label || row.id); l.className = 'ag-cs-ctx-lbl'; b.appendChild(l); return b; };
+const mkRowBtn = (row, sz = 14) => { const b = sa(mk('button'), { class: 'ag-cs-ctx-item', role: 'menuitem', 'data-ctx-action': row.id, type: 'button' }); if (row.disabled) b.disabled = true; b.appendChild(mkSvg(row.icon && typeof row.icon === 'string' && /^[Mm]\s*[-+\d]/.test(row.icon) ? row.icon : infI(row.id, row.icon, iMap()), sz)); const l = mk('span', row.label || row.id); l.className = 'ag-cs-ctx-lbl'; b.appendChild(l); return b; };
 const openSub = (ab, list) => {
   closeSub(true); if (!menuEl || !list?.length) return;
   const sub = mkBox('ag-cs-ctx-submenu');
@@ -254,6 +319,24 @@ if (!spec) return null;
 aZone = spec.zone || 'conversation';
 const el = mkBox('ag-cs-ctx-menu', { tabindex: '-1', 'data-ag-cs-ctx-mode': sel ? 'selection' : 'plain', 'data-ag-cs-ctx-zone': aZone, 'data-ag-cs-ctx-lang': lang });
 const qaList = Array.isArray(spec.quickActions) ? spec.quickActions.slice(0, 4) : [], qaIds = new Set(qaList.map((q) => q.id)), rows = (Array.isArray(spec.items) ? spec.items : []).filter((r) => r && (r.separator || !qaIds.has(r.id))).slice(0, 9);
+// 外置自定义菜单项：仅会话区追加，排在原生菜单项之后（选区与参数后缀不改动原生项行为）
+if (aZone === 'conversation' && customList.length) {
+  const usedIds = new Set(rows.filter((r) => r && !r.separator && r.id).map((r) => r.id));
+  const mkRun = (node) => () => runCmd(node.command, node.passSelection ? sel : '', { args: node.args, passSelection: node.passSelection });
+  const customRows = [];
+  for (const c of customList) {
+    if (c.disabled || usedIds.has(c.id)) continue;
+    if (c.selectionOnly && !sel) continue;
+    const kids = c.children.filter((ch) => !ch.disabled && !(ch.selectionOnly && !sel));
+    if (kids.length) {
+      customRows.push({ id: c.id, label: pickCustomLabel(c), icon: c.icon, submenu: kids.map((ch) => ({ id: ch.id, label: pickCustomLabel(ch), icon: ch.icon, run: mkRun(ch) })) });
+    } else if (c.command) {
+      customRows.push({ id: c.id, label: pickCustomLabel(c), icon: c.icon, run: mkRun(c) });
+    } else continue;
+    usedIds.add(c.id);
+  }
+  if (customRows.length) { rows.push({ separator: true }); for (const r of customRows) rows.push(r); }
+}
 items = [];
 if (qaList.length) {
   const rail = sa(mk('div'), { class: 'ag-cs-ctx-rail', role: 'group' });
@@ -301,17 +384,19 @@ const syncTurnBar = () => {
   if (!tbCtl) tbCtl = tbm.createTurnBarController({ win, doc, getLang: () => lang, onToast: toast, triggerBtw: runBtw, triggerSlash: runCmd }); else tbCtl.sync();
 };
 const isOpen = () => !!(menuEl && menuEl.isConnected !== false), isActive = () => !dead && enabled;
-const getState = () => ({ enabled, destroyed: dead, open: isOpen(), active: isActive(), zone: aZone, lang, motionLevel: mLvl, selectedText: curSel, position: lPos ? { ...lPos } : null, actions: items.map((it) => it.id), activeIndex: actI, listenerBound: bound });
+const getState = () => ({ enabled, destroyed: dead, open: isOpen(), active: isActive(), zone: aZone, lang, motionLevel: mLvl, selectedText: curSel, position: lPos ? { ...lPos } : null, actions: items.map((it) => it.id), activeIndex: actI, listenerBound: bound, customActions: customList.map((it) => it.id) });
 const sync = (opts = {}) => {
   if (dead) return getState();
   const prev = lang;
+  let customChanged = false;
   if (opts) {
     if ('enabled' in opts) enabled = opts.enabled !== false && opts.enabled !== 'off';
     if ('turnBarEnabled' in opts) turnBarOn = opts.turnBarEnabled !== false && opts.turnBarEnabled !== 'off';
     if (opts.lang) lang = rLg(opts.lang);
     if (opts.motionLevel) mLvl = String(opts.motionLevel);
+    if ('customItems' in opts) { setCustomItems(opts.customItems); customChanged = true; }
   }
-  if (enabled) { mkSty(); toggleCtx(true); syncTurnBar(); if (menuEl && rawPos && lang !== prev) openAt(rawPos[0], rawPos[1], { selectedText: curSel }); } else { close(); toggleCtx(false); syncTurnBar(); }
+  if (enabled) { mkSty(); toggleCtx(true); syncTurnBar(); if (menuEl && rawPos && (lang !== prev || customChanged)) openAt(rawPos[0], rawPos[1], { selectedText: curSel }); } else { close(); toggleCtx(false); syncTurnBar(); }
   return getState();
 };
 const destroy = () => {
@@ -320,8 +405,9 @@ const destroy = () => {
   clean.forEach((f) => safe(f)); clean.clear(); qa('.ag-cs-ctx-menu,.ag-cs-ctx-submenu,.ag-cs-ctx-toast').forEach((n) => safe(() => n.remove())); safe(() => styleEl?.remove?.()); styleEl = null;
   const pr = doc?.getElementById?.(PO_ID) || qs('#' + PO_ID); if (pr && !pr.children?.length) safe(() => pr.remove());
 };
+if (Array.isArray(env.customItems)) setCustomItems(env.customItems);
 if (doc && enabled) { mkSty(); toggleCtx(true); syncTurnBar(); }
-return { sync, destroy, isOpen, isActive, getState, openAt, close, triggerBtw: runBtw, triggerSlashCommand: runCmd };
+return { sync, destroy, isOpen, isActive, getState, openAt, close, setCustomItems, triggerBtw: runBtw, triggerSlashCommand: runCmd };
 }
 safe(() => G.__agPrismContextMenu?.destroy?.());
 const api = Object.assign(createContextMenuController(), { createContextMenuController });

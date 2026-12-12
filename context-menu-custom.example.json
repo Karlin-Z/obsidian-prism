@@ -1,0 +1,93 @@
+{
+  "_comment": "黑曜棱镜 · 外置右键菜单扩展项。复制为 context-menu-custom.json 后生效（缺省不存在时不加载任何自定义项）。字段说明见 docs/LOCAL_EXECUTOR_MENU.md。",
+  "items": [
+    {
+      "id": "claude-review",
+      "command": "/claude-review",
+      "label": "Claude 评审",
+      "labels": {
+        "zh-CN": "Claude 评审",
+        "zh-TW": "Claude 評審",
+        "en": "Claude review",
+        "ja": "Claude レビュー",
+        "ko": "Claude 리뷰",
+        "es": "Revisión con Claude",
+        "fr": "Relecture par Claude",
+        "de": "Claude-Überprüfung",
+        "tr": "Claude incelemesi"
+      },
+      "icon": "M8 1.8l4.6 2v4.1c0 2.9-2 5.2-4.6 6.1-2.6-.9-4.6-3.2-4.6-6.1V3.8zM5.9 8.1l1.7 1.7 3-3.2",
+      "selectionOnly": false,
+      "passSelection": true
+    },
+    {
+      "id": "pro-review",
+      "command": "/pro-review",
+      "label": "内置模型评审",
+      "labels": {
+        "zh-CN": "内置模型评审",
+        "zh-TW": "內置模型評審",
+        "en": "Pro model review",
+        "ja": "内蔵モデルレビュー",
+        "ko": "내장 모델 리뷰",
+        "es": "Revisión con modelo Pro",
+        "fr": "Relecture modèle Pro",
+        "de": "Pro-Modell-Prüfung",
+        "tr": "Pro model incelemesi"
+      },
+      "icon": "M8 1.5l1.6 4.4 4.4 1.6-4.4 1.6L8 13.5l-1.6-4.4L2 7.5l4.4-1.6z",
+      "selectionOnly": false,
+      "passSelection": true,
+      "children": [
+        {
+          "id": "pro-review-pro",
+          "args": "pro",
+          "label": "Pro 最高档",
+          "labels": {
+            "zh-CN": "Pro 最高档",
+            "zh-TW": "Pro 最高檔",
+            "en": "Pro (highest tier)",
+            "ja": "Pro（最上位）",
+            "ko": "Pro（최고 등급）"
+          }
+        },
+        {
+          "id": "pro-review-flash",
+          "args": "flash",
+          "label": "Flash 均衡档",
+          "labels": {
+            "zh-CN": "Flash 均衡档",
+            "zh-TW": "Flash 均衡檔",
+            "en": "Flash (balanced)",
+            "ja": "Flash（バランス）",
+            "ko": "Flash（균형）"
+          }
+        },
+        {
+          "id": "pro-review-flash-lite",
+          "args": "flash_lite",
+          "label": "Flash Lite 轻量档",
+          "labels": {
+            "zh-CN": "Flash Lite 轻量档",
+            "zh-TW": "Flash Lite 輕量檔",
+            "en": "Flash Lite (light)",
+            "ja": "Flash Lite（軽量）",
+            "ko": "Flash Lite（경량）"
+          }
+        },
+        {
+          "id": "pro-review-inherit",
+          "args": "inherit",
+          "label": "继承当前模型",
+          "labels": {
+            "zh-CN": "继承当前模型",
+            "zh-TW": "繼承目前模型",
+            "en": "Inherit current",
+            "ja": "現在のモデルを継承",
+            "ko": "현재 모델 상속"
+          }
+        }
+      ]
+    }
+  ]
+}
