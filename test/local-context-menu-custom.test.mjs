@@ -618,3 +618,60 @@ test('5. 斜杠命令优先 execCommand 写入，并等待发送按钮可用后�
   assert.equal(sends, 1, '发送按钮可用后必须自动点击发送');
   ctl.destroy();
 });
+
+test('6. 会话守卫以编辑器所在会话为准，不因无参 gCid() 指向其它后台会话而误判 session-changed', async () => {
+  const mkEnv = () => {
+    const env = createMockEnv();
+    const box = env.makeEl('div', { attrs: { 'data-testid': 'agent-input-box' } });
+    const ed = env.makeEl('div', { attrs: { contenteditable: 'true' }, text: '' });
+    const send = env.makeEl('button', { attrs: { 'data-testid': 'input-send-button' } });
+    send.disabled = true;
+    let sends = 0;
+    send.addEventListener('click', () => { if (!send.disabled) sends++; });
+    box.appendChild(ed);
+    box.appendChild(send);
+    env.rootEl.appendChild(box);
+    env.setExecCommandHandler((cmd, val, focus) => {
+      if (cmd !== 'insertText' || !focus) return false;
+      focus.textContent = String(focus.textContent || '') + String(val);
+      return true;
+    });
+    return { env, ed, send, sent: () => sends };
+  };
+
+  // 1) 无参 gCid()（bridge.readCascadeId()）指向另一个后台会话时，仍须正常发送
+  {
+    const { env, send, sent } = mkEnv();
+    const ctl = ctxMenuMod.createContextMenuController({
+      doc: env.doc, win: env.win, nav: env.nav, loc: env.loc,
+      stepDelayMs: 20,
+      draftDom: { readEditorPlainText: (el) => el.textContent || '' },
+      bridge: { readCascadeId: (el) => (el ? 'cid-active-editor' : 'cid-other-background') },
+    });
+    setTimeout(() => { send.disabled = false; }, 60);
+    const res = await ctl.triggerSlashCommand('/compact');
+    assert.equal(res.ok, true, `不得被会话守卫误杀（reason=${res.reason || ''}）`);
+    assert.equal(res.submitMethod, 'click-send-button', '必须点击发送按钮');
+    assert.equal(sent(), 1, '发送按钮必须被点击一次');
+    ctl.destroy();
+  }
+
+  // 2) 编辑器真的切到另一个会话时，仍必须中止
+  {
+    const { env, send, sent } = mkEnv();
+    let cid = 'cid-active-editor';
+    const ctl = ctxMenuMod.createContextMenuController({
+      doc: env.doc, win: env.win, nav: env.nav, loc: env.loc,
+      stepDelayMs: 20,
+      draftDom: { readEditorPlainText: (el) => el.textContent || '' },
+      bridge: { readCascadeId: (el) => (el ? cid : 'cid-other-background') },
+    });
+    setTimeout(() => { cid = 'cid-switched'; }, 70);
+    send.disabled = false;
+    const res = await ctl.triggerSlashCommand('/compact');
+    assert.equal(res.ok, false, '会话切换后必须中止');
+    assert.equal(res.reason, 'session-changed');
+    assert.equal(sent(), 0, '中止后不得发送');
+    ctl.destroy();
+  }
+});

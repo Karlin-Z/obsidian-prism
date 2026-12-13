@@ -238,7 +238,7 @@ const runCmd = async (cmd, selTxt = '', cmdOpts = null) => {
     // 外置项可携带参数后缀（如 pro-review pro）并可选择不附带选区
     const argsStr = String(cmdOpts?.args || '').trim().slice(0, 64);
     const passSel = cmdOpts?.passSelection !== false && norm !== '/compact';
-    const scid = gCid(ed), guard = () => (dead ? fail('destroyed', cx) : ed.isConnected === false || (scid && gCid() !== scid) ? fail('session-changed', cx) : null), quote = passSel ? clip(selTxt, 1200, 1) : '';
+    const scid = gCid(ed), guard = () => (dead ? fail('destroyed', cx) : ed.isConnected === false || (scid && gCid(ed) !== scid) ? fail('session-changed', cx) : null), quote = passSel ? clip(selTxt, 1200, 1) : '';
     insT(ed, norm);
     const bare = norm.slice(1), re = new RegExp('(?:^|\\s)/?' + bare.replace('-', '\\-') + '(?:\\s|$)', 'i');
     let opt = null, pickEl = null;
