@@ -112,24 +112,74 @@
     return opts.findFallback(doc);
   }
 
-  function shortenTriggerModelText(s) {
+  function shortenTriggerModelText(s, isOrch) {
     if (!s || typeof s !== 'string') return s;
-    if (!/\b(?:Orchestrator|Gemini|Claude)\b/i.test(s)) return s;
-    return s
-      .replace(/\bOrchestrator\b/gi, 'Orch')
+    if (!/\b(?:Orchestrator|Orch|Gemini|Claude)\b/i.test(s)) return s;
+    let out = s
       .replace(/\bGemini\s+\d+(?:\.\d+)?\s+/gi, '')
       .replace(/\bClaude\s+/gi, '')
       .replace(/ {2,}/g, ' ');
+    if (isOrch) {
+      out = out
+        .replace(/^\s*\b(?:Orchestrator|Orch)\b\s*/i, '')
+        .replace(/^\s+/, '');
+    } else {
+      out = out.replace(/\bOrchestrator\b/gi, 'Orch');
+    }
+    return out;
   }
 
-  function applyShortTriggerText(btn) {
+  function makeOrchIcon(ownerDoc) {
+    if (!ownerDoc || typeof ownerDoc.createElementNS !== 'function') return null;
+    const svg = ownerDoc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('data-ag-orch-icon', '1');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.cssText = 'width:14px;height:14px;flex-shrink:0;opacity:.92;';
+    const shapes = [
+      ['circle', { cx: '3.2', cy: '8', r: '1.8' }],
+      ['circle', { cx: '12.8', cy: '4', r: '1.7' }],
+      ['circle', { cx: '12.8', cy: '12', r: '1.7' }],
+      ['path', { d: 'M5 7.4L11.1 4.6M5 8.6L11.1 11.4' }]
+    ];
+    for (const [tag, attrs] of shapes) {
+      const el = ownerDoc.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const k of Object.keys(attrs)) el.setAttribute(k, attrs[k]);
+      svg.appendChild(el);
+    }
+    return svg;
+  }
+
+  function syncOrchIcon(ownerDoc, btn, isOrch) {
+    if (!btn) return;
+    const existing = btn.querySelector?.('[data-ag-orch-icon="1"]');
+    if (!isOrch) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) {
+      if (btn.firstChild !== existing) btn.insertBefore(existing, btn.firstChild);
+      return;
+    }
+    const svg = makeOrchIcon(ownerDoc);
+    if (svg) btn.insertBefore(svg, btn.firstChild);
+  }
+
+  function applyShortTriggerText(btn, isOrch) {
     const labelEl = btn?.querySelector?.('[data-testid="model-selector-trigger-label"], span.min-w-0');
     if (!labelEl) return;
     const walk = (node) => {
       if (!node) return;
       if (node.nodeType === 3) {
         const cur = node.nodeValue || '';
-        const next = shortenTriggerModelText(cur);
+        const next = shortenTriggerModelText(cur, isOrch);
         if (next !== cur) node.nodeValue = next;
         return;
       }
@@ -166,7 +216,7 @@
         hasExp = true;
       }
       if (hasExp) {
-        const dispBase = shortenTriggerModelText(expBase);
+        const dispBase = shortenTriggerModelText(expBase, false);
         const normFull = (expBase + expEff).replace(/\s+/g, ' ').trim();
         const dispFull = (dispBase + expEff).replace(/\s+/g, ' ').trim();
         const spanFull = String(outerSpan.textContent || '').replace(/\s+/g, ' ').trim();
@@ -183,7 +233,9 @@
         }
       }
     }
-    applyShortTriggerText(btn);
+    const isOrch = Boolean(profile.isOrchestrator);
+    syncOrchIcon(doc, btn, isOrch);
+    applyShortTriggerText(btn, isOrch);
     const trigLbl = profile.locked
       ? profile.modelOption && helpers.parseModelLabel(profile.modelOption.label)
         ? profile.currentLabel
