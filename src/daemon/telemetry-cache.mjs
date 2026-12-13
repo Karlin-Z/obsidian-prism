@@ -261,6 +261,7 @@ export async function ensureMetricsCollector(tel, entry = null) {
       force: Boolean(input?.force),
       freshContext: Boolean(input?.freshContext),
       quotaRefresh: Boolean(input?.quotaRefresh),
+      quotaBypassCooldown: Boolean(input?.quotaBypassCooldown),
       selectLatest: input?.selectLatest === false ? false : true,
       includeConversations: input?.includeConversations !== false,
     };

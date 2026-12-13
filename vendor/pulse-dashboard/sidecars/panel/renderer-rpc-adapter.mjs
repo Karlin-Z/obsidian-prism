@@ -41,6 +41,8 @@ function buildRendererRpcParams(method, body = {}) {
       if (Number.isInteger(lsc) && lsc >= 0 && lsc <= 1000000) safeParams.lastStepCount = lsc;
       if (typeof body?.lastStepSig === 'string' && body.lastStepSig.length > 0 && body.lastStepSig.length <= 512) safeParams.lastStepSig = body.lastStepSig;
     }
+  } else if (method === 'GetUserStatus') {
+    if (body?.forceRefresh === true) safeParams.forceRefresh = true;
   } else if (method === 'GetAllCascadeTrajectories') {
     const rawMax = Number(body?.maxEntries);
     if (Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 4096) safeParams.maxEntries = rawMax;
@@ -783,9 +785,25 @@ const execWithLs = async (activeLs, retry = false) => {
     const r = await activeLs.getUserStatus({});
     const us = (r && r.userStatus) || {};
     const cfgs = (us.cascadeModelConfigData && us.cascadeModelConfigData.clientModelConfigs) || [];
+    const forceQ = params.forceRefresh === true;
     const rx = inspectReduxQuota();
     let quotaSummary = rx.summary;
-    if (quotaSummary) {
+    if (forceQ) {
+      // 强制刷新：直接穿透宿主缓存拉取云端实时配额（绕过 Redux / 本地 5 分钟缓存）
+      clearCachedRef('__agPrismLazyQuota');
+      try {
+        const cloudF = findCloudCodeService();
+        if (cloudF && typeof cloudF.retrieveUserQuotaSummary === 'function') {
+          const rawQsF = await cloudF.retrieveUserQuotaSummary(true);
+          const rawGroupsF = (rawQsF && Array.isArray(rawQsF.groups) && rawQsF.groups) || (rawQsF && rawQsF.response && Array.isArray(rawQsF.response.groups) && rawQsF.response.groups) || null;
+          const projF = rawGroupsF ? projectQuotaGroups(rawGroupsF) : undefined;
+          if (projF) {
+            quotaSummary = projF;
+            try { if (g) Object.defineProperty(g, '__agPrismLazyQuota', { value: { at: Date.now(), summary: projF }, configurable: true, writable: true, enumerable: false }); } catch { try { if (g) g.__agPrismLazyQuota = { at: Date.now(), summary: projF }; } catch {} }
+          }
+        }
+      } catch {}
+    } else if (quotaSummary) {
       clearCachedRef('__agPrismLazyQuota');
     } else if (rx.emptyCold) {
       const now = Date.now();
