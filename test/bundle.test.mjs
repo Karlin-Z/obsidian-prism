@@ -467,6 +467,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
       toggle() { dockOpenCalls.push({ toggled: true }); },
     };
     openDockBtn.dispatch('click');
+    await new Promise((r) => setTimeout(r, 15));
     assert.equal(dockOpenCalls.length, 1);
     assert.equal(dockOpenCalls[0]?.tab, 'appearance');
     sandbox.window.__agOpenSettings('ai');
@@ -2958,6 +2959,7 @@ test('Prism v1.0 regression guard: Thought Translator overlay (.ag-prism-thought
     const openedDockTabs = [];
     sandbox.window.__agPrismDock = { open(opts) { openedDockTabs.push(opts?.tab); } };
     bridgeOpenBtn.dispatch('click');
+    await new Promise((r) => setTimeout(r, 15));
     sandbox.window.__agOpenSettings('system');
     assert.deepEqual(openedDockTabs, ['appearance', 'system']);
 

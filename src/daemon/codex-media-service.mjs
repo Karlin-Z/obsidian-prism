@@ -28,7 +28,7 @@ import {
 } from '../../vendor/wallpaper/media-security.mjs';
 
 const LOOPBACK_HOST = '127.0.0.1';
-const MAX_ENTRIES = 256;
+const MAX_ENTRIES = 1024;
 const MAX_REGISTER_PATHS = 32;
 const MAX_SVG_BYTES = 2 * 1024 * 1024;
 const MEDIA_ROUTE_PREFIX = '/api/codex-media/';

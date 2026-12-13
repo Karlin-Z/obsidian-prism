@@ -45,13 +45,44 @@ const WGC_TRUSTED_EXE_SHA256 = Object.freeze([
   '3ab6b34bfb54e2b1e402965aa47b46f85fff55e52d4574fbc4d0f44edc4e2cab',
   'd33dda446b2ee2c97b0b6d9c7ff68a9ee1bf6144ed22ac94bdd0a7c7dc0da78c',
   'b8bda8b31b5fcea9456ed05121b5886ba1f5770ae42a9250dbbd4f1377a2f896',
+  'ba0478d57f006d7b952922b9a8028631559fe77f0d2964351c320a611484f4f1',
+  'c8a521524ca133e594a8a18229afb2fb0ad3b86ad54fc16ecace802b9bc5ab65',
   // WGC_TRUSTED_EXE_SHA256_APPEND_MARKER
 ]);
+
+const DLC_OFFICIAL_ED25519_PUBKEYS = Object.freeze(['x2uDORYuzN7hb7bS//VtS+WtpKSlcTgEPGPeaOZAojE=']);
+
+/**
+ * 构造 DLC 清单完整性规范化签名原文（L0 纯函数，零副作用）。
+ */
+function buildDlcIntegritySignPayload(manifest) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return '';
+  const id = typeof manifest.id === 'string' ? manifest.id.trim() : '';
+  const version = typeof manifest.version === 'string' ? manifest.version.trim() : '';
+  if (!id || !version || /[\r\n]/.test(id) || /[\r\n]/.test(version)) return '';
+  const files = manifest.integrity?.files;
+  if (!files || typeof files !== 'object' || Array.isArray(files)) return '';
+  const proto = Object.getPrototypeOf(files);
+  if (proto !== Object.prototype && proto !== null) return '';
+  const keys = Object.keys(files);
+  if (keys.length === 0) return '';
+  keys.sort();
+  const lines = [];
+  for (const rel of keys) {
+    if (!rel || /[\r\n]/.test(rel) || files[rel] === null || files[rel] === undefined) return '';
+    const digest = String(files[rel]).trim().toLowerCase();
+    if (!digest || /[\r\n]/.test(digest)) return '';
+    lines.push(`${rel}:${digest}`);
+  }
+  return `obsidian-prism-dlc-v1\n${id}\n${version}\n${lines.join('\n')}`;
+}
 
 module.exports = {
   PERIODIC_3D_MIN_VERSION,
   PERIODIC_3D_TRUSTED_FILES,
   WGC_BRIDGE_REL,
   WGC_TRUSTED_EXE_SHA256,
+  DLC_OFFICIAL_ED25519_PUBKEYS,
   isTrustedFileDigest,
+  buildDlcIntegritySignPayload,
 };

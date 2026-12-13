@@ -63,6 +63,9 @@
     '& .ag-art-toc-item{appearance:none;width:100%;text-align:left;padding:5px 8px;border:0;border-left:2px solid transparent;border-radius:7px;background:transparent;color:var(--ag-prism-text-secondary);font:450 11.5px/1.35 inherit;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;transition:.11s var(--ag-art-eo);transition-property:background-color,color,border-color;&:hover{background:var(--ag-prism-bg-hover);color:var(--ag-prism-text-primary);}&[data-active="1"]{background:var(--ag-prism-accent-soft);color:var(--ag-prism-text-primary);border-left-color:var(--ag-prism-accent);font-weight:560;}&[data-level="2"]{padding-left:14px;}&[data-level="3"]{padding-left:22px;color:var(--ag-prism-text-muted);font-size:11px;}&[data-level="4"]{padding-left:30px;color:var(--ag-prism-text-muted);font-size:10.5px;}}',
     '& .ag-art-minimap{position:absolute;right:14px;top:50%;transform:translate3d(0,-50%,0);z-index:26;display:flex;flex-direction:column;align-items:flex-end;gap:7px;padding:10px 6px;border-radius:10px;cursor:pointer;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .16s var(--ag-art-eo),visibility 0s linear .16s;&[data-visible="1"]{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .16s var(--ag-art-eo),visibility 0s linear 0s;}}',
     '& .ag-art-mm-tick{height:2px;border-radius:999px;background:var(--ag-prism-border-strong);opacity:.55;transition:.16s var(--ag-art-eo);transition-property:width,opacity,background-color,box-shadow;&[data-level="1"]{width:18px;}&[data-level="2"]{width:13px;}&[data-level="3"]{width:9px;}&[data-level="4"]{width:7px;}&[data-active="1"]{background:var(--ag-prism-accent);opacity:1;box-shadow:0 0 8px var(--ag-prism-accent-border);}}',
+    '& [data-side-panel-strip="true"],& .agy-aux-tab{position:relative;z-index:45;-webkit-app-region:no-drag;app-region:no-drag;}',
+    '& [data-testid="side-panel-tab-strip-scroller"],& .agy-aux-tab .agy-hover-actions,& .agy-aux-tab .agy-hover-actions button,& .ag-ss-native-tab,& [data-ag-vtabs-tab="1"]{-webkit-app-region:no-drag;app-region:no-drag;}',
+    '& [data-testid="side-panel-drag-spacer"]{-webkit-app-region:drag;app-region:drag;}',
     '&[data-ag-cs-motion="off"] :is([data-ag-artifact-owned="1"],[data-ag-artifact-owned="1"] *){transition:none !important;animation:none !important;}',
     '&:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-perf-mode="eco"],[data-ag-cs-motion="off"]) :is(.ag-art-toc-pop,.ag-art-mm-flyout){backdrop-filter:none !important;}',
     '}',
@@ -477,83 +480,60 @@
       if (prevOpen) rim();
     }
 
-    function polishArtifactView(v) {
-      if (dead || !v || v.isConnected === false) return false;
-      ensureStyle(); sa(v, 'data-ag-artifact-polished', '1'); sa(v, 'data-ag-art-width', widthMode);
-      polishFrontmatter(v); polishCheckboxes(v); buildControls(v);
-      return true;
-    }
-
-    function sync(scopeEl) {
-      if (dead || !doc) return 0;
-      for (const v of [...states.keys()]) if (v.isConnected === false) cleanupView(v);
-      const rootNode = scopeEl && isFn(scopeEl.querySelectorAll) ? scopeEl : doc, views = [];
-      if (rootNode !== doc && rootNode.matches?.(ART_SEL)) views.push(rootNode);
-      for (const f of qsa(rootNode, ART_SEL)) if (!views.includes(f)) views.push(f);
-      for (const v of views) polishArtifactView(v);
-      return views.length;
-    }
-
-    const getWidthMode = () => widthMode;
-    const canToggleWidth = () => { const v = activeView(); return Boolean(v && viewWidth(v) > MIN_WIDE); };
-    function animW(v, full) {
-      const c = qs(v, CNT_SEL) || qs(v, MD_SEL), st = c?.style;
-      if (!st?.setProperty || ga(doc?.documentElement, 'data-ag-cs-motion') === 'off') return;
-      const f = Math.round(Number(c.getBoundingClientRect?.().width) || 0), p = Math.round(Number(c.parentElement?.getBoundingClientRect?.().width) || viewWidth(v) || 0), t = full ? p : Math.min(p, 896);
-      if (!(f > 0 && t > 0 && f !== t)) return;
-      st.setProperty('max-width', `${f}px`, 'important');
-      const go = () => { if (dead || c.isConnected === false) return; st.setProperty('max-width', `${t}px`, 'important'); const fin = () => { try { st.removeProperty('max-width'); c.removeEventListener?.('transitionend', onE); } catch {} }; const onE = (e) => { if (!e || e.propertyName === 'max-width') fin(); }; c.addEventListener?.('transitionend', onE); (win?.setTimeout || setTimeout)(fin, 280); };
-      if (isFn(win?.requestAnimationFrame)) win.requestAnimationFrame(go); else go();
-    }
-    function toggleWidth() {
-      const nextFull = widthMode !== 'full';
-      for (const v of states.keys()) if (v.isConnected !== false) animW(v, nextFull);
-      widthMode = nextFull ? 'full' : 'centered';
-      try { ls?.setItem?.(WIDTH_STORE_KEY, widthMode); } catch {}
-      for (const [v, st] of states.entries()) if (v.isConnected !== false) syncResponsive(v, st);
-      return widthMode;
-    }
-    function toggleToc() { const v = activeView(), st = v ? states.get(v) : null; return st ? setTocOpen(st, !st.tocOpen) : false; }
-    function getTitle() {
-      const v = activeView(); if (!v) return 'artifact';
-      const hdr = qs(v, HDR_SEL) || states.get(v)?.headerRow || null;
-      if (hdr) {
-        const txt = arr(hdr.children).filter((c) => ga(c, OWNED) !== '1' && tagOf(c) !== 'BUTTON' && !qs(c, ANCHORS[0])).map(txtOf).find(Boolean);
-        if (txt) return cleanTitle(txt);
-      }
-      return cleanTitle(qs(mdScope(v), 'h1,h2')?.textContent || 'artifact');
-    }
-    const extractMarkdown = (rootEl) => extractMarkdownFromDom(rootEl || activeView(), doc);
-
-    if (doc && isFn(doc.addEventListener)) {
-      const onOut = (ev) => { for (const st of states.values()) if (st.tocOpen && st.controlsEl && !st.controlsEl.contains?.(ev?.target)) setTocOpen(st, false); };
-      const onEsc = (ev) => { if (ev?.key === 'Escape') for (const st of states.values()) { if (st.tocOpen) setTocOpen(st, false); clearMm(st); if (st.mmFlyout) sa(st.mmFlyout, 'data-open', '0'); } };
-      doc.addEventListener('pointerdown', onOut, true); doc.addEventListener('keydown', onEsc, true);
-      unsubs.push(() => doc.removeEventListener('pointerdown', onOut, true), () => doc.removeEventListener('keydown', onEsc, true));
-    }
-
-    function destroy() {
-      if (dead) return;
-      dead = true;
-      while (unsubs.length) try { unsubs.pop()(); } catch {}
-      for (const v of [...states.keys()]) cleanupView(v);
-      for (const blk of collapsed) { try { blk.hidden = false; ra(blk, 'data-ag-artifact-fm-target'); } catch {} }
-      collapsed.clear();
-      qsa(doc, '[data-ag-task-checked]').forEach((n) => ra(n, 'data-ag-task-checked'));
-      qsa(doc, `[${OWNED}="1"]`).forEach((n) => { try { n.remove(); } catch {} });
-      qsa(doc, '[data-ag-artifact-polished="1"]').forEach((n) => { ra(n, 'data-ag-artifact-polished'); ra(n, 'data-ag-art-width'); });
-      try { (isFn(doc?.getElementById) ? doc.getElementById(STYLE_ID) : styleEl)?.remove?.(); } catch {}
-      styleEl = null;
-      for (const h of [win, G]) if (h?.__agPrismArtifactPolish === liveApi) try { delete h.__agPrismArtifactPolish; } catch {}
-    }
-
-    const liveApi = { sync, polishArtifactView, destroy, getWidthMode, canToggleWidth, toggleWidth, toggleToc, getTitle, extractMarkdown };
-    for (const h of [win, G]) if (h) try { h.__agPrismArtifactPolish = liveApi; } catch {}
-    return liveApi;
-  }
-
-  const api = { STYLE_ID, WIDTH_STORE_KEY, ARTIFACT_POLISH_CSS, SUPPORTED_LOCALES, LABELS, MM_HOVER_INTENT_MS, MM_LEAVE_GRACE_MS, parseFrontmatterFieldCount, extractMarkdown: extractMarkdownFromDom, createArtifactPolishController };
-  G.__agPrismOmniArtifactPolish = api;
-  if (typeof window !== 'undefined' && window && window !== G) window.__agPrismOmniArtifactPolish = api;
-  if (typeof module === 'object' && module.exports) module.exports = api;
-})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);
+function polishArtifactView(v){if(dead||!v||v.isConnected===false)return false;ensureStyle();sa(v,'data-ag-artifact-polished','1');sa(v,'data-ag-art-width',widthMode);polishFrontmatter(v);polishCheckboxes(v);buildControls(v);return true;}
+function sync(scopeEl){
+if(dead||!doc)return 0;
+for(const v of[...states.keys()])if(v.isConnected===false)cleanupView(v);
+const rootNode=scopeEl&&isFn(scopeEl.querySelectorAll)?scopeEl:doc,views=[];
+if(rootNode!==doc&&rootNode.matches?.(ART_SEL))views.push(rootNode);
+for(const f of qsa(rootNode,ART_SEL))if(!views.includes(f))views.push(f);
+for(const v of views)polishArtifactView(v);
+return views.length;
+}
+const getWidthMode=()=>widthMode,canToggleWidth=()=>{const v=activeView();return Boolean(v&&viewWidth(v)>MIN_WIDE);};
+function animW(v,full){
+const c=qs(v,CNT_SEL)||qs(v,MD_SEL),st=c?.style;
+if(!st?.setProperty||ga(doc?.documentElement,'data-ag-cs-motion')==='off')return;
+const f=Math.round(Number(c.getBoundingClientRect?.().width)||0),p=Math.round(Number(c.parentElement?.getBoundingClientRect?.().width)||viewWidth(v)||0),t=full?p:Math.min(p,896);
+if(!(f>0&&t>0&&f!==t))return;
+st.setProperty('max-width',`${f}px`,'important');
+const go=()=>{if(dead||c.isConnected===false)return;st.setProperty('max-width',`${t}px`,'important');const fin=()=>{try{st.removeProperty('max-width');c.removeEventListener?.('transitionend',onE);}catch{}};const onE=(e)=>{if(!e||e.propertyName==='max-width')fin();};c.addEventListener?.('transitionend',onE);(win?.setTimeout||setTimeout)(fin,280);};
+if(isFn(win?.requestAnimationFrame))win.requestAnimationFrame(go);else go();
+}
+function toggleWidth(){const nextFull=widthMode!=='full';for(const v of states.keys())if(v.isConnected!==false)animW(v,nextFull);widthMode=nextFull?'full':'centered';try{ls?.setItem?.(WIDTH_STORE_KEY,widthMode);}catch{}for(const[v,st]of states.entries())if(v.isConnected!==false)syncResponsive(v,st);return widthMode;}
+function toggleToc(){const v=activeView(),st=v?states.get(v):null;return st?setTocOpen(st,!st.tocOpen):false;}
+function getTitle(){
+const v=activeView();if(!v)return 'artifact';
+const hdr=qs(v,HDR_SEL)||states.get(v)?.headerRow||null;
+if(hdr){const txt=arr(hdr.children).filter((c)=>ga(c,OWNED)!=='1'&&tagOf(c)!=='BUTTON'&&!qs(c,ANCHORS[0])).map(txtOf).find(Boolean);if(txt)return cleanTitle(txt);}
+return cleanTitle(qs(mdScope(v),'h1,h2')?.textContent||'artifact');
+}
+const extractMarkdown=(rootEl)=>extractMarkdownFromDom(rootEl||activeView(),doc);
+if(doc&&isFn(doc.addEventListener)){
+const onOut=(ev)=>{for(const st of states.values())if(st.tocOpen&&st.controlsEl&&!st.controlsEl.contains?.(ev?.target))setTocOpen(st,false);};
+const onEsc=(ev)=>{if(ev?.key==='Escape')for(const st of states.values()){if(st.tocOpen)setTocOpen(st,false);clearMm(st);if(st.mmFlyout)sa(st.mmFlyout,'data-open','0');}};
+doc.addEventListener('pointerdown',onOut,true);doc.addEventListener('keydown',onEsc,true);
+unsubs.push(()=>doc.removeEventListener('pointerdown',onOut,true),()=>doc.removeEventListener('keydown',onEsc,true));
+}
+function destroy(){
+if(dead)return;dead=true;
+while(unsubs.length)try{unsubs.pop()();}catch{}
+for(const v of[...states.keys()])cleanupView(v);
+for(const blk of collapsed){try{blk.hidden=false;ra(blk,'data-ag-artifact-fm-target');}catch{}}
+collapsed.clear();
+qsa(doc,'[data-ag-task-checked]').forEach((n)=>ra(n,'data-ag-task-checked'));
+qsa(doc,`[${OWNED}="1"]`).forEach((n)=>{try{n.remove();}catch{}});
+qsa(doc,'[data-ag-artifact-polished="1"]').forEach((n)=>{ra(n,'data-ag-artifact-polished');ra(n,'data-ag-art-width');});
+try{(isFn(doc?.getElementById)?doc.getElementById(STYLE_ID):styleEl)?.remove?.();}catch{}
+styleEl=null;
+for(const h of[win,G])if(h?.__agPrismArtifactPolish===liveApi)try{delete h.__agPrismArtifactPolish;}catch{}
+}
+const liveApi={sync,polishArtifactView,destroy,getWidthMode,canToggleWidth,toggleWidth,toggleToc,getTitle,extractMarkdown};
+for(const h of[win,G])if(h)try{h.__agPrismArtifactPolish=liveApi;}catch{}
+return liveApi;
+}
+const api={STYLE_ID,WIDTH_STORE_KEY,ARTIFACT_POLISH_CSS,SUPPORTED_LOCALES,LABELS,MM_HOVER_INTENT_MS,MM_LEAVE_GRACE_MS,parseFrontmatterFieldCount,extractMarkdown:extractMarkdownFromDom,createArtifactPolishController};
+G.__agPrismOmniArtifactPolish=api;
+if(typeof window!=='undefined'&&window&&window!==G)window.__agPrismOmniArtifactPolish=api;
+if(typeof module==='object'&&module.exports)module.exports=api;
+})(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:this);

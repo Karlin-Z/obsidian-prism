@@ -211,7 +211,14 @@ export function normalizeRendererUserStatus(raw) {
       ...(typeof us.isUsingLocalGeminiApiKey === 'boolean' ? { isUsingLocalGeminiApiKey: us.isUsingLocalGeminiApiKey } : {}),
       cascadeModelConfigData: { clientModelConfigs: configs },
     },
-    ...(quotaSummary && Array.isArray(quotaSummary.groups) && quotaSummary.groups.length > 0 ? { quotaSummary } : {}),
+    ...(quotaSummary && Array.isArray(quotaSummary.groups) && quotaSummary.groups.length > 0
+      ? {
+          quotaSummary,
+          ...(Number.isFinite(Number(raw?.quotaSummaryAt)) && Number(raw.quotaSummaryAt) > 0
+            ? { quotaSummaryAt: Number(raw.quotaSummaryAt) }
+            : {}),
+        }
+      : {}),
   };
 }
 

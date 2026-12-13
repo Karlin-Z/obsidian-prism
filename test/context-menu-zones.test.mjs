@@ -1054,3 +1054,41 @@ test('11. Fix 4: Ch16 yields to Ch23 Prompt Enhancer, Ch14 Effort Slider & 3P [d
     ctl.destroy();
   }
 });
+
+test('12. Bug B: right-clicking .ag-cf-inline-single / .ag-cf-step-thumb / full-res <img> forwards mediaId & fullSrc to openSingle', () => {
+  const doc = { querySelector: () => null, querySelectorAll: () => [] };
+  const fakeWin = {};
+  const zoneSb = { window: fakeWin, document: doc };
+  zoneSb.globalThis = zoneSb;
+  vm.runInNewContext(fs.readFileSync(ZONES_PATH, 'utf8'), zoneSb);
+  const actSb = { window: fakeWin, document: doc };
+  actSb.globalThis = actSb;
+  vm.runInNewContext(fs.readFileSync(ACTIONS_PATH, 'utf8'), actSb);
+
+  const zones = zoneSb.__agPrismContextMenuZones;
+  const actions = actSb.__agPrismContextMenuActions;
+
+  const conv = makeNode('div', { 'data-testid': 'conversation-view' });
+  const inlineCard = makeNode('button', { class: 'ag-cf-inline-single', 'data-ag-cf-media-id': 'fedcba9876543210fedcba9876543210' });
+  const inlineImg = makeNode('img', { src: 'blob:http://127.0.0.1/thumb-1', alt: 'shot.png', 'data-ag-cf-media-id': 'fedcba9876543210fedcba9876543210' });
+  inlineCard.appendChild(inlineImg);
+  conv.appendChild(inlineCard);
+
+  const hitInline = zones.detectContextZone(inlineImg, { doc, win: fakeWin });
+  assert.equal(hitInline?.kind, 'image');
+  assert.equal(hitInline?.thumbNode, inlineCard, 'detectContextZone must capture .ag-cf-inline-single as thumbNode');
+  assert.equal(hitInline?.mediaId, 'fedcba9876543210fedcba9876543210');
+
+  // When thumbNode is absent, openImageInLightbox forwards mediaId + fullSrc + node to openSingle
+  const openedSpecs = [];
+  fakeWin.__agPrismGalleryLightbox = { openSingle: (spec) => { openedSpecs.push(spec); return true; } };
+  const directImg = makeNode('img', { src: 'blob:http://127.0.0.1/thumb-2', alt: 'chart.png', 'data-ag-cf-media-id': '00112233445566778899aabbccddeeff', 'data-ag-cf-full': '/static/artifacts/c/chart.png' });
+  conv.appendChild(directImg);
+  const hitDirect = zones.detectContextZone(directImg, { doc, win: fakeWin });
+  assert.equal(hitDirect?.thumbNode, null);
+  assert.equal(actions.openImageInLightbox(hitDirect, doc, fakeWin, null, null, 'zh-CN'), true);
+  assert.equal(openedSpecs.length, 1);
+  assert.equal(openedSpecs[0].mediaId, '00112233445566778899aabbccddeeff');
+  assert.equal(openedSpecs[0].fullSrc, '/static/artifacts/c/chart.png');
+  assert.equal(openedSpecs[0].src, '/static/artifacts/c/chart.png');
+});

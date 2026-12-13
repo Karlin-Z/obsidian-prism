@@ -322,8 +322,10 @@
   function openImageInLightbox(ctx, doc, win, share, portal, lang) {
     if (ctx.thumbNode) { ctx.thumbNode.click?.(); return true; }
     const lb = win?.__agPrismGalleryLightbox || G.__agPrismGalleryLightbox;
-    if (typeof lb?.openSingle === 'function' && lb.openSingle({ src: ctx.src, alt: ctx.alt, node: ctx.node, doc, win })) return true;
-    return Boolean(share?.openImageLightboxFallback?.({ src: ctx.src, alt: ctx.alt, doc, win, portal, lang }));
+    const mediaId = str(ctx.mediaId || ctx.node?.getAttribute?.('data-ag-cf-media-id'));
+    const fullSrc = str(ctx.fullSrc || ctx.node?.getAttribute?.('data-ag-cf-full'));
+    if (typeof lb?.openSingle === 'function' && lb.openSingle({ src: fullSrc || ctx.src, alt: ctx.alt, node: ctx.node, mediaId, fullSrc, doc, win })) return true;
+    return Boolean(share?.openImageLightboxFallback?.({ src: fullSrc || ctx.src, alt: ctx.alt, doc, win, portal, lang }));
   }
 
   function resolveAuxMarkdown(ctx, artApi) {

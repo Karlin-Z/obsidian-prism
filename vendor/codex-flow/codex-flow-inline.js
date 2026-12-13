@@ -42,6 +42,7 @@
 
     const safeBase = galMod?.safeBasename || ((s) => String(s || '').split(/[\\/]/).pop() || 'image');
     const isLocalImg = galMod?.isLocalImagePath || ((s) => /\.(?:png|jpe?g|webp|gif|bmp|avif|svg)(?:$|[?#])/i.test(String(s || '')));
+    const isStaticUrl = galMod?.isDirectStaticUrl || ((s) => /^(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)?\/static\/artifacts\//i.test(String(s || '').trim()));
     const normPath = galMod?.normalizePathUri || ((s) => String(s || '').trim());
     const canonPath = galMod?.canonPathKey || ((s) => String(s || '').replace(/\\/g, '/'));
     const bareRe = galMod?.BARE_IMG_RE || /(?:[A-Za-z]:[\\/][^\s<>"'|?*:\r\n]+\.(?:png|jpe?g|webp|gif|bmp|avif|svg))/gi;
@@ -49,23 +50,30 @@
 
     let dead = false, hoverTimer = 0, hideTimer = 0, hoverPop = null, hoverTarget = null, hoverHost = null, activeHoverPill = null;
     const blockCards = new WeakMap(), mountedCards = new Set(), pillItems = new WeakMap(), settledTurns = new WeakMap();
-    const ioImgSrc = new WeakMap(), ioCardMap = new WeakMap(), stepStrips = new WeakMap();
+    const ioImgSrc = new WeakMap(), ioCardMap = new WeakMap(), ioLazyTasks = new WeakMap(), stepStrips = new WeakMap();
 
     const IO = win?.IntersectionObserver || (typeof IntersectionObserver === 'function' ? IntersectionObserver : null);
     const io = IO ? new IO((entries) => {
       for (let i = 0; i < entries.length; i++) {
         const en = entries[i], card = en?.target;
         if (!card || dead) continue;
+        const lazy = ioLazyTasks.get(card);
+        if (lazy) {
+          if (en.isIntersecting) { ioLazyTasks.delete(card); try { io.unobserve(card); } catch {} lazy(); }
+          continue;
+        }
         const imgs = card.querySelectorAll?.('img') || [];
         for (let j = 0; j < imgs.length; j++) {
           const im = imgs[j];
           if (en.isIntersecting) {
             const saved = ioImgSrc.get(im);
             if (saved && im.getAttribute?.('src') !== saved) { im.setAttribute?.('src', saved); im.src = saved; }
+            im.removeAttribute?.('data-ag-cf-blob');
           } else {
             const cur = im.getAttribute?.('src') || im.src || '';
             if (cur && (cur.startsWith('blob:') || cur.startsWith('http://127.0.0.1'))) {
               ioImgSrc.set(im, cur);
+              if (cur.startsWith('blob:')) im.setAttribute?.('data-ag-cf-blob', cur);
               im.removeAttribute?.('src');
             }
           }
@@ -98,15 +106,23 @@
     }
 
     function makeItem(rawPath, wsRoot, sourceEl, cid) {
+      const s = String(rawPath || '').trim();
+      if (isStaticUrl(s)) {
+        return { kind: 'direct', canonKey: 'src:' + s.slice(0, 96) + ':' + s.length, directUrl: s, displayName: safeBase(s), isSvg: /\.svg(?:$|[?#])/i.test(s), sourceEl };
+      }
       if (!isLocalImg(rawPath)) return null;
       const p = normPath(rawPath);
       const ck = 'p:' + canonPath(p);
       return { kind: 'path', path: p, canonKey: ck, workspaceRoot: wsRoot || '', cascadeId: cid || '', displayName: safeBase(p), isSvg: /\.svg(?:$|[?#])/i.test(p), sourceEl };
     }
 
+    function isLinkImageHref(href) {
+      return /^(?:file|vscode-file|antigravity-ide):/i.test(href) || (isStaticUrl(href) && /\.(?:png|jpe?g|webp|gif|bmp|avif|svg)(?:$|[?#])/i.test(href));
+    }
+
     function isPillNode(el) {
       if (!el) return false;
-      if (el.tagName === 'A') return /^(?:file|vscode-file|antigravity-ide):/i.test(String(el.getAttribute?.('href') || ''));
+      if (el.tagName === 'A') return isLinkImageHref(String(el.getAttribute?.('href') || ''));
       if (el.getAttribute?.('data-testid') === 'entity-pill') return true;
       const cls = String(el.className || '');
       return /\binline-pill\b/.test(cls) && (el.tagName === 'BUTTON' || el.hasAttribute?.('data-uri') || el.hasAttribute?.('title'));
@@ -150,7 +166,7 @@
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
         if (!el || el.closest?.('[data-ag-owned="1"]') || el.closest?.(USER_EXCL)) continue;
-        if (el.tagName === 'A' && !/^(?:file|vscode-file|antigravity-ide):/i.test(String(el.getAttribute?.('href') || ''))) continue;
+        if (el.tagName === 'A' && !isLinkImageHref(String(el.getAttribute?.('href') || ''))) continue;
         const cached = nodeItemsMap?.get(el);
         const res = cached || extractNodeItems(el, turnCid, wsRoot, bridge);
         for (let j = 0; j < res.items.length; j++) push(res.items[j]);
@@ -190,6 +206,7 @@
       const pop = markOwned(mk('div', 'ag-cf-hover-pop'));
       const im = mk('img', '');
       im.src = src; im.alt = item.displayName || 'image';
+      gallery?.bindNode?.(im, item);
       const foot = mk('div', 'ag-cf-hover-foot');
       foot.appendChild(mk('span', '', item.displayName || 'image'));
       foot.appendChild(mk('span', '', tr('viewFull') + ' \u2197'));
@@ -358,6 +375,28 @@
         });
       };
 
+      const attachRecoveryError = (im, item, btn, onDrop) => {
+        im.addEventListener?.('error', () => {
+          if (!im.getAttribute?.('src')) return;
+          if (!item._errRetried && isFn(gallery?.rehydrateItem) && (item.kind === 'path' || item.kind === 'direct')) {
+            item._errRetried = true;
+            gallery.rehydrateItem(item, item.cascadeId || cid).then(() => {
+              if (dead || btn.isConnected === false) return;
+              const ns = item.thumbUrl || item.fullUrl;
+              if (!item.failed && ns) {
+                im.setAttribute?.('src', ns); im.src = ns; ioImgSrc.set(im, ns);
+                im.removeAttribute?.('data-ag-cf-blob');
+                gallery?.bindNode?.(im, item); gallery?.bindNode?.(btn, item);
+                return;
+              }
+              onDrop();
+            });
+            return;
+          }
+          onDrop();
+        });
+      };
+
       const renderSlot = (item, hostBtn, capFn) => {
         const mount = () => {
           while (hostBtn.firstChild) hostBtn.removeChild(hostBtn.firstChild);
@@ -366,15 +405,14 @@
           const src = item.thumbUrl || item.fullUrl;
           im.setAttribute?.('src', src); im.src = src; im.alt = item.displayName || 'image'; im.setAttribute('decoding', 'async');
           ioImgSrc.set(im, src);
+          gallery?.bindNode?.(im, item);
+          gallery?.bindNode?.(hostBtn, item);
           im.addEventListener?.('load', () => {
             if (im.naturalWidth && im.naturalHeight && hostBtn.style && !hostBtn.classList?.contains?.('is-hero')) {
               if (items.length === 1) hostBtn.style.aspectRatio = `${im.naturalWidth} / ${im.naturalHeight}`;
             }
           });
-          im.addEventListener?.('error', () => {
-            if (!im.getAttribute?.('src')) return;
-            item.failed = true; try { hostBtn.remove(); } catch {} syncEmpty();
-          });
+          attachRecoveryError(im, item, hostBtn, () => { item.failed = true; if (item._errRetried) gallery?.markFailed?.(item, item.cascadeId || cid); try { hostBtn.remove(); } catch {} syncEmpty(); });
           hostBtn.appendChild(im);
           capFn(hostBtn);
           syncEmpty();
@@ -434,6 +472,7 @@
         const syncStripVis = () => {
           strip.hidden = Boolean(found.every((it) => it.hydrated) && !found.some((it) => !it.failed && (it.thumbUrl || it.fullUrl)));
         };
+        const lazyItems = [];
         for (let k = 0; k < found.length && k < 6; k++) {
           const item = found[k], btn = mk('button', 'ag-cf-step-thumb');
           btn.type = 'button'; btn.title = item.displayName || 'image';
@@ -453,13 +492,42 @@
             const im = mk('img', '');
             const src = item.thumbUrl || item.fullUrl;
             im.setAttribute?.('src', src); im.src = src; im.alt = item.displayName || 'image'; im.setAttribute('decoding', 'async');
-            im.addEventListener?.('error', () => { if (!im.getAttribute?.('src')) return; item.failed = true; try { btn.remove(); } catch {} syncStripVis(); });
+            gallery?.bindNode?.(im, item);
+            gallery?.bindNode?.(btn, item);
+            im.addEventListener?.('error', () => {
+              if (!im.getAttribute?.('src')) return;
+              if (!item._errRetried && isFn(gallery?.rehydrateItem) && (item.kind === 'path' || item.kind === 'direct')) {
+                item._errRetried = true;
+                gallery.rehydrateItem(item, item.cascadeId || cid).then(() => {
+                  if (dead || btn.isConnected === false) return;
+                  const ns = item.thumbUrl || item.fullUrl;
+                  if (!item.failed && ns) {
+                    im.setAttribute?.('src', ns); im.src = ns;
+                    gallery?.bindNode?.(im, item); gallery?.bindNode?.(btn, item);
+                    return;
+                  }
+                  item.failed = true; gallery?.markFailed?.(item, item.cascadeId || cid); try { btn.remove(); } catch {} syncStripVis();
+                });
+                return;
+              }
+              item.failed = true; if (item._errRetried) gallery?.markFailed?.(item, item.cascadeId || cid); try { btn.remove(); } catch {} syncStripVis();
+            });
             btn.appendChild(im);
             syncStripVis();
           };
           if (item.hydrated) mountStepImg();
           else if (eager) gallery?.hydrateItem?.(item, item.cascadeId || cid)?.then(() => { if (!dead && btn.isConnected !== false) mountStepImg(); });
+          else lazyItems.push({ item, btn, mount: mountStepImg });
           strip.appendChild(btn);
+        }
+        if (lazyItems.length && io) {
+          ioLazyTasks.set(strip, () => {
+            for (let m = 0; m < lazyItems.length; m++) {
+              const li = lazyItems[m];
+              if (!li.item.hydrated && !dead) gallery?.hydrateItem?.(li.item, li.item.cascadeId || cid)?.then(() => { if (!dead && li.btn.isConnected !== false) li.mount(); });
+            }
+          });
+          try { io.observe(strip); } catch {}
         }
         if (!eager) syncStripVis();
       }
@@ -479,18 +547,20 @@
       for (let i = 0; i < imgs.length; i++) {
         const img = imgs[i];
         if (!img || img.closest?.('[data-ag-owned="1"]') || img.closest?.('.ag-cf-gallery') || img.closest?.(USER_EXCL)) continue;
-        const src = String(img.getAttribute?.('src') || img.src || '').trim();
-        if (!src || (!src.startsWith('data:image/') && !src.startsWith('blob:') && !src.startsWith('http://127.0.0.1'))) continue;
-        let inTarget = false;
-        for (let cur = img.parentElement, d = 0; cur && cur !== turnEl && d < 10; cur = cur.parentElement, d++) {
+        const src = String(img.getAttribute?.('src') || img.src || '').trim(), isStatic = isStaticUrl(src);
+        if (!src || (!isStatic && !src.startsWith('data:image/') && !src.startsWith('blob:') && !src.startsWith('http://127.0.0.1'))) continue;
+        let inTarget = isStatic;
+        for (let cur = img.parentElement, d = 0; !inTarget && cur && cur !== turnEl && d < 10; cur = cur.parentElement, d++) {
           const tid = String(cur.getAttribute?.('data-testid') || '').toLowerCase();
-          if (/generate|media|browser|subagent|screenshot|view-file/.test(tid)) { inTarget = true; break; }
+          if (/generate|media|browser|subagent|screenshot|view-file/.test(tid)) inTarget = true;
         }
         if (inTarget) {
-          pushCand({ kind: 'direct', canonKey: 'src:' + src.slice(0, 96) + ':' + src.length, directUrl: src, displayName: safeBase(img.getAttribute?.('alt') || 'screenshot.png'), isSvg: /^data:image\/svg/i.test(src) || /\.svg(?:$|[?#])/i.test(src), sourceEl: img });
+          pushCand({ kind: 'direct', canonKey: 'src:' + src.slice(0, 96) + ':' + src.length, directUrl: src, displayName: safeBase(img.getAttribute?.('alt') || (isStatic ? src : 'screenshot.png')), isSvg: /^data:image\/svg/i.test(src) || /\.svg(?:$|[?#])/i.test(src), sourceEl: img });
         }
       }
     }
+
+    const turnCacheKey = (turnEl, langKey, eager) => langKey + ':' + (eager ? 1 : 0) + ':' + (turnEl.children?.length || 0) + ':' + (turnEl.getElementsByTagName?.('a')?.length || 0) + ':' + (turnEl.getElementsByTagName?.('button')?.length || 0);
 
     function syncTurns(turns, opts = {}) {
       const excludeMap = new Map();
@@ -507,13 +577,14 @@
         if (!turnEl || turnEl.closest?.(USER_EXCL)) continue;
         const isStreaming = Boolean(turnEl === activeTurn || turnEl.getAttribute?.('data-ag-turn-running') === '1');
         const isDirty = Boolean(dirtyTurns && dirtyTurns.has(turnEl));
-        const sKey = langKey + ':' + (eager ? 1 : 0) + ':' + (turnEl.children?.length || 0);
+        const sKey = turnCacheKey(turnEl, langKey, eager);
         const settled = settledTurns.get(turnEl);
         if (!isStreaming && !isDirty && settled && settled.key === sKey) {
           excludeMap.set(turnEl, settled.excludeSet);
           if (settled.preScanned) preScannedMap.set(turnEl, settled.preScanned);
           continue;
         }
+        if (isStreaming) settledTurns.delete(turnEl);
         const cid = getTurnCid(turnEl), wsRoot = getWsRoot(turnEl), turnSeen = new Set();
         const turnCandidates = [], candSeen = new Set(), nodeItemsMap = new Map();
         const pushCand = (it) => { if (it && it.canonKey && !candSeen.has(it.canonKey)) { candSeen.add(it.canonKey); turnCandidates.push(it); } };
@@ -524,7 +595,7 @@
         for (let i = 0; i < stepAndPillNodes.length; i++) {
           const el = stepAndPillNodes[i];
           if (!el || el.closest?.('[data-ag-owned="1"]') || el.closest?.('.ag-cf-gallery') || el.closest?.(USER_EXCL)) continue;
-          if (el.tagName === 'A' && !/^(?:file|vscode-file|antigravity-ide):/i.test(String(el.getAttribute?.('href') || ''))) continue;
+          if (el.tagName === 'A' && !isLinkImageHref(String(el.getAttribute?.('href') || ''))) continue;
           const res = extractNodeItems(el, cid, wsRoot, bridge);
           nodeItemsMap.set(el, res);
           for (let j = 0; j < res.items.length; j++) pushCand(res.items[j]);
@@ -572,7 +643,7 @@
         collectDirectImgs(turnEl, pushCand);
         syncStepMiniThumbs(turnEl, cid, wsRoot, eager, nodeItemsMap, pushCand);
         preScannedMap.set(turnEl, turnCandidates);
-        if (!isStreaming) settledTurns.set(turnEl, { key: sKey, excludeSet: turnSeen, preScanned: turnCandidates });
+        if (!isStreaming) settledTurns.set(turnEl, { key: turnCacheKey(turnEl, langKey, eager), excludeSet: turnSeen, preScanned: turnCandidates });
       }
       return excludeMap;
     }

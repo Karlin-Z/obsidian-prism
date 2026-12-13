@@ -5,6 +5,76 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.1.0-beta.2] - 2026-12-13
+
+> **Obsidian Prism `v1.1.0-beta.2` (Preview)** advances the `v1.1.0` cycle with **consumption-driven zero-risk telemetry weekly & `5h` split freshness sync**, **dual-layer `wallpaper-scene-engine` DLC trust roots & offline Ed25519 signature verification**, **native host-aligned skin (`Ch29 nativeSkin`) unified under the Interaction & Workflow Suite**, **Antigravity `v2.40.0` `text-box-trim` / `"Scroll to Top"` / fullscreen tab / inline lightbox polish**, **Prism Dock fold-state preservation ([PR #414](https://github.com/RMvdesi/obsidian-prism/pull/414))**, **legacy settings dialog focus-flicker elimination (`#421`)**, and **active-parent subagent archive sparing (`#417`)**.
+>
+> **Obsidian Prism `v1.1.0-beta.2`（预览版）**进一步完善 `v1.1.0` 系列体验，核心包含：**消耗事件驱动零风控周额度与 `5h` 分窗保鲜合并**、**场景壁纸引擎 DLC 双层信任根与 `node:crypto` Ed25519 离线验签**、**原生设置/审批卡克制换肤（`Ch29 nativeSkin`）并入交互与工作流增强总开关**、**`Antigravity 2.40.0` 底栏 `text-box-trim` 防裁切 / `"Scroll to Top"` 译词 / 全屏页签防拖拽与高清原图灯箱**、**Prism Dock 折叠态记忆与路径输入框防越界（[PR #414](https://github.com/RMvdesi/obsidian-prism/pull/414)）**、**旧版设置弹窗打开 Dock 防闪烁（`#421`）**，以及 **活跃主会话在跑子代理归档豁免（`#417`）**。
+>
+> *3D Periodic Table Console attribution: optional `periodic-keyboard-3d` DLC assets build upon [RMvdesi/prism-periodic-console](https://github.com/RMvdesi/prism-periodic-console) under GPL-3.0.*
+
+### Upgrade & Installation Notes / 升级与安装温馨提示
+
+- **Beta Upgrade Safety**: Upgrading from `v1.0.9` or `v1.1.0-beta.1` preserves `config.json`, `custom.css`, `wallpapers/`, `project-partitions.json`, `composer-drafts`, DLC packs, and telemetry ledgers losslessly. Modules still under active iteration (`Interaction & Workflow Suite`, `Context Guard`, and `Mascot`) carry **`Beta`** badges in Prism Dock.
+  - **Beta 升级保护**：从 `v1.0.9` 或 `v1.1.0-beta.1` 覆盖升级时，配置、样式、壁纸、分区、草稿、DLC 与遥测账本 100% 无损保留；三大持续打磨模块均已标识 **`Beta`**。
+- **Git Source / CLI**: Run `git pull --ff-only` (or **Prism Dock → System → Sync**) and restart Antigravity once, or deploy binary-free via `npm run install:plugin` (Node.js >= 22).
+  - **Git 源码 / CLI 安装**：执行 `git pull --ff-only`（或在 **Prism Dock → 系统 → 同步**）后重启一次 Antigravity，或使用 `npm run install:plugin` 免二进制部署（需 Node.js >= 22）。
+
+---
+
+### English Summary
+
+#### Telemetry Quota Freshness & `wallpaper-scene-engine` DLC Dual-Layer Trust Fix
+- **Consumption-Driven Weekly & `5h` Split Quota Freshness (Zero-Risk Hardened)**:
+  - Upgraded `inspectReduxQuota()` in `renderer-rpc-adapter.mjs` to track `fulfilledTimeStamp`, selecting the fresher snapshot (`Math.max(rx.at, lazy.at)`) between Redux and `__agPrismLazyQuota`, clearing cache immediately on account switches, and absorbing manual `View Usage` updates immediately when `rx.at > lazy.at`.
+  - Replaced single-shot cold-start hydration with a four-gate consumption-driven trigger (`!quotaSummary`, `clientModelConfigs` 5h change, Redux `trajectorySummaries` step/timestamp advance, or crossed `minResetMs` + visible foreground non-remote window + `>= 300s` pre-locked cooldown, emitting strictly `0` idle requests over 12h) calling `cloud.retrieveUserQuotaSummary(false)` (`forceRefresh` permanently `false`).
+  - Upgraded `store.mjs` `refreshQuota()` to split-merge freshness per pool: cooled `summaryQuota` supplies `weekly` while live `GetUserStatus` always keeps `5h` up to date without stale snapshot overwrite.
+- **Dual-Layer `wallpaper-scene-engine` DLC Trust Roots & Ed25519 Offline Verification**:
+  - Permanently added released `v1.0.9` (`ba0478d5...`) and `v1.1.0-beta.1` (`c8a52152...`) WGC bridge SHA-256 hashes into `src/config/dlc-trust-roots.cjs`, and decoupled `tools/wgc-scene-bridge/*` (`1.1.0` / `1.1.0.0`) from routine plugin version bumps in `scripts/bump-version.mjs` to preserve AV binary reputation and stop cross-version rejection.
+  - Added dual-track verification (`WGC_TRUSTED_EXE_SHA256` whitelist OR zero-dependency `node:crypto` Ed25519 public key `DLC_OFFICIAL_ED25519_PUBKEYS`) across `dlc-integrity.mjs`, `dlc-paradigm.mjs`, `wgc-transport.mjs`, `build-dlc-pack.mjs`, and `release.yml` (gracefully skipping signing when `DLC_ED25519_PRIVATE_KEY` secret is unset), plus clearer 11-locale `dock-dlc-errors.mjs` guidance distinguishing outdated Prism versions from unofficial ZIPs.
+
+#### Interaction & Workflow Suite (`Ch27` + `Ch28` + `Ch29`), Community PRs & Compatibility Fixes
+- **Restrained Native Skin (`Ch29`), Scroll Distinction (`#419`/`#9`), Fullscreen Tabs & HiDPI Lightbox**:
+  - Added neutral host-aligned styling (`Ch29 nativeSkin`) unified under the `Interaction & Workflow Suite (Beta)` toggle with `palette="host"` co-existence yield (`#373`) and `0 B` teardown, plus 11-locale tooltip copy (`modTipCodexSuite`).
+  - Distinguished `Antigravity v2.40.0` top `.agy-scroll-bottom.top-4` (`Scroll to Top`) from bottom `Scroll to Bottom` (`#419`, `#9`) so bottom clicks glide smoothly and clear scroll-lock; added `"Scroll to Top"` translations across `zh-CN`, `tr`, `vi`, and `pt-BR`.
+  - Unified Pinned Dock width variables, excluded the right-side fullscreen tab strip and `×` close button from window-drag hitboxes (`no-drag`, `z-index: 45`), and upgraded inline conversation galleries with `640px` thumbnails, separate original/thumb caches, redacted `mediaId` high-res lightbox viewing, and `IntersectionObserver` lazy hydration.
+- **Merged Community PRs & Targeted Bug Fixes (`PR #413`, `PR #414`, `#412`, `#415`, `#426`, `#421`, `#417`)**:
+  - Merged [PR #413](https://github.com/RMvdesi/obsidian-prism/pull/413) (`@fishrc`) and fixed `#412` + `#415` + `#426`: switched footer trigger spans and `effort-slider` menu labels to `overflow: clip visible` + `text-box: normal`, eliminating descender and `16px` CJK vertical clipping on model names, `Extra High` depth labels, and permissions pills while keeping narrow collapse intact.
+  - Merged [PR #414](https://github.com/RMvdesi/obsidian-prism/pull/414) (`@beihuNF`): preserved expanded `<details>` folds across in-place Prism Dock `patchConfig` rerenders (`dock-shell.js`) and prevented `.wp-path-fold-body` custom path inputs from overflowing (`dock-components.css`).
+  - Fixed `#421`: added `e.stopPropagation()` and a `0ms` next-tick defer when clicking the Prism Dock bridge button inside legacy `[role="dialog"]` settings modals (`settings-panel.js`), preventing focus-trap flicker.
+  - Fixed `#417`: kept completed subagent `.db` files intact when their `parentId` belongs to a running unarchived main session while strictly upholding `Law 7b` (zero access to host `conversation_summaries.db`).
+
+---
+
+### 中文更新摘要
+
+#### 遥测周额度与 `5h` 分窗保鲜根治 × 场景引擎 DLC 双层信任根
+- **消耗事件驱动的零风控周额度与 `5h` 分窗保鲜合并**：
+  - 升级 `renderer-rpc-adapter.mjs` `inspectReduxQuota()` 提取 `fulfilledTimeStamp`，在 Redux 与 `__agPrismLazyQuota` 之间始终按 `Math.max(rx.at, lazy.at)` 择新，切换账号立即清缓存，手点官方 `View Usage` 使 Redux 更新时即时无感吸纳；
+  - 将冷启动单次触发升级为四重零风控消耗驱动门禁（冷启动空缺、`clientModelConfigs` 5h 分数变化、`trajectorySummaries` 对话推进、或跨过最早重置点 + 窗口前台可见 + 前置 `300s` 冷却死锁，挂机不聊天 12h 严格 `0` 请求），仅在页内同源被动调用 `cloud.retrieveUserQuotaSummary(false)`（严禁 `forceRefresh`）；
+  - 升级 `store.mjs` 为 **`5h` 与 `weekly` 分窗口保鲜合并**：冷却期内周额度取最新 `summaryQuota`，而 `5h` 始终优先采用 `GetUserStatus` 实时新鲜分数，彻底杜绝旧快照反向锁死 `5h`。
+- **场景壁纸引擎 `wallpaper-scene-engine` DLC 双层信任根与 Ed25519 验签**：
+  - 在 `src/config/dlc-trust-roots.cjs` 永久补入已公开发布的 `v1.0.9`（`ba0478d5...`）与 `v1.1.0-beta.1`（`c8a52152...`）桥接器哈希，并在 `scripts/bump-version.mjs` 将 `tools/wgc-scene-bridge/*` 版本号冻结为独立 `1.1.0` / `1.1.0.0`（不再随插件日常发版机械重编，保护杀软信誉分）；
+  - 全链路落地 **`WGC_TRUSTED_EXE_SHA256` 白名单 || `node:crypto` 官方 Ed25519 公钥（`DLC_OFFICIAL_ED25519_PUBKEYS`）离线验签**双轨校验（无 `DLC_ED25519_PRIVATE_KEY` 密钥时 `build-dlc-pack.mjs` 与 `release.yml` 静默跳过签名、继续走 `wgc-trust` 兜底不报错），同步优化 11 语 `dock-dlc-errors.mjs` 拦截提示区分“插件版本较旧”与“非官方包”。
+
+#### 交互与工作流增强（`Ch27` + `Ch28` + `Ch29`）、社区 PR 合入与专项修复
+- **原生设置/审批卡克制换肤（`Ch29`）、`2.40.0` 顶底滚钮区分、全屏页签与高清灯箱**：
+  - 新增 `Ch29 nativeSkin` 中性克制换肤并统一归入 `交互与工作流增强 (Beta)` 总开关（支持 `palette="host"` 礼让 `#373` 等外部主题、停用 `0 B` 零残余并更新 11 语 `?` 简介）；
+  - 精准区分 `Antigravity 2.40.0` 顶部 `Scroll to Top`（`.top-4`）与底部回底按钮（`#419` / `#9`），并在 `zh-CN`/`tr`/`vi`/`pt-BR` 补齐 `"Scroll to Top"` 译文；修复全屏侧栏页签右半区与 `×` 按钮 `no-drag` 点击及固定 Dock 宽变量统一；升级会话画廊 `640px` 缩略图、缩略/原图分离防毒化与脱敏 `mediaId` 高清原图灯箱。
+- **社区 PR 收编与多点缺陷修复（`PR #413`、`PR #414`、`#412`、`#415`、`#426`、`#421`、`#417`）**：
+  - 洗净合入 [PR #413](https://github.com/RMvdesi/obsidian-prism/pull/413)（`@fishrc`）并连带根治 `#412` + `#415` + `#426`：将底栏模型与权限胶囊标签及菜单 `Extra High` 深度文本改为 `overflow: clip visible` + `text-box: normal`，根除 `16px` 大字号下中文及字母下伸笔画上下裁切同时保住窄屏折叠；
+  - 洗净合入 [PR #414](https://github.com/RMvdesi/obsidian-prism/pull/414)（`@beihuNF`）：`dock-shell.js` 原地重绘保留已展开 `<details>` 折叠块，并修复 `.wp-path-fold-body` 壁纸路径框按钮挤压越界；
+  - 修复 `#421`：旧宿主 `[role="dialog"]` 设置弹窗内点击打开 Prism Dock 时补齐 `stopPropagation()` 与 `0ms` 下一帧延迟打开，消除焦点争抢闪烁；
+  - 修复 `#417`：在严格遵守 `Law 7b` 零读写宿主索引库的前提下，于归档筛选中跳过所属活跃运行中未归档主会话（`parentId`）的子代理 `.db`，减少宿主重启 `LoadUnsafe` 刷屏。
+
+---
+
+### Acknowledgements / 社区致谢（Community Credits）
+
+- Heartfelt thanks to every community contributor and feedback reporter advancing **Obsidian Prism `v1.1.0-beta.2`** (merged PRs carry `Co-authored-by` attribution and permanent credits in [`docs/CONTRIBUTORS.md`](./docs/CONTRIBUTORS.md)):
+  - **Code Contributors (PRs)**: **[@fishrc](https://github.com/fishrc)** ([PR #413](https://github.com/RMvdesi/obsidian-prism/pull/413)) and **[@beihuNF](https://github.com/beihuNF)** ([PR #414](https://github.com/RMvdesi/obsidian-prism/pull/414)).
+  - **Bug & UX Feedback**: **[@Pasitearko](https://github.com/Pasitearko)** (`#412`), **[@Orion3754](https://github.com/Orion3754)** (`#415`), **[@PomeloRuii](https://github.com/PomeloRuii)** (`#426`), **[@baihao2006](https://github.com/baihao2006)** (`#421`), **[@Yikai-Liao](https://github.com/Yikai-Liao)** (`#417`), and **[@agkp4ever-creator](https://github.com/agkp4ever-creator)** (`#9`).
+
 ## [1.1.0-beta.1] - 2026-12-12
 
 > **Obsidian Prism `v1.1.0-beta.1` (Preview)** opens the `v1.1.0` cycle with the **Interaction & Workflow Suite (`Ch27 codexFlow` + `Ch28 sideStage`)**, **full-chain telemetry risk eradication (`#406` Risk #0 — pure in-renderer `renderer-proxy`, zero bare Node HTTP / `RetrieveUserQuotaSummary`, plus pure in-memory Redux `5h + weekly` quota sync and `MODEL_PLACEHOLDER_M*` false gray-route elimination)**, **root-cause render pipeline & `PR #409` V8 compile-cache cold-start optimizations (zero visual degradation)**, **double-channel prompt workflows (`Ch11` + `Ch23`)**, **11-locale full parity (`vi` + `pt-BR`)**, **33-plugin isolated coexistence**, and **all 5-dimension `README` disclaimers**.

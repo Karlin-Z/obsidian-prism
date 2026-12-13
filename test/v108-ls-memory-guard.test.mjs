@@ -3345,3 +3345,85 @@ test('checkStorageGuardAndNotify suppresses banner when 0 archivable subagents a
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Issue #417: scanConversationStorage spares finished subagents whose parentId belongs to an active unarchived main session', async (t) => {
+  const tmpRoot = mkTmp('prism-issue417-active-parent-');
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+  const convDir = path.join(tmpRoot, 'conversations');
+  const archiveDir = path.join(tmpRoot, 'conversations_archive');
+  fs.mkdirSync(convDir, { recursive: true });
+  fs.mkdirSync(archiveDir, { recursive: true });
+
+  const now = Date.now();
+  const activeMainId = makeGuid(801);
+  const activeMainChildSubId = makeGuid(802);
+  const settledMainId = makeGuid(803);
+  const settledMainChildSubId = makeGuid(804);
+
+  for (const [id, ageMs] of [
+    [activeMainId, 15 * 60 * 1000],          // 15m ago (active unarchived main)
+    [activeMainChildSubId, 4 * 3600 * 1000], // 4h old subagent of active main -> spared
+    [settledMainId, 6 * 3600 * 1000],        // 6h ago (settled main >= 2h)
+    [settledMainChildSubId, 4 * 3600 * 1000],// 4h old subagent of settled main -> archivable
+  ]) {
+    const db = path.join(convDir, `${id}.db`);
+    fs.writeFileSync(db, Buffer.alloc(1024, 7));
+    const dt = new Date(now - ageMs);
+    fs.utimesSync(db, dt, dt);
+  }
+
+  arch.saveCatalogIndex(archiveDir, {
+    [activeMainId]: { summary: 'Active Coding Session', status: 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: new Date(now - 15 * 60 * 1000).toISOString() },
+    [activeMainChildSubId]: { status: 'CASCADE_RUN_STATUS_1', parentConversationId: activeMainId, lastModifiedTime: new Date(now - 4 * 3600 * 1000).toISOString() },
+    [settledMainId]: { summary: 'Settled Session', status: 'CASCADE_RUN_STATUS_1', lastModifiedTime: new Date(now - 6 * 3600 * 1000).toISOString() },
+    [settledMainChildSubId]: { status: 'CASCADE_RUN_STATUS_1', parentConversationId: settledMainId, lastModifiedTime: new Date(now - 4 * 3600 * 1000).toISOString() },
+  });
+
+  const scan = await arch.scanConversationStorageAsync({ convDir, archiveDir, subagentMaxAgeHours: 2, now });
+  assert.deepEqual(scan.archivableSubagents.map((x) => x.id), [settledMainChildSubId]);
+
+  // Also test exit-archive / idle state: running=false across all mains, recent (<2h) protectedMain & excluded main still protect their >=2h subagents
+  const exitConvDir = path.join(tmpRoot, 'conversations-exit');
+  const exitArchiveDir = path.join(tmpRoot, 'conversations-exit-archive');
+  fs.mkdirSync(exitConvDir, { recursive: true });
+  fs.mkdirSync(exitArchiveDir, { recursive: true });
+  const recentIdleMainId = makeGuid(805);
+  const recentIdleMainSubId = makeGuid(806);
+  const excludedOldMainId = makeGuid(807);
+  const excludedOldMainSubId = makeGuid(808);
+  const settledExitMainId = makeGuid(809);
+  const settledExitSubId = makeGuid(810);
+  for (const [id, ageMs] of [
+    [recentIdleMainId, 15 * 60 * 1000],
+    [recentIdleMainSubId, 4 * 3600 * 1000],
+    [excludedOldMainId, 6 * 3600 * 1000],
+    [excludedOldMainSubId, 4 * 3600 * 1000],
+    [settledExitMainId, 6 * 3600 * 1000],
+    [settledExitSubId, 4 * 3600 * 1000],
+  ]) {
+    const db = path.join(exitConvDir, `${id}.db`);
+    fs.writeFileSync(db, Buffer.alloc(1024, 9));
+    const dt = new Date(now - ageMs);
+    fs.utimesSync(db, dt, dt);
+  }
+  arch.saveCatalogIndex(exitArchiveDir, {
+    [recentIdleMainId]: { summary: 'Recent Idle Main', status: 'CASCADE_RUN_STATUS_1', lastModifiedTime: new Date(now - 15 * 60 * 1000).toISOString() },
+    [recentIdleMainSubId]: { status: 'CASCADE_RUN_STATUS_1', parentConversationId: recentIdleMainId, lastModifiedTime: new Date(now - 4 * 3600 * 1000).toISOString() },
+    [excludedOldMainId]: { summary: 'Excluded Open Main', status: 'CASCADE_RUN_STATUS_1', lastModifiedTime: new Date(now - 6 * 3600 * 1000).toISOString() },
+    [excludedOldMainSubId]: { status: 'CASCADE_RUN_STATUS_1', parentConversationId: excludedOldMainId, lastModifiedTime: new Date(now - 4 * 3600 * 1000).toISOString() },
+    [settledExitMainId]: { summary: 'Settled Exit Main', status: 'CASCADE_RUN_STATUS_1', lastModifiedTime: new Date(now - 6 * 3600 * 1000).toISOString() },
+    [settledExitSubId]: { status: 'CASCADE_RUN_STATUS_1', parentConversationId: settledExitMainId, lastModifiedTime: new Date(now - 4 * 3600 * 1000).toISOString() },
+  }, { extraSignals: { protectedMainIds: [recentIdleMainId] } });
+  const scanExit = await arch.scanConversationStorageAsync({
+    convDir: exitConvDir,
+    archiveDir: exitArchiveDir,
+    subagentMaxAgeHours: 2,
+    excludeIds: [excludedOldMainId],
+    now,
+  });
+  assert.deepEqual(
+    scanExit.archivableSubagents.map((x) => x.id),
+    [settledExitSubId],
+    'Exit-archive mode must protect subagents of recent (<2h) protectedMain and excluded mains while archiving settled subagents'
+  );
+});

@@ -284,7 +284,7 @@ function createMockDomEnv(initialTheme = 'dark') {
   return { doc, win, storage, clipboardWrites };
 }
 
-test('settings-panel Wave 0b native Settings -> Prism Dock bridge mounts on 2.39.0 & legacy dialogs, switches 9 locales cleanly, forwards tabs, exports sanitized JSON, and clears 16 keys', () => {
+test('settings-panel Wave 0b native Settings -> Prism Dock bridge mounts on 2.39.0 & legacy dialogs, switches 9 locales cleanly, forwards tabs, exports sanitized JSON, and clears 16 keys', async () => {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const prevStorage = globalThis.localStorage;
@@ -332,8 +332,16 @@ test('settings-panel Wave 0b native Settings -> Prism Dock bridge mounts on 2.39
     const ctaBtn = sec.querySelector('[data-ag-prism-open-dock-btn="1"]');
     assert.ok(ctaBtn && ctaBtn.textContent.includes('Prism Dock'));
 
-    // 2. CustomEvent fallback works when __agPrismDock is absent, and forwards tab routing when __agPrismDock exists
-    ctaBtn.click();
+    // 2. Inside legacy [role="dialog"], click calls stopPropagation() and defers openSettings by one tick (Issue #421), while CustomEvent fallback works
+    let dialogStopped = false;
+    ctaBtn.dispatchEvent({
+      type: 'click',
+      stopPropagation() { dialogStopped = true; },
+      preventDefault() {},
+    });
+    assert.equal(dialogStopped, true, 'CTA click must stopPropagation inside legacy [role="dialog"]');
+    assert.equal(dispatchedEvents.length, 0, 'Inside [role="dialog"], openSettings must defer by 0ms tick to avoid focus-trap flicker');
+    await new Promise((r) => setTimeout(r, 15));
     assert.equal(dispatchedEvents.length, 1);
     assert.equal(dispatchedEvents[0].type, 'ag-prism-open-dock');
     assert.deepEqual(dispatchedEvents[0].detail, { tab: 'appearance' });
@@ -349,6 +357,7 @@ test('settings-panel Wave 0b native Settings -> Prism Dock bridge mounts on 2.39
       },
     };
     ctaBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
     assert.deepEqual(settingsPanel.openSettings('wallpaper'), { ok: true, tab: 'wallpaper' });
     assert.deepEqual(settingsPanel.openSettings('modules'), { ok: true, tab: 'system' });
     assert.deepEqual(settingsPanel.openSettings('ai'), { ok: true, tab: 'ai' });

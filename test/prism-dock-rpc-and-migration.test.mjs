@@ -48,7 +48,7 @@ function makeTempDir(prefix = 'ag-prism-dock-rpc-') {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
-test('Migration bridge renders in nine locales and opens the Dock', () => {
+test('Migration bridge renders in nine locales and opens the Dock', async () => {
   const spSize = fs.statSync(path.join(ROOT, 'settings-panel.js')).size;
   assert.ok(spSize < 8 * 1024, `Wave 0b settings-panel.js must stay < 8 KB, got ${spSize} B`);
 
@@ -98,10 +98,12 @@ test('Migration bridge renders in nine locales and opens the Dock', () => {
       const openBtn = sec.querySelector('[data-ag-prism-open-dock-btn="1"]');
       assert.ok(openBtn);
       openBtn.click();
+      await new Promise((r) => setTimeout(r, 15));
       assert.equal(dockOpenedTab, 'appearance', `[${loc}] click must call __agPrismDock.open({ tab: 'appearance' })`);
 
       delete mockWin.__agPrismDock;
       openBtn.click();
+      await new Promise((r) => setTimeout(r, 15));
       assert.deepEqual(dispatched, [{ type: 'ag-prism-open-dock', detail: { tab: 'appearance' } }], `[${loc}] fallback must dispatch ag-prism-open-dock`);
     }
   } finally {

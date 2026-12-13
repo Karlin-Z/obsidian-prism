@@ -176,6 +176,18 @@
     return true;
   }
 
+  const TOP_BTN_RE = /(?:scroll\s*to\s*top|back\s*to\s*top|顶部|頂部|先頭|맨\s*위|arriba|haut|oben|yukari|len\s*dau|topo)/i;
+  function isScrollTopBtn(el) {
+    if (!el) return false;
+    const cls = typeof el.className === 'string' ? el.className : String(el.getAttribute?.('class') || '');
+    if (el.classList?.contains?.('bottom-4') || /\bbottom-\d+\b/.test(cls)) return false;
+    if (el.classList?.contains?.('top-4') || /\btop-\d+\b/.test(cls)) return true;
+    const meta = `${el.getAttribute?.('aria-label') || ''} ${el.getAttribute?.('title') || ''} ${el.getAttribute?.('data-testid') || ''}`;
+    if (TOP_BTN_RE.test(meta) || (el.style?.top && !el.style?.bottom)) return true;
+    const pd = el.querySelector?.('path')?.getAttribute?.('d') || '';
+    return Boolean(pd && pd.includes('L480-780') && !pd.includes('L480-180'));
+  }
+
   function createAntiFrustrationController(opts = {}) {
     const win = opts.win || (typeof window !== 'undefined' ? window : G);
     const doc = opts.doc || win?.document || (typeof document !== 'undefined' ? document : null);
@@ -240,15 +252,30 @@
       return false;
     }
 
+    function findBottomBtn() {
+      const list = doc?.querySelectorAll?.('.agy-scroll-bottom,[data-testid="scroll-to-bottom-button"]') || [];
+      let fallback = null;
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        if (!el || isScrollTopBtn(el)) continue;
+        const cls = typeof el.className === 'string' ? el.className : String(el.getAttribute?.('class') || '');
+        if (el.classList?.contains?.('bottom-4') || /\bbottom-\d+\b/.test(cls) || el.getAttribute?.('data-testid') === 'scroll-to-bottom-button') return el;
+        fallback = el;
+      }
+      return fallback;
+    }
+
     function updateNewOutputDot() {
       if (dead || !doc) return;
       const show = Boolean(locked && hasNewOutput && curVp);
-      const scrollBtn = show ? doc.querySelector?.('.agy-scroll-bottom,[data-testid="scroll-to-bottom-button"]') : null;
+      const scrollBtn = show ? findBottomBtn() : null;
       if (!show || !scrollBtn) {
         try { dotEl?.remove?.(); } catch {}
+        try { doc.querySelectorAll?.('.ag-af-new-out-dot')?.forEach?.((n) => n.remove()); } catch {}
         dotEl = null;
         return;
       }
+      try { doc.querySelectorAll?.('.ag-af-new-out-dot')?.forEach?.((n) => { if (n !== dotEl || n.parentNode !== scrollBtn) n.remove(); }); } catch {}
       if (!dotEl || dotEl.isConnected === false || dotEl.parentNode !== scrollBtn) {
         try { dotEl?.remove?.(); } catch {}
         dotEl = markOwned(doc.createElement('span'));
@@ -602,6 +629,23 @@
       origNotification = null; wrappedNotification = null;
     }
 
+    function onDocClickCapture(ev) {
+      if (dead) return;
+      const rawT = ev?.target;
+      const t = rawT?.nodeType === 3 ? rawT.parentElement : rawT;
+      const btn = t?.closest?.('.agy-scroll-bottom,[data-testid="scroll-to-bottom-button"]');
+      if (!btn) return;
+      const sideSel = '[data-side-panel-body],[data-testid="subagent-tab-conversation"],[data-testid="side-question-tab-conversation"],[data-testid="side-question-panel"]';
+      if (btn.closest?.(sideSel) && !curVp?.closest?.(sideSel)) return;
+      if (isScrollTopBtn(btn)) { userScrollUpTs = nowFn(); return; }
+      locked = false;
+      hasNewOutput = false;
+      if (curCid) lru.delete(curCid);
+      updateNewOutputDot();
+    }
+    const clickTarget = isFn(win?.addEventListener) ? win : isFn(doc?.addEventListener) ? doc : null;
+    if (clickTarget) clickTarget.addEventListener('click', onDocClickCapture, true);
+
     function sync(snap) {
       if (dead) return;
       ensureStyle(); syncScrollGuard(snap); syncQueuedRecall(); syncPermissionCards(); syncSidePanels();
@@ -610,6 +654,7 @@
     function destroy() {
       if (dead) return;
       dead = true;
+      if (clickTarget && isFn(clickTarget.removeEventListener)) try { clickTarget.removeEventListener('click', onDocClickCapture, true); } catch {}
       if (restoreRaf) { try { win?.cancelAnimationFrame?.(restoreRaf); } catch {} restoreRaf = 0; }
       unbindViewport(); restoreAlertCooldown();
       while (activePopCloses.length) try { activePopCloses.pop()(); } catch {}
@@ -630,13 +675,13 @@
     installAlertCooldown(); sync();
     return {
       sync, readScrollSnapshot, destroy,
-      getDebugState: () => ({ destroyed: dead, locked, hasNewOutput, curCid, lruSize: lru.size, foldedCount: foldedNodes.size, suppressedChimes, suppressedNotifies, styleMounted: Boolean(doc?.getElementById?.(STYLE_ID)) }),
+      getDebugState: () => ({ destroyed: dead, locked, hasNewOutput, userScrollUpTs, curCid, lruSize: lru.size, foldedCount: foldedNodes.size, suppressedChimes, suppressedNotifies, styleMounted: Boolean(doc?.getElementById?.(STYLE_ID)) }),
     };
   }
 
   const api = {
     STYLE_ID, ANTIFRUSTRATION_CSS, SUPPORTED_LOCALES, I18N, normalizeLang, t,
-    isShortAmbientChime, isApprovalControl, createAntiFrustrationController,
+    isShortAmbientChime, isApprovalControl, isScrollTopBtn, createAntiFrustrationController,
   };
   G.__agPrismCodexFlowAntiFrustration = api;
   if (typeof window !== 'undefined' && window && window !== G) window.__agPrismCodexFlowAntiFrustration = api;

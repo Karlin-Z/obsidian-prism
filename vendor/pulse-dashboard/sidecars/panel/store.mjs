@@ -376,12 +376,25 @@ export class MetricsStore {
       if (enums.size > 0) this.knownModelEnums = enums;
       const labels = extractModelLabelMap(userStatus);
       if (labels.size > 0) this.knownModelLabels = labels;
+      const isUsableWin = (w) => Boolean(w && w.available === true && w.disabled !== true && (w.remaining !== null || w.amount !== null));
       const summaryQuota = userStatus?.quotaSummary?.groups?.length ? quotaMetrics(userStatus.quotaSummary, nowTs) : [];
-      const hasValidSummary = summaryQuota.some((g) => ['5h', 'weekly'].some((k) => {
-        const w = g?.windows?.[k];
-        return w && w.available === true && w.disabled !== true && (w.remaining !== null || w.amount !== null);
-      }));
-      const fbQuota = hasValidSummary ? summaryQuota : fallbackQuotaFromUserStatus(userStatus, nowTs);
+      const hasValidSummary = summaryQuota.some((g) => ['5h', 'weekly'].some((k) => isUsableWin(g?.windows?.[k])));
+      const liveUsQuota = fallbackQuotaFromUserStatus(userStatus, nowTs);
+      const summaryAt = Number(userStatus?.quotaSummaryAt || 0);
+      const isCachedSummary = summaryAt > 0 && summaryAt < nowTs - 2000;
+      let fbQuota = !hasValidSummary ? liveUsQuota : (!isCachedSummary || !liveUsQuota.length) ? summaryQuota : null;
+      if (!fbQuota) {
+        const liveById = new Map(liveUsQuota.map((g) => [g.id, g]));
+        fbQuota = summaryQuota.map((sg) => {
+          const lg = liveById.get(sg.id);
+          if (!lg) return sg;
+          liveById.delete(sg.id);
+          const w5h = isUsableWin(lg.windows?.['5h']) ? lg.windows['5h'] : sg.windows?.['5h'];
+          const wWeek = isUsableWin(sg.windows?.weekly) ? sg.windows.weekly : (isUsableWin(lg.windows?.weekly) ? lg.windows.weekly : sg.windows?.weekly);
+          return { ...sg, windows: { ...sg.windows, ...(w5h ? { '5h': w5h } : {}), ...(wWeek ? { weekly: wWeek } : {}) } };
+        });
+        for (const lg of liveById.values()) fbQuota.push(lg);
+      }
       if (fbQuota.length >= 1) {
         this.quota = fbQuota;
         this.quotaAt = nowTs;

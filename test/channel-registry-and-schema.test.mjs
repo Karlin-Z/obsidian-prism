@@ -232,6 +232,7 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'hostPerf',
     'codexFlow',
     'sideStage',
+    'nativeSkin',
   ];
 
   const descriptors = cdp.getChannelDescriptors();
@@ -359,12 +360,12 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
   assert.equal(cdp.findChannel('codexFlow').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('sideStage').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('sideStage').build(gatedOffCfg), '');
-  assert.equal(cdp.findChannel('nativeSkin'), null);
-  assert.equal(cdp.DEFAULT_CONFIG.nativeSkin, 'off');
+  assert.equal(cdp.findChannel('nativeSkin').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('nativeSkin').build(gatedOffCfg), '');
 
   const offReport = cdp.getChannelBudgetReport(gatedOffCfg, { noDiskCache: true });
   assert.equal(offReport.ok, true);
-  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'inlineDiff', 'periodicPicker', 'mascot', 'mascotBond', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf', 'codexFlow', 'sideStage']) {
+  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'inlineDiff', 'periodicPicker', 'mascot', 'mascotBond', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf', 'codexFlow', 'sideStage', 'nativeSkin']) {
     const row = offReport.channels.find((c) => c.id === id);
     assert.equal(row.enabled, false);
     assert.equal(row.bytes, 0);
@@ -381,9 +382,10 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     hostPerf: 'on',
     codexFlow: 'on',
     sideStage: 'on',
+    nativeSkin: 'on',
   };
   const newOnReport = cdp.getChannelBudgetReport(newOnCfg, { noDiskCache: true });
-  for (const id of ['mascotBond', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf', 'codexFlow', 'sideStage']) {
+  for (const id of ['mascotBond', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf', 'codexFlow', 'sideStage', 'nativeSkin']) {
     const row = newOnReport.channels.find((c) => c.id === id);
     assert.equal(row.enabled, true, `${id} should be enabled`);
     assert.ok(row.bytes > 0 && row.bytes <= row.budgetBytes, `${id} bytes ${row.bytes} must fit budget ${row.budgetBytes}`);

@@ -2117,3 +2117,71 @@ test('dock-we-props: 脏属性 flushSave 返回 config_write_failed 时中止切
     await new Promise((r) => setTimeout(r, 10));
   }
 });
+
+test('dock-dlc-errors dlc_untrusted_engine_binary distinguishes outdated plugin vs unofficial ZIP across all 11 locales with 0 non-CJK leaks', async () => {
+  const { DLC_ACTION_IDS, DLC_COPY } = await import('../src/daemon/dock-dlc-errors.mjs');
+  const { formatDockHumanError } = await import('../src/daemon/dock-human-errors.mjs');
+  const locales = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
+  const nonCjk = ['en', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
+  const cjkRe = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+  const untrustedIdx = Object.keys(DLC_ACTION_IDS).indexOf('dlc_untrusted_engine_binary');
+  assert.equal(untrustedIdx, 3);
+
+  for (const loc of locales) {
+    const entry = DLC_COPY[loc]?.[untrustedIdx];
+    assert.ok(Array.isArray(entry) && entry.length === 3, `Missing 3-part entry for ${loc}`);
+    const human = formatDockHumanError('dlc_untrusted_engine_binary', {}, loc);
+    assert.equal(human.code, 'dlc_untrusted_engine_binary');
+    assert.ok(human.message.includes('Obsidian Prism'), `${loc} must mention updating Obsidian Prism`);
+    assert.ok(/ZIP/i.test(human.message), `${loc} must mention importing an official verified ZIP`);
+    if (nonCjk.includes(loc)) {
+      assert.equal(cjkRe.test(human.message), false, `CJK leak in ${loc}: ${human.message}`);
+    }
+  }
+});
+
+test('Ed25519-signed wallpaper-scene-engine offline ZIP passes importOfflineZip & verifyTrustedBridgeExeTransport and rejects tampering', async () => {
+  const { buildWallpaperSceneEngineZip } = await import('../scripts/build-dlc-pack.mjs');
+  const { verifyTrustedBridgeExeTransport } = await import('../src/daemon/wgc-transport.mjs');
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const spki = publicKey.export({ format: 'der', type: 'spki' });
+  const pubB64 = spki.subarray(spki.length - 32).toString('base64');
+  const privPem = privateKey.export({ format: 'pem', type: 'pkcs8' });
+
+  const tmp = makeTmp('prism-we-ed25519-');
+  try {
+    const exePath = path.join(tmp, 'obsidian-prism-wgc-bridge.exe');
+    fs.writeFileSync(exePath, Buffer.from('MZ-WE-DLC-ED25519-EXE'));
+    const built = buildWallpaperSceneEngineZip({
+      exePath,
+      rootDir: ROOT,
+      outDir: path.join(tmp, 'dist'),
+      ed25519PrivateKey: privPem,
+      ed25519PublicKeys: [pubB64],
+    });
+    assert.equal(built.ok, true);
+
+    const dlcDir = path.join(tmp, 'dlc');
+    const imp = importOfflineZip(built.zipPath, { dlcDir, platform: 'win32', arch: 'x64', trustedEd25519Pubkeys: [pubB64] });
+    assert.equal(imp.ok, true, imp.error);
+
+    const installedExe = path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
+    const checkOk = verifyTrustedBridgeExeTransport(installedExe, {
+      shouldVerifyBinary: true,
+      resolvedDlcDir: dlcDir,
+      opts: { platform: 'win32', arch: 'x64', trustedEd25519Pubkeys: [pubB64] },
+    });
+    assert.equal(checkOk.ok, true);
+    assert.equal(checkOk.supportsControlToken, true);
+
+    fs.writeFileSync(installedExe, Buffer.from('MZ-TAMPERED'));
+    const checkTampered = verifyTrustedBridgeExeTransport(installedExe, {
+      shouldVerifyBinary: true,
+      resolvedDlcDir: dlcDir,
+      opts: { platform: 'win32', arch: 'x64', trustedEd25519Pubkeys: [pubB64] },
+    });
+    assert.equal(checkTampered.ok, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

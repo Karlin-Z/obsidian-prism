@@ -66,7 +66,8 @@ test('Issue #257 / beta.4: outer glass shell & inner model panel share unified 3
   );
   assert.ok(labelRule, 'model-selector-panel menuitem label truncation rule must exist');
   assert.match(labelRule[1], /(?:^|;)min-width:0(?:;|$)/);
-  assert.match(labelRule[1], /(?:^|;)overflow:hidden(?:;|$)/);
+  assert.match(labelRule[1], /(?:^|;)overflow-x:clip(?:;|$)/);
+  assert.match(labelRule[1], /(?:^|;)overflow-y:visible(?:;|$)/);
   assert.match(labelRule[1], /(?:^|;)text-overflow:ellipsis(?:;|$)/);
 
   const sectionFlexRule = css.match(/(?:^|\})\.ces-ag-section,\.ces-ag-effort-row\{([^}]+)\}/);

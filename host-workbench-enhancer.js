@@ -1221,8 +1221,19 @@ if (ha(cur, 'data-autoscroll-overlay-host') || isM(cur, S_PANE_SCOPE)) break;
 }
 return null;
 }
+const TOP_BTN_RE = /(?:scroll\s*to\s*top|back\s*to\s*top|\u9876\u90e8|\u9802\u90e8|\u5148\u982d|\ub9e8\s*\uc704|arriba|haut|oben|yukari|len\s*dau|topo)/i;
+function isScrollTopBtn(el) {
+if (!el) return false;
+const cls = typeof el.className === 'string' ? el.className : String(ga(el, 'class') || '');
+if (el.classList?.contains?.('bottom-4') || /\bbottom-\d+\b/.test(cls)) return false;
+if (el.classList?.contains?.('top-4') || /\btop-\d+\b/.test(cls)) return true;
+const meta = `${ga(el, 'aria-label') || ''} ${ga(el, 'title') || ''} ${ga(el, 'data-testid') || ''}`;
+if (TOP_BTN_RE.test(meta) || (el.style?.top && !el.style?.bottom)) return true;
+const pd = ga(qs(el, 'path'), 'd') || '';
+return Boolean(pd && pd.includes('L480-780') && !pd.includes('L480-180'));
+}
 function runFastScrollToBottom(btnEl) {
-if (isDead() || !doc || !win) return false;
+if (isDead() || !doc || !win || isScrollTopBtn(btnEl)) return false;
 const cfg = getConfig() || {};
 if (cfg.scrollBottomMotion === 'instant' || isReducedMotionNow()) return false;
 const vp = findLocalScrollViewport(btnEl);
@@ -1473,7 +1484,7 @@ win?.requestAnimationFrame?.(() => { if (!isDead()) syncPermissionsMenuState(); 
 schedNonDiffTimer(syncPermissionsMenuState, 20); schedNonDiffTimer(syncPermissionsMenuState, 90); return;
 }
 const sb = cl(t, '.agy-scroll-bottom');
-if (sb) { if (runFastScrollToBottom(sb)) stopEv(ev); return; }
+if (sb) { if (!isScrollTopBtn(sb) && runFastScrollToBottom(sb)) stopEv(ev); return; }
 if (handleOverviewSectionClick(ev)) return;
 const qb = cl(t, 'button'), qc = cl(qb, '[data-testid="queued-messages-card"]');
 if (qb && qc) return triggerQueuedRowActionFeedback(qb, qc);

@@ -126,6 +126,8 @@ test('2. dock-layout.css overlay/pinned geometry and dock-components.css stacked
   assert.ok(compCss.includes('.prism-row.is-stacked') && compCss.includes('.dock-row.is-stacked'), 'dock-components.css must style .prism-row.is-stacked and .dock-row.is-stacked');
   assert.match(compCss, /\.seg-btn,\s*\.prism-seg-btn,\s*\.dock-seg-btn[\s\S]*?white-space:\s*nowrap/, 'segment buttons must enforce white-space: nowrap');
   assert.ok(compCss.includes('.dock-reset-btn'), 'dock-components.css must style .dock-reset-btn');
+  assert.match(compCss, /\.wp-path-fold-body>\.prism-input\{[^}]*flex:1 1 0;width:auto;min-width:0/, '.wp-path-fold-body input must shrink in flex row instead of overflowing at 100% width');
+  assert.match(compCss, /\.wp-path-fold-body>button\{[^}]*flex:0 0 auto;white-space:nowrap/, '.wp-path-fold-body apply button must stay unclipped inside the fold card');
 });
 
 test('3. dock-store.js state bus: subscription, defaults, per-slot wallpaper state, and theme toggle priority', async () => {
@@ -3521,7 +3523,7 @@ test('28. Redteam P1-2..P1-6 frontend regressions: AI draft retention & autoFetc
     const prevGlobalDock = globalThis.__agPrismDock;
     try {
       delete globalThis.__agPrismDock;
-      const runOpenDockCase = (dockObj) => {
+      const runOpenDockCase = async (dockObj) => {
         const { doc } = createSettingsMiniDom();
         const events = [];
         const mockWin = {
@@ -3545,14 +3547,15 @@ test('28. Redteam P1-2..P1-6 frontend regressions: AI draft retention & autoFetc
         const btn = sec.querySelector('[data-ag-prism-open-dock-btn="1"]');
         assert.ok(btn, 'P1-6: bridge Open Dock button must render');
         btn.click();
+        await new Promise((r) => setTimeout(r, 15));
         return { sec, events };
       };
 
-      const noDockRes = runOpenDockCase(undefined);
+      const noDockRes = await runOpenDockCase(undefined);
       assert.deepEqual(noDockRes.events, [{ type: 'ag-prism-open-dock', detail: { tab: 'appearance' } }], 'P1-6: missing __agPrismDock must fall back to ag-prism-open-dock CustomEvent');
 
       let openedTab = null;
-      const openRes = runOpenDockCase({ open(o) { openedTab = o?.tab; return true; } });
+      const openRes = await runOpenDockCase({ open(o) { openedTab = o?.tab; return true; } });
       assert.equal(openedTab, 'appearance', 'P1-6: __agPrismDock.open must be invoked with appearance tab');
       assert.equal(openRes.events.length, 0);
     } finally {
@@ -5295,5 +5298,29 @@ test('Beta badges: mascot keeps primary System card + mascot tab header & first 
     assert.ok(cgBeta && cgBeta.classList.contains('is-warn'), 'context-guard card title must carry micro-badge.is-warn Beta badge');
   } finally {
     dock.destroy();
+  }
+});
+
+test('dock-shell preserves open <details> folds across in-place patchConfig rerenders', () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-host-trigger.js',
+    'dock-tab-appearance.js', 'dock-shell.js',
+  ]);
+  const shell = sandbox.__agPrismDock;
+  try {
+    shell.open({ tab: 'appearance' });
+    const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+    const sr = hostEl?.shadowRoot || hostEl;
+    const advBefore = sr?.querySelector('[data-testid="prism-dock-appearance-advanced"]');
+    assert.ok(advBefore, 'advanced <details> fold must render');
+    advBefore.open = true;
+    advBefore.setAttribute('open', '');
+    sr.querySelector('[data-testid="prism-dock-codeLigatures-switch"]').click();
+    const advAfter = sr.querySelector('[data-testid="prism-dock-appearance-advanced"]');
+    assert.ok(advAfter && advAfter !== advBefore, 'patchConfig must rebuild appearance DOM');
+    assert.equal(Boolean(advAfter.open || advAfter.hasAttribute('open')), true);
+  } finally {
+    shell.destroy();
   }
 });

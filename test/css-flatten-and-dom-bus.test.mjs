@@ -606,8 +606,19 @@ test('Issue #97 flexible model selector width, Blink CSS pruning, scoped motion=
     'model selector wrapper must flex to 100% available space'
   );
   assert.ok(
-    css.includes('& [data-testid="model-selector-trigger"]>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap){flex:0 1 auto !important;max-width:100% !important;min-width:0 !important;overflow:hidden !important;text-overflow:ellipsis !important;'),
+    css.includes('& [data-testid="model-selector-trigger"]>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap){flex:0 1 auto !important;max-width:100% !important;min-width:0 !important;overflow:clip visible!important;text-overflow:ellipsis !important;'),
     'model selector text span must allow full width while keeping ellipsis shrink'
+  );
+  assert.ok(
+    css.includes('& [data-testid="model-selector-trigger"]>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap){') &&
+      css.includes('overflow:clip visible!important;') &&
+      css.includes('& [data-testid="permissions-selector-trigger"]>span{max-width:128px;color:inherit!important;overflow:clip visible;'),
+    'PR #413 / Issue #426: model & permissions triggers must prevent vertical text-box clipping while preserving overflow-x clip'
+  );
+  const effortSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'effort-slider', 'upstream-client.js'), 'utf8');
+  assert.ok(
+    effortSrc.includes('min-width:0;overflow-x:clip;overflow-y:visible;text-overflow:ellipsis;text-box:normal'),
+    'PR #413: model selector menuitem Extra High label must avoid vertical clipping'
   );
   // Narrow collapse guard still intact so telemetry/right buttons never break
   assert.ok(css.includes('&[data-t~="1"] [data-testid="model-selector-trigger"]>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap)'));

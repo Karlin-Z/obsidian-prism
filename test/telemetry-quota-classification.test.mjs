@@ -749,15 +749,25 @@ test('Fix 2 regression: passive Redux modelQuotaApi.queries extraction via GetUs
   assert.equal(store.quota[0]?.windows?.weekly?.available, false);
 });
 
-test('v2.40.0 cold-start: empty modelQuotaApi.queries hydrates once via cloudCodeService.retrieveUserQuotaSummary(false) with 300s cooldown and yields to Redux', async () => {
+test('v2.40.0 consumption-driven quota sync: 0 idle calls, 300s cooldown, timestamp winner over stale Redux, email clear & 5h/weekly split freshness merge', async (t) => {
+  const { MetricsStore } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
   const future5h = '2026-12-12T09:00:00.000Z';
   const futureWeek = '2026-12-17T00:00:00.000Z';
   let fakeNow = Date.parse('2026-12-12T04:00:00.000Z');
   let queriesState = {};
+  let trajSummariesState = {};
+  let currentEmail = 'cold@example.test';
+  let live5hFrac = 0.89;
+  let nextCloudWeeklyFrac = 0.52;
+  let nextCloud5hFrac = 0.89;
+  let visState = 'visible';
   const cloudCalls = [];
 
   const reduxStore = {
-    getState: () => ({ modelQuotaApi: { queries: queriesState } }),
+    getState: () => ({
+      modelQuotaApi: { queries: queriesState },
+      trajectorySummaries: { summaries: trajSummariesState },
+    }),
   };
   const anchorEl = {
     __reactFiber$cold: {
@@ -773,8 +783,8 @@ test('v2.40.0 cold-start: empty modelQuotaApi.queries hydrates once via cloudCod
                       displayName: 'Gemini Models',
                       description: 'Gemini 4 Neon, Gemini 4 Carbon',
                       buckets: [
-                        { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.89, resetTime: future5h, disabled: false },
-                        { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.52, resetTime: futureWeek, disabled: false },
+                        { bucketId: 'gemini-5h', window: '5h', remainingFraction: nextCloud5hFrac, resetTime: future5h, disabled: false },
+                        { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: nextCloudWeeklyFrac, resetTime: futureWeek, disabled: false },
                       ],
                     },
                   ],
@@ -789,7 +799,16 @@ test('v2.40.0 cold-start: empty modelQuotaApi.queries hydrates once via cloudCod
     },
   };
   const lsMock = {
-    getUserStatus: async () => ({ userStatus: { email: 'cold@example.test', cascadeModelConfigData: { clientModelConfigs: [] } } }),
+    getUserStatus: async () => ({
+      userStatus: {
+        email: currentEmail,
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon', quotaInfo: { remainingFraction: live5hFrac, resetTime: future5h, window: '5h' } },
+          ],
+        },
+      },
+    }),
     getCascadeTrajectory: async () => ({}),
   };
   const rootEl = { __reactContainer$cold: { memoizedProps: { value: lsMock }, child: null, sibling: null } };
@@ -798,11 +817,13 @@ test('v2.40.0 cold-start: empty modelQuotaApi.queries hydrates once via cloudCod
     static now() { return fakeNow; }
     static parse(s) { return Date.parse(s); }
   };
+  const docMock = {
+    get visibilityState() { return visState; },
+    getElementById: (id) => (id === 'root' ? rootEl : null),
+    querySelectorAll: () => [anchorEl],
+  };
   const sandbox = vm.createContext({
-    document: {
-      getElementById: (id) => (id === 'root' ? rootEl : null),
-      querySelectorAll: () => [anchorEl],
-    },
+    document: docMock,
     WeakRef: globalThis.WeakRef,
     Date: FakeDate,
     Promise,
@@ -815,39 +836,97 @@ test('v2.40.0 cold-start: empty modelQuotaApi.queries hydrates once via cloudCod
   assert.equal(r1.ok, true);
   assert.deepEqual(cloudCalls, [false]);
   assert.equal(r1.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.52);
+  assert.equal(r1.data.quotaSummaryAt, fakeNow);
 
-  // 2) Within 300s cooldown (120s later): serves cached summary with 0 new calls
-  fakeNow += 120_000;
+  // 2) Idle before reset boundary (2h later, no 5h consumption, no trajectory progress): strictly 0 extra calls!
+  fakeNow += 2 * 3600_000;
   const r2 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
   assert.equal(r2.ok, true);
-  assert.deepEqual(cloudCalls, [false]);
+  assert.deepEqual(cloudCalls, [false], 'Idle window with no consumption must emit 0 retrieveUserQuotaSummary calls');
   assert.equal(r2.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.52);
 
-  // 3) After >=300s cooldown while still empty: allows one more cached read (false)
-  fakeNow += 200_000;
-  const r3 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
-  assert.equal(r3.ok, true);
-  assert.deepEqual(cloudCalls, [false, false]);
+  // 2b) Crossing minResetMs refreshes once with retrieveUserQuotaSummary(false)
+  fakeNow += 4 * 3600_000; // 10:00Z crosses future5h=09:00Z
+  nextCloudWeeklyFrac = 0.50;
+  const r2Reset = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  assert.equal(r2Reset.ok, true);
+  assert.deepEqual(cloudCalls, [false, false], 'Crossing minResetMs must trigger 1 refresh');
+  assert.equal(r2Reset.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.5);
 
-  // 4) Once Redux modelQuotaApi.queries hydrates, Redux wins immediately with 0 cloudCodeService calls
+  // 3) Hidden tab + consumption does NOT call cloudCodeService until foreground visible
   fakeNow += 400_000;
+  visState = 'hidden';
+  live5hFrac = 0.72;
+  nextCloud5hFrac = 0.72;
+  nextCloudWeeklyFrac = 0.44;
+  const r3Hidden = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  assert.deepEqual(cloudCalls, [false, false], 'Hidden window must make 0 retrieveUserQuotaSummary calls');
+  assert.equal(r3Hidden.ok, true);
+
+  // 4) Foreground visible + consumption + >=300s triggers passive false fetch and updates weekly
+  visState = 'visible';
+  const r4Consumed = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  assert.deepEqual(cloudCalls, [false, false, false]);
+  assert.equal(r4Consumed.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.44);
+
+  // 5) Stale Redux zombie snapshot (older fulfilledTimeStamp than lazy.at) NEVER overwrites fresher lazy summary,
+  // and MetricsStore splits 5h freshness from live GetUserStatus while keeping weekly from cooled summaryQuota
+  const staleRxAt = fakeNow - 600_000;
   queriesState = {
     'getModelQuota(undefined)': {
       status: 'fulfilled',
       endpointName: 'getModelQuota',
-      fulfilledTimeStamp: fakeNow,
+      fulfilledTimeStamp: staleRxAt,
       data: {
         groups: [
           {
             displayName: 'Gemini Models',
-            buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.99, resetTime: futureWeek, disabled: false }],
+            buckets: [
+              { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.99, resetTime: future5h, disabled: false },
+              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.28, resetTime: futureWeek, disabled: false },
+            ],
           },
         ],
       },
     },
   };
-  const r4 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
-  assert.equal(r4.ok, true);
-  assert.deepEqual(cloudCalls, [false, false]);
-  assert.equal(r4.data.quotaSummary?.groups?.[0]?.buckets?.[0]?.remainingFraction, 0.99);
+  fakeNow += 60_000; // still within 300s cooldown; live 5h changes to 0.65
+  live5hFrac = 0.65;
+  const r5 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  assert.deepEqual(cloudCalls, [false, false, false]);
+  assert.equal(r5.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.44, 'Older Redux snapshot must never overwrite fresher lazy summary');
+
+  const norm5 = normalizeRendererUserStatus(r5.data);
+  const splitStore = new MetricsStore({
+    async discover() { return { pid: 1, mode: 'renderer-proxy' }; },
+    async call(method) { return method === 'GetUserStatus' ? norm5 : {}; },
+  }, { background: null, transcripts: null });
+  t.after(() => splitStore.dispose());
+  const origDateNow = Date.now;
+  Date.now = () => fakeNow;
+  try {
+    await splitStore.refreshQuota(true);
+  } finally {
+    Date.now = origDateNow;
+  }
+  const gemSplit = splitStore.quota.find((g) => g.id === 'gemini');
+  assert.equal(gemSplit?.windows?.['5h']?.remaining, 0.65, 'Live GetUserStatus 5h must override stale cached summary 5h');
+  assert.equal(gemSplit?.windows?.weekly?.remaining, 0.44, 'Weekly must stay from fresher cached quotaSummary');
+
+  // 6) Newer manual View Usage in Redux (rx.at > lazy.at) wins immediately with 0 extra calls
+  fakeNow += 400_000;
+  queriesState['getModelQuota(undefined)'].fulfilledTimeStamp = fakeNow;
+  queriesState['getModelQuota(undefined)'].data.groups[0].buckets[1].remainingFraction = 0.91;
+  const r6 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  assert.deepEqual(cloudCalls, [false, false, false]);
+  assert.equal(r6.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.91);
+
+  // 7) Account switch clears lazy cache immediately
+  currentEmail = 'other@example.test';
+  nextCloudWeeklyFrac = 0.77;
+  fakeNow += 400_000;
+  queriesState = {};
+  const r7 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  assert.deepEqual(cloudCalls, [false, false, false, false]);
+  assert.equal(r7.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.77);
 });

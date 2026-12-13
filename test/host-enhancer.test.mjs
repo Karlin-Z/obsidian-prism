@@ -2778,3 +2778,92 @@ test('profile-live-perf.mjs 600ms 1+1 liveness probe skips hung target 0, select
   );
   assert.deepEqual(closed, ['ws://127.0.0.1:9222/0', 'ws://127.0.0.1:9222/1'], 'all hung sessions must close without leak');
 });
+
+test('Issue #419: AGY 2.40.0 dual .agy-scroll-bottom lets top-4 Scroll to Top pass natively while bottom-4 glides to bottom', () => {
+  const env = createMockEnv();
+  const conv = env.createElement('div', { 'data-testid': 'conversation-view' });
+  const overlayHost = env.createElement('div', { 'data-autoscroll-overlay-host': 'true', class: 'relative flex flex-col flex-1 grow h-full w-full min-h-0' });
+  const vp = env.createElement('div', { 'data-testid': 'autoscroll-viewport' });
+  vp.scrollHeight = 2400;
+  vp.clientHeight = 600;
+  vp.scrollTop = 400;
+
+  // DOM idx 0: AGY 2.40.0 top-4 "Scroll to Top" button
+  const topBtn = env.createElement('button', { class: 'agy-scroll-bottom top-4', 'aria-label': 'Scroll to Top' });
+  const topSvg = env.createElement('svg');
+  const topPath = env.createElement('path', { d: 'M450-180V-665.08L480-780' });
+  topSvg.appendChild(topPath);
+  topBtn.appendChild(topSvg);
+
+  // DOM idx 1: AGY 2.40.0 bottom-4 "Scroll to Bottom" button
+  const bottomBtn = env.createElement('button', { class: 'agy-scroll-bottom bottom-4', 'aria-label': '滚动到底部' });
+  const botSvg = env.createElement('svg');
+  const botPath = env.createElement('path', { d: 'M450-780v485.08L480-180' });
+  botSvg.appendChild(botPath);
+  bottomBtn.appendChild(botSvg);
+
+  // Fallback-only top button (no top-4 class, detected via aria-label / style.top / SVG path)
+  const labelTopBtn = env.createElement('button', { class: 'agy-scroll-bottom', 'aria-label': 'Back to Top' });
+  const styleTopBtn = env.createElement('button', { class: 'agy-scroll-bottom' });
+  styleTopBtn.style.top = '16px';
+  const pathTopBtn = env.createElement('button', { class: 'agy-scroll-bottom' });
+  const pSvg = env.createElement('svg');
+  pSvg.appendChild(env.createElement('path', { d: 'M450-180V-665L480-780' }));
+  pathTopBtn.appendChild(pSvg);
+
+  overlayHost.appendChild(vp);
+  overlayHost.appendChild(topBtn);
+  overlayHost.appendChild(bottomBtn);
+  overlayHost.appendChild(labelTopBtn);
+  overlayHost.appendChild(styleTopBtn);
+  overlayHost.appendChild(pathTopBtn);
+  conv.appendChild(overlayHost);
+  env.body.appendChild(conv);
+
+  const rafQueue = [];
+  let nowMs = 0;
+  env.win.performance = { now: () => nowMs };
+  env.win.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+  env.win.cancelAnimationFrame = () => {};
+
+  const ctl = enhancerMod.createHostEnhancerController({
+    doc: env.doc,
+    win: env.win,
+    getLang: () => 'zh-CN',
+    getConfig: () => ({ scrollBottomMotion: 'smooth', motionLevel: 'standard' }),
+  });
+
+  try {
+    for (const tb of [topBtn, labelTopBtn, styleTopBtn, pathTopBtn]) {
+      assert.equal(ctl.runFastScrollToBottom(tb), false, 'Top scroll button must never run fast scroll-to-bottom');
+    }
+
+    let topPrevented = false;
+    let topStopped = false;
+    env.win.dispatchEvent({
+      type: 'click',
+      target: topPath,
+      preventDefault() { topPrevented = true; },
+      stopPropagation() { topStopped = true; },
+    });
+    assert.equal(topPrevented, false, 'Clicking top button must not call preventDefault');
+    assert.equal(topStopped, false, 'Clicking top button must not call stopPropagation');
+    assert.equal(vp.scrollTop, 400, 'Clicking top button must not alter scrollTop');
+
+    let botPrevented = false;
+    let botStopped = false;
+    env.win.dispatchEvent({
+      type: 'click',
+      target: botPath,
+      preventDefault() { botPrevented = true; },
+      stopPropagation() { botStopped = true; },
+    });
+    assert.equal(botPrevented, true, 'Clicking bottom button must engage smooth scroll-to-bottom');
+    assert.equal(botStopped, true);
+    nowMs = 800;
+    while (rafQueue.length) rafQueue.shift()();
+    assert.equal(vp.scrollTop, 1800, 'Bottom button glide must scroll viewport to bottom');
+  } finally {
+    ctl.destroy();
+  }
+});

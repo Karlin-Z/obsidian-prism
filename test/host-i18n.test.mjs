@@ -399,14 +399,14 @@ function createTestEnv(initialTime = 1000) {
   };
 }
 
-test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4842 exact + 469 patterns, zero private terms, compact JSON, and safe regexes', () => {
+test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4843 exact + 469 patterns, zero private terms, compact JSON, and safe regexes', () => {
   const dictPath = path.join(ROOT, 'vendor', 'host-i18n', 'zh-CN.json');
   const raw = fs.readFileSync(dictPath, 'utf8');
   assert.equal(raw.includes('\n  '), false, 'zh-CN.json must be compact JSON without pretty-print indentation');
 
   const dict = JSON.parse(raw);
   const exactKeys = Object.keys(dict.exact || {});
-  assert.equal(exactKeys.length, 4842);
+  assert.equal(exactKeys.length, 4843);
   assert.equal((dict.patterns || []).length, 469);
   assert.equal(dict.exact.Uninstall, '卸载');
   assert.equal(dict.exact['You said'], '你说');
@@ -458,10 +458,16 @@ test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4842 exact + 469 patte
   assert.equal(trEng238.translate('Open in External Browser'), 'Harici Tarayıcıda Aç');
   // Antigravity v2.40.0 shell strings
   assert.equal(eng.translate('Pin Project'), '置顶项目');
+  assert.equal(eng.translate('Scroll to Top'), '滚动到顶部');
   assert.equal(eng.translate('Seasonal touches'), '季节彩蛋');
   assert.equal(eng.translate('Banked resets vault'), '储备重置金库');
   assert.equal(trEng238.translate('Pin Project'), 'Projeyi Sabitle');
+  assert.equal(trEng238.translate('Scroll to Top'), 'Üste Kaydır');
   assert.equal(trEng238.translate('Banked resets vault'), 'Birikmiş sıfırlama kasası');
+  const viDict240 = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'vi.json'), 'utf8'));
+  const ptDict240 = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'pt-BR.json'), 'utf8'));
+  assert.equal(viDict240.exact['Scroll to Top'], 'Cuộn lên đầu');
+  assert.equal(ptDict240.exact['Scroll to Top'], 'Rolar para o topo');
 
   const privRe = /ema-persona|emoji_emma|C:\\Users\\Administrator|\/Users\/|\/home\/|\.hermes|obsidian-prism/i;
   for (const k of exactKeys) {

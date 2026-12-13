@@ -40,8 +40,12 @@ const NATIVE_SKIN_CLEANUP_SNIPPET = `
       try { ((typeof window !== 'undefined' && window.__agPrismNativeSkinPending) || globalThis.__agPrismNativeSkinPending)?.(); } catch {}
       try { ((typeof window !== 'undefined' && window.__agPrismNativeSkin) || globalThis.__agPrismNativeSkin)?.destroy?.(); } catch {}
       try { document.getElementById?.('ag-prism-native-skin-css')?.remove?.(); } catch {}
+      try { document.getElementById?.('ag-prism-native-skin-style')?.remove?.(); } catch {}
       try { document.querySelectorAll?.('[data-ag-prism-native-skin-owned="1"]')?.forEach?.((n) => n.remove?.()); } catch {}
-      try { document.documentElement?.removeAttribute?.('data-ag-prism-native-skin'); } catch {}
+      try {
+        const de = document.documentElement;
+        if (de) for (const a of ['data-ag-prism-native-skin', 'data-ag-ns-palette', 'data-ag-ns-accent', 'data-ag-ns-corner']) de.removeAttribute?.(a);
+      } catch {}
       for (const k of ['__agPrismNativeSkin', '__agPrismNativeSkinFactory', '__agPrismNativeSkinPending', '__agPrismNativeSkinStyles', '__agPrismNativeSkinCss']) {
         try { if (typeof window !== 'undefined') delete window[k]; } catch {}
         try { delete globalThis[k]; } catch {}

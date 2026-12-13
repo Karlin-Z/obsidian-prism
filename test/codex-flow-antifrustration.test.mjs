@@ -277,7 +277,7 @@ function createMiniDom(initialPath = '/conversations/conv-a') {
 
 test('S3 static hygiene & 11-locale checks (0 BOM/CRLF, line/byte caps, 0 DOM sinks, pure ASCII CSS, 0 CJK in 8 non-CJK)', () => {
   const checks = [
-    ['vendor/codex-flow/codex-flow-antifrustration.js', 650, antiMod.ANTIFRUSTRATION_CSS, antiMod.I18N, antiMod.SUPPORTED_LOCALES],
+    ['vendor/codex-flow/codex-flow-antifrustration.js', 720, antiMod.ANTIFRUSTRATION_CSS, antiMod.I18N, antiMod.SUPPORTED_LOCALES],
     ['vendor/codex-flow/codex-flow-customizations-nav.js', 240, custNavMod.CUST_NAV_CSS, custNavMod.I18N, custNavMod.SUPPORTED_LOCALES],
   ];
   const bannedSink = new RegExp(['inner' + 'HTML', 'outer' + 'HTML', 'insertAdjacent' + 'HTML', 'DOM' + 'Parser', 'foreign' + 'Object'].join('|'));
@@ -836,4 +836,86 @@ test('Wave 4 Slice 4-A: Write->Read reflow eliminated via readScrollSnapshot, on
   } finally {
     ctl.destroy();
   }
+});
+
+test('Issue #419: AGY 2.40.0 dual .agy-scroll-bottom mounts dot strictly on bottom btn, clears stray top dot, bottom click unlocks & top click records userScrollUpTs', () => {
+  const { win, doc, getWinListenerCount } = createMiniDom('/conversations/conv-419');
+  let now = 1000;
+  const conv = doc.createElement('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.setAttribute('data-cascade-id', 'conv-419');
+  const vp = doc.createElement('div');
+  vp.setAttribute('data-testid', 'autoscroll-viewport');
+  vp.scrollHeight = 2400;
+  vp.clientHeight = 600;
+  vp.scrollTop = 1800;
+
+  // DOM idx 0: top-4 Scroll to Top (with a stale dot to verify active cleanup)
+  const topBtn = doc.createElement('button');
+  topBtn.className = 'agy-scroll-bottom top-4';
+  topBtn.setAttribute('aria-label', 'Scroll to Top');
+  const staleDot = doc.createElement('span');
+  staleDot.className = 'ag-af-new-out-dot';
+  topBtn.appendChild(staleDot);
+
+  // DOM idx 1: bottom-4 Scroll to Bottom
+  const bottomBtn = doc.createElement('button');
+  bottomBtn.className = 'agy-scroll-bottom bottom-4';
+  bottomBtn.setAttribute('aria-label', '滚动到底部');
+  const botIcon = doc.createElement('span');
+  bottomBtn.appendChild(botIcon);
+
+  conv.appendChild(vp);
+  conv.appendChild(topBtn);
+  conv.appendChild(bottomBtn);
+  doc.body.appendChild(conv);
+
+  const ctl = antiMod.createAntiFrustrationController({ win, doc, getLang: () => 'zh-CN', now: () => now });
+  try {
+    // 1) Scroll up and trigger host streaming -> dot mounts ONLY on bottomBtn, stale dot on topBtn is removed
+    vp.dispatchEvent({ type: 'wheel', deltaY: -120 });
+    vp.scrollTop = 500;
+    vp.dispatchEvent({ type: 'scroll' });
+    assert.equal(ctl.getDebugState().locked, true);
+
+    now = 1800;
+    vp.scrollHeight = 2800;
+    vp.scrollTop = 2200;
+    vp.dispatchEvent({ type: 'scroll' });
+    assert.equal(vp.scrollTop, 500);
+    assert.equal(ctl.getDebugState().hasNewOutput, true);
+    assert.equal(ctl.getDebugState().lruSize, 1);
+    assert.equal(topBtn.querySelector('.ag-af-new-out-dot'), null, 'Dot must never mount on top-4 Scroll to Top button');
+    assert.ok(bottomBtn.querySelector('.ag-af-new-out-dot'), 'Dot must mount on bottom-4 Scroll to Bottom button');
+
+    // 2) Clicking top-4 button records userScrollUpTs and does NOT unlock or clear dot/LRU
+    now = 2500;
+    win.dispatchEvent({ type: 'click', target: topBtn });
+    assert.equal(ctl.getDebugState().userScrollUpTs, 2500);
+    assert.equal(ctl.getDebugState().locked, true, 'Top button click must not unlock scroll lock');
+    assert.equal(ctl.getDebugState().hasNewOutput, true);
+    assert.equal(ctl.getDebugState().lruSize, 1);
+    assert.ok(bottomBtn.querySelector('.ag-af-new-out-dot'));
+
+    // 3) Clicking bottom-4 button (via inner child) immediately unlocks, clears dot, and deletes LRU
+    now = 3200;
+    win.dispatchEvent({ type: 'click', target: botIcon });
+    assert.equal(ctl.getDebugState().locked, false, 'Bottom button click must immediately unlock');
+    assert.equal(ctl.getDebugState().hasNewOutput, false, 'Bottom button click must clear hasNewOutput');
+    assert.equal(ctl.getDebugState().lruSize, 0, 'Bottom button click must clear LRU entry');
+    assert.equal(doc.querySelector('.ag-af-new-out-dot'), null, 'Bottom button click must remove dot');
+
+    // 4) Clicking top-4 button when unlocked at bottom sets userScrollUpTs so native jump to top=0 locks cleanly
+    vp.scrollTop = 2200;
+    vp.dispatchEvent({ type: 'scroll' });
+    now = 4000;
+    win.dispatchEvent({ type: 'click', target: topBtn });
+    assert.equal(ctl.getDebugState().userScrollUpTs, 4000);
+    vp.scrollTop = 0;
+    vp.dispatchEvent({ type: 'scroll' });
+    assert.equal(ctl.getDebugState().locked, true, 'Scroll to top after top button click must lock at top');
+  } finally {
+    ctl.destroy();
+  }
+  assert.equal(getWinListenerCount(), 0, 'destroy() must remove click capture listener without leaking');
 });

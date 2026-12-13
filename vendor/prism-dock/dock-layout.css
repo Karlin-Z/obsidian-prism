@@ -13,7 +13,7 @@
 :host([data-dock-layout="pinned"]) {
   position: relative;
   flex: 0 0 auto;
-  width: var(--dock-pin-width, 400px);
+  width: clamp(340px, min(var(--ag-dock-user-width, var(--dock-pin-width, 400px)), max(340px, 44vw)), min(560px, max(340px, calc(100vw - 560px))));
   min-width: 340px;
   max-width: min(560px, max(340px, calc(100vw - 560px)));
   height: 100%;

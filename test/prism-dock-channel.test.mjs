@@ -1376,3 +1376,34 @@ test('9. Pinned dock yields .agy-inset-shell right slot across macOS/Windows and
     dock.destroy();
   }
 });
+
+test('10. Bug A: pinned dock width & right-slot-yield share unified --ag-dock-user-width/--dock-pin-width and block rightZ50 drag overlap', () => {
+  const layoutCss = fs.readFileSync(path.join(VENDOR_DOCK_DIR, 'dock-layout.css'), 'utf8');
+  const shellSrc = fs.readFileSync(path.join(VENDOR_DOCK_DIR, 'dock-shell.js'), 'utf8');
+
+  const pinnedRule = layoutCss.match(/:host\(\[data-dock-layout="pinned"\]\)\s*\{[^}]+\}/);
+  assert.ok(pinnedRule, 'dock-layout.css must define :host([data-dock-layout="pinned"])');
+  assert.ok(
+    pinnedRule[0].includes('var(--ag-dock-user-width, var(--dock-pin-width, 400px))'),
+    'dock-layout.css pinned width must read unified --ag-dock-user-width/--dock-pin-width variable'
+  );
+
+  const trigMatch = shellSrc.match(/const TRIG_CSS='([^']+)';/);
+  assert.ok(trigMatch, 'dock-shell.js must define TRIG_CSS');
+  const trigCss = trigMatch[1];
+  assert.ok(
+    trigCss.includes('var(--ag-dock-user-width,var(--dock-pin-width,400px))'),
+    'dock-shell.js right-slot yield must match unified --ag-dock-user-width/--dock-pin-width'
+  );
+  assert.ok(
+    trigCss.includes('html[data-ag-dock-right-slot-yield="1"] .agy-inset-shell>div.absolute.right-0{') &&
+      trigCss.includes('pointer-events:none!important') &&
+      trigCss.includes('-webkit-app-region:no-drag!important') &&
+      trigCss.includes('app-region:no-drag!important'),
+    'rightZ50 yield wrapper must disable pointer-events and drag capture over side-panel tabs'
+  );
+  assert.ok(
+    trigCss.includes('html[data-ag-dock-right-slot-yield="1"] .agy-inset-shell>div.absolute.right-0 :is(button,[role="button"],a,[data-testid="toggle-aux-sidebar"]){pointer-events:auto!important'),
+    'rightZ50 interactive controls must remain clickable'
+  );
+});

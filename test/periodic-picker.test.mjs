@@ -8625,6 +8625,7 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
     const sec = sDoc.getElementById('ag-cs-settings-sec');
     assert.ok(sec && sec.getAttribute('data-ag-prism-settings-bridge') === '1', 'Ch9 bridge must mount in mini-dom');
     sec.querySelector('[data-ag-prism-open-dock-btn="1"]').click();
+    await new Promise((r) => setTimeout(r, 15));
     settingsPanelMod.openSettings('workspace');
     assert.deepEqual(dockOpenCalls, [{ tab: 'appearance' }, { tab: 'workspace' }]);
   } finally {

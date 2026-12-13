@@ -23,7 +23,7 @@ const openSettings = (t, tg) => {
   return { ok: !1, tab: k };
 };
 const cleanCfg = v => { try { return v && typeof v === 'object' ? JSON.parse(JSON.stringify(v, (k, x) => k && (k[0] === '_' || /proto|constr|token|secret|pass|key|auth|cookie/i.test(k)) ? void 0 : x)) : {}; } catch { return {}; } };
-const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.1.0-beta.1') => ({ schema: 'obsidian-prism-config-v1', version: String(version || '1.1.0-beta.1'), settings: cleanCfg(currentSettings), thought: rawThoughtCfg ? cleanCfg(rawThoughtCfg) : null });
+const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.1.0-beta.2') => ({ schema: 'obsidian-prism-config-v1', version: String(version || '1.1.0-beta.2'), settings: cleanCfg(currentSettings), thought: rawThoughtCfg ? cleanCfg(rawThoughtCfg) : null });
 const clearStorage = (s = getWin().localStorage || g.localStorage) => { let n = 0; if (s?.removeItem) { for (const k of PRISM_STORAGE_KEYS) try { s.getItem?.(k) !== null && (s.removeItem(k), n++); } catch {} for (let i = s.length || 0; i--;) try { const k = s.key?.(i); k?.startsWith(PRISM_STORAGE_PREFIXES[0]) && (s.removeItem(k), n++); } catch {} } return n; };
 const findHost = d => {
   const q = (r, s) => r?.querySelector?.(s), sc = q(d, '[data-testid="settings-main-scroller"]'), sb = !sc && q(d, '[data-testid="settings-sidebar"]');
@@ -42,7 +42,7 @@ const mountBridge = (ctx = {}) => {
   if (!ge(CID) && d.head) Object.assign(mk('style', d.head), { id: CID, textContent: CSS });
   const l = resolveLocale(ctx.lang || ctx.getLang?.() || ctx.settings?.language), [ds, ct] = L10N[l] || L10N.en;
   if (s && s.getAttribute?.(BR) !== '1') s.__agMascotStageApi?.dispose?.(), s.remove?.(), s = null;
-  if (!s) { s = mk('section'); s.id = SEC; ['data-ag-owned', 'data-ag-no-i18n', BR].forEach(k => s.setAttribute(k, '1')); const x = mk('div', s); mk('b', x).textContent = 'Obsidian Prism'; s._p = mk('p', x); const b = mk('button', s); b.type = 'button'; b.setAttribute('data-ag-prism-open-dock-btn', '1'); b.addEventListener?.('click', () => openSettings('appearance')); s._b = b; }
+  if (!s) { s = mk('section'); s.id = SEC; ['data-ag-owned', 'data-ag-no-i18n', BR].forEach(k => s.setAttribute(k, '1')); const x = mk('div', s); mk('b', x).textContent = 'Obsidian Prism'; s._p = mk('p', x); const b = mk('button', s); b.type = 'button'; b.setAttribute('data-ag-prism-open-dock-btn', '1'); b.addEventListener?.('click', e => { e?.stopPropagation?.(); if (s.closest?.('[role="dialog"]')) setTimeout(() => openSettings('appearance'), 0); else openSettings('appearance'); }); s._b = b; }
   s.setAttribute('data-ag-locale', l); const p = s._p || s.querySelector?.('p'), b = s._b || s.querySelector?.('button'); if (p) p.textContent = ds; if (b) b.textContent = ct;
   if (s.parentNode !== h) a?.nextSibling ? h.insertBefore(s, a.nextSibling) : h.appendChild(s);
   return { mounted: !0, locale: l };

@@ -10,7 +10,7 @@
   const NAV_SEL = '[data-testid="conversation-navigator"],[data-testid="conversation-navigator-turn"]';
   const TURN_SCOPE = '[data-testid="conversation-turn"],[data-ag-cf-turn="1"],[data-turn-index]';
   const TURN_CONTENT_SEL = '[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="user-message"],[data-testid="user-message-bubble"],[data-testid="worked-for-collapsible"]';
-  const MUT_ATTR_FILTER = ['aria-expanded', 'data-status', 'data-state', 'data-error'];
+  const MUT_ATTR_FILTER = ['aria-expanded', 'data-status', 'data-state', 'data-error', 'href', 'src', 'data-uri', 'data-path', 'title', 'data-ag-turn-running'];
   const PRISM_OVERLAY_RE = /(?:^|\s)ag-(?:cs|prism)-/;
   const HOST_TURN_TIDS = new Set(['conversation-turn', 'conversation-view', 'autoscroll-viewport', 'planner-response-text', 'agent-response']);
   const unwrapCache = new WeakMap();
@@ -79,7 +79,7 @@
     const custNavMod = opts.custNavMod || win?.__agPrismCodexFlowCustNav || G.__agPrismCodexFlowCustNav || (typeof module === 'object' && typeof require === 'function' ? require('./codex-flow-customizations-nav.js') : null);
 
     let dead = false, observer = null, domBusUnsub = null, syncTimer = 0, syncRaf = 0, styleEl = null;
-    let pendingVisibleSync = false, visBound = false, needsFullSync = true, lastConvEl = null, lastTurnsLen = -1;
+    let pendingVisibleSync = false, visBound = false, needsFullSync = true, lastConvEl = null, lastTurnsLen = -1, lastActiveTurnEl = null;
     let lastTurnSet = new Set();
     const dirtyTurns = new Set();
 
@@ -156,12 +156,14 @@
       if (scrollSnap) scrollSnap.streaming = Boolean(activeTurnEl);
 
       const containerChanged = conv !== lastConvEl || turns.length !== lastTurnsLen;
+      if (lastActiveTurnEl && lastActiveTurnEl !== activeTurnEl) dirtyTurns.add(lastActiveTurnEl);
       const useDirty = (!forceFull && !needsFullSync && !containerChanged && dirtyTurns.size > 0) ? new Set(dirtyTurns) : null;
       if (useDirty && activeTurnEl) useDirty.add(activeTurnEl);
       dirtyTurns.clear();
       needsFullSync = false;
       lastConvEl = conv;
       lastTurnsLen = turns.length;
+      lastActiveTurnEl = activeTurnEl;
       lastTurnSet = new Set(turns);
 
       // Write phase AFTER reads
@@ -227,7 +229,7 @@
           let nonOwned = false;
           for (let j = 0; j < added.length; j++) {
             const n = added[j];
-            if (n && n.nodeType !== 3 && !isPrismOwnedNode(n)) { nonOwned = true; break; }
+            if (n && (n.nodeType !== 3 || /\.(?:png|jpe?g|webp|gif|bmp|avif|svg)\b/i.test(n.nodeValue || '')) && !isPrismOwnedNode(n)) { nonOwned = true; break; }
           }
           if (!nonOwned && removed.length) {
             for (let j = 0; j < removed.length; j++) {
