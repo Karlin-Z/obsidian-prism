@@ -167,6 +167,8 @@ const runBtw = (selTxt = '', targetEl = null) => {
 };
 const CTX_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/i;
 const BUILTIN_CTX_IDS = new Set(['copy', 'btw', 'compact', 'learn', 'grill-me', 'plan', 'separator']);
+// 外置自定义项允许出现的会话区菜单类型：普通消息气泡、代码块，以及无 zones 模块时的降级类型
+const CUSTOM_CONV_KINDS = new Set(['message-bubble', 'code-block', 'plain', 'selection']);
 // 外置自定义项的命令归一化：自动补前导斜杠，非法命令返回空串
 const normCmdStr = (raw) => {
   let s = String(raw || '').trim().toLowerCase();
@@ -319,8 +321,8 @@ if (!spec) return null;
 aZone = spec.zone || 'conversation';
 const el = mkBox('ag-cs-ctx-menu', { tabindex: '-1', 'data-ag-cs-ctx-mode': sel ? 'selection' : 'plain', 'data-ag-cs-ctx-zone': aZone, 'data-ag-cs-ctx-lang': lang });
 const qaList = Array.isArray(spec.quickActions) ? spec.quickActions.slice(0, 4) : [], qaIds = new Set(qaList.map((q) => q.id)), rows = (Array.isArray(spec.items) ? spec.items : []).filter((r) => r && (r.separator || !qaIds.has(r.id))).slice(0, 9);
-// 外置自定义菜单项：仅会话区追加，排在原生菜单项之后（选区与参数后缀不改动原生项行为）
-if (aZone === 'conversation' && customList.length) {
+// 外置自定义菜单项：仅会话区普通消息气泡与代码块追加（含无 zones 降级 plain/selection），跳过图片/链接/文件/Diff 专属菜单
+if (aZone === 'conversation' && (!spec.kind || CUSTOM_CONV_KINDS.has(spec.kind)) && customList.length) {
   const usedIds = new Set(rows.filter((r) => r && !r.separator && r.id).map((r) => r.id));
   const mkRun = (node) => () => runCmd(node.command, node.passSelection ? sel : '', { args: node.args, passSelection: node.passSelection });
   const customRows = [];

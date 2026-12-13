@@ -536,3 +536,39 @@ test('3. 边界：selectionOnly 隐藏、passSelection=false 不带选区、非�
   assert.deepEqual(ctl.getState().customActions, ['hot-item']);
   ctl.destroy();
 });
+
+test('4. 范围收窄：外置项只出现在普通消息气泡与代码块，其它区域/元素菜单不追加', async () => {
+  const env = createMockEnv();
+  makeComposer(env);
+  const items = [{ id: 'custom-x', command: '/plan', label: '自定义项' }];
+  const ctl = ctxMenuMod.createContextMenuController({ doc: env.doc, win: env.win, nav: env.nav, loc: env.loc, stepDelayMs: 0, customItems: items });
+  const mkSpec = (zone, kind) => ({
+    zone, kind,
+    items: [{ id: 'btw', icon: 'btw', label: 'Open side chat', run() {} }],
+    quickActions: [], totalRows: 1, hasShiftFooter: false,
+  });
+  const hasCustom = () => env.doc.querySelectorAll('.ag-cs-ctx-menu [data-ctx-action="custom-x"]').length;
+
+  for (const kind of ['message-bubble', 'code-block']) {
+    ctl.openAt(200, 160, { selectedText: 'x', spec: mkSpec('conversation', kind) });
+    assert.equal(hasCustom(), 1, `conversation/${kind} 必须出现外置项`);
+    ctl.close(true);
+  }
+
+  for (const kind of ['image', 'link', 'file-chip', 'diff-chip']) {
+    ctl.openAt(200, 160, { selectedText: 'x', spec: mkSpec('conversation', kind) });
+    assert.equal(hasCustom(), 0, `conversation/${kind} 不得出现外置项`);
+    ctl.close(true);
+  }
+
+  for (const zone of ['composer', 'aux']) {
+    ctl.openAt(200, 160, { selectedText: 'x', spec: mkSpec(zone, `${zone}-preview`) });
+    assert.equal(hasCustom(), 0, `${zone} 区域不得出现外置项`);
+    ctl.close(true);
+  }
+
+  // 无 zones 模块时的降级 spec（无 kind）仍需保留外置项
+  ctl.openAt(200, 160, { selectedText: 'x', spec: OPEN_SPEC });
+  assert.equal(hasCustom(), 1, '降级 spec 必须保留外置项');
+  ctl.destroy();
+});
