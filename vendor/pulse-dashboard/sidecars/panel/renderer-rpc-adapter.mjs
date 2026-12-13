@@ -328,9 +328,10 @@ const inspectReduxQuota = () => {
     const st = findReduxStore();
     const s = st && typeof st.getState === 'function' ? st.getState() : null;
     const queries = s && s.modelQuotaApi && s.modelQuotaApi.queries;
-    if (!queries || typeof queries !== 'object') return { summary: undefined, emptyCold: false };
+    if (!queries || typeof queries !== 'object') return { summary: undefined, emptyCold: false, fulfilledAt: 0 };
     let best = null;
     let bestScore = -1;
+    let bestFt = 0;
     let hasQuotaQuery = false;
     const keys = Object.keys(queries);
     for (let i = 0; i < keys.length; i += 1) {
@@ -342,12 +343,12 @@ const inspectReduxQuota = () => {
       if (q.status !== 'fulfilled' || !q.data || !Array.isArray(q.data.groups) || q.data.groups.length === 0) continue;
       const ft = Number(q.fulfilledTimeStamp || 0);
       const score = (isExact ? 1e15 : 0) + (Number.isFinite(ft) && ft > 0 ? ft : 0);
-      if (score > bestScore) { bestScore = score; best = q.data.groups; }
+      if (score > bestScore) { bestScore = score; best = q.data.groups; bestFt = Number.isFinite(ft) && ft > 0 ? ft : 0; }
     }
-    if (!best) return { summary: undefined, emptyCold: !hasQuotaQuery };
-    return { summary: projectQuotaGroups(best), emptyCold: false };
+    if (!best) return { summary: undefined, emptyCold: !hasQuotaQuery, fulfilledAt: 0 };
+    return { summary: projectQuotaGroups(best), emptyCold: false, fulfilledAt: bestFt };
   } catch {}
-  return { summary: undefined, emptyCold: false };
+  return { summary: undefined, emptyCold: false, fulfilledAt: 0 };
 };
 const isCloudSvc = (v) => Boolean(v && typeof v === 'object' && typeof v.retrieveUserQuotaSummary === 'function');
 const findCloudCodeService = () => {
@@ -799,12 +800,22 @@ const execWithLs = async (activeLs, retry = false) => {
           const projF = rawGroupsF ? projectQuotaGroups(rawGroupsF) : undefined;
           if (projF) {
             quotaSummary = projF;
-            try { if (g) Object.defineProperty(g, '__agPrismLazyQuota', { value: { at: Date.now(), summary: projF }, configurable: true, writable: true, enumerable: false }); } catch { try { if (g) g.__agPrismLazyQuota = { at: Date.now(), summary: projF }; } catch {} }
+            // 打上 forced 标记：后续被动拉取若 Redux 仍停留旧快照，继续沿用这份强制刷新结果
+            const forcedVal = { at: Date.now(), summary: projF, forced: true, email: typeof us.email === 'string' ? us.email : '' };
+            try { if (g) Object.defineProperty(g, '__agPrismLazyQuota', { value: forcedVal, configurable: true, writable: true, enumerable: false }); } catch { try { if (g) g.__agPrismLazyQuota = forcedVal; } catch {} }
           }
         }
       } catch {}
     } else if (quotaSummary) {
-      clearCachedRef('__agPrismLazyQuota');
+      const lazyF = g && g.__agPrismLazyQuota;
+      const curEmail = typeof us.email === 'string' ? us.email : '';
+      const sameAcc = !lazyF || !lazyF.email || !curEmail || lazyF.email === curEmail;
+      if (lazyF && lazyF.forced && lazyF.summary && sameAcc && (!rx.fulfilledAt || lazyF.at > rx.fulfilledAt)) {
+        // 手动强制刷新拿到的云端配额比 Redux 缓存更新：避免被旧 Redux 覆盖
+        quotaSummary = lazyF.summary;
+      } else {
+        clearCachedRef('__agPrismLazyQuota');
+      }
     } else if (rx.emptyCold) {
       const now = Date.now();
       const lazy = g && g.__agPrismLazyQuota;
