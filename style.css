@@ -796,3 +796,6 @@ html[data-ag-cs-theme="light"] #ag-prism-theme-toggle{&:hover{background:#0F172A
 html[data-ag-cs-style] button.agy-context-usage[data-agy-context-ring]{display:none!important}
 html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer button[data-tooltip-id="input-send-button-record-tooltip"],
 html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer button[data-testid="voice-start-button"]{display:none!important}
+
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer button[data-testid="permissions-selector-trigger"]{gap:0!important;width:28px!important;min-width:28px!important;padding:0!important;justify-content:center!important}
+html[data-ag-cs-style][data-ag-cs-composer="on"] .agy-composer-footer button[data-testid="permissions-selector-trigger"]>:is(span,svg:nth-of-type(n+2)){display:none!important}
