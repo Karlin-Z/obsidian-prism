@@ -164,7 +164,7 @@
     const off = () => md === 'off';
     let wTm = null, rTm = null, pTm = null, swTm = null, bTm = null, bIdx = 0, bGen = 0, bBase = null, bCid = null, cOff = null, pCmAt = 0, wBsy = !1, pxM = !1;
     let hHost = !1, yld = !1, lSg = '', dAt = 0, lHlAt = 0, dOff = null, pOff = null, wrOff = null, lS = null, mApi = null, mRes = null, sObs = null, hTm = null;
-    let eLng = '', aH = null, wBl = !1, pSp = !1, bOff = null, bObs = null, eGH = !1;
+    let eLng = '', aH = null, wBl = !1, pSp = !1, bOff = null, bObs = null, eGH = !1, rfTm = null, rfTr = 0;
     const qBox = { q: null }, nav = { lHr: '', lUC: '', pNC: null, pNE: 0, pNA: 0, nEp: 0, pNS: new Set() };
     const PD = new Map(), LT = new Map(), IF = new Map(), LM = new Map(), IS = new Map(), IH = new WeakMap(), ET = new Map(), SC = new Map(), LS = new WeakMap();
 
@@ -180,6 +180,57 @@
     const gCS = (c) => { if (!c || !SC.has(c)) return null; const v = syQG(SC.get(c), !1); lruSet(SC, c, v, LMX); return v; };
 
     const iV = () => IS.values();
+    // 刷新额度按钮与 60s 进度环（放本模块免得撑大皮肤模块）
+    const RF_TTL = 60000;
+    const RF_CSS = '.rf-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;order:-1;width:20px;height:20px;padding:0;margin-right:3px;border:0;border-radius:999px;background:conic-gradient(var(--pv-tint,#38bdf8) var(--rf-deg,0deg),rgba(148,163,184,.24) 0);color:var(--ch);cursor:pointer;flex:none;transition:.15s}.rf-btn::before{content:"";position:absolute;inset:2px;border-radius:999px;background:var(--card,#141720);transition:background .15s}.rf-btn:is(:hover,:focus-visible){color:var(--f)}.rf-btn:is(:hover,:focus-visible)::before{background:color-mix(in srgb,var(--pv-tint,#38bdf8) 18%,var(--card,#141720))}:host([data-pv-light="1"]) .rf-btn{background:conic-gradient(var(--pv-tint,#2563eb) var(--rf-deg,0deg),rgba(15,23,42,.16) 0)}.rf-btn svg{position:relative;z-index:1;width:11px;height:11px;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linecap:round}.rf-btn[data-busy="1"]{opacity:1;pointer-events:none}.rf-btn[data-busy="1"] svg{animation:ag-rf-spin .8s linear infinite}@keyframes ag-rf-spin{to{transform:rotate(360deg)}}';
+    const rfTip = (at, rem) => {
+      const lg = rCL(), cn = lg === 'zh-CN', tw = lg === 'zh-TW';
+      if (!at) return cn ? '\u7acb\u5373\u5237\u65b0\u989d\u5ea6' : tw ? '\u7acb\u5373\u91cd\u65b0\u6574\u7406\u984d\u5ea6' : 'Refresh quota now';
+      if (cn) return rem > 0 ? `\u7acb\u5373\u5237\u65b0\u989d\u5ea6\uff08\u7ea6 ${rem}s \u540e\u81ea\u52a8\u5237\u65b0\uff09` : '\u7acb\u5373\u5237\u65b0\u989d\u5ea6\uff08\u5373\u5c06\u81ea\u52a8\u5237\u65b0\uff09';
+      if (tw) return rem > 0 ? `\u7acb\u5373\u91cd\u65b0\u6574\u7406\u984d\u5ea6\uff08\u7d04 ${rem}s \u5f8c\u81ea\u52d5\u91cd\u65b0\u6574\u7406\uff09` : '\u7acb\u5373\u91cd\u65b0\u6574\u7406\u984d\u5ea6\uff08\u5373\u5c07\u81ea\u52d5\u91cd\u65b0\u6574\u7406\uff09';
+      return rem > 0 ? `Refresh quota now (~${rem}s to auto-refresh)` : 'Refresh quota now (auto-refresh due)';
+    };
+    const mkRfBtn = (sr) => {
+      if (!sr || !D || !isFn(D.createElement)) return null;
+      if (!qs(sr, '[data-ag-rf-style]')) {
+        const st = D.createElement('style');
+        sA(st, 'data-ag-rf-style', '1'); st.textContent = RF_CSS; sr.appendChild(st);
+      }
+      const b = D.createElement('button'), lb = rfTip(0, 0);
+      b.type = 'button'; b.className = 'rf-btn';
+      sA(b, 'data-action', 'refresh-quota'); sA(b, 'aria-label', lb); sA(b, 'title', lb);
+      if (isFn(D.createElementNS)) {
+        const ns = 'http://www.w3.org/2000/svg', sv = D.createElementNS(ns, 'svg'), pt = D.createElementNS(ns, 'path');
+        sA(pt, 'd', 'M13.5 8a5.5 5.5 0 1 1-1.35-3.6M13.5 2.5v2.7h-2.7'); sA(sv, 'viewBox', '0 0 16 16'); sv.appendChild(pt); b.appendChild(sv);
+      } else { const sp = D.createElement('span'); sp.textContent = '\u21bb'; b.appendChild(sp); }
+      (qs(sr, '.bar') || sr).appendChild(b);
+      return b;
+    };
+    // 仅悬停/聚焦时更新 tooltip，避免每秒改写 title 闪烁
+    const syncRf = (it, t = now(), uT = !1) => {
+      const b = it?.rB; if (!b) return;
+      const T = RF_TTL, at = it.rfAt > 0 ? it.rfAt : 0, el = at > 0 ? mx(0, t - at) : 0;
+      const deg = at > 0 ? rd(mn(1, el / T) * 360) : 0;
+      if (it.rfDeg !== deg) { it.rfDeg = deg; cTry(() => b.style.setProperty('--rf-deg', deg + 'deg')); }
+      if (!uT) return;
+      const tip = rfTip(at, at > 0 ? mx(0, Math.ceil((T - el) / 1000)) : 0);
+      if (it.rfTip !== tip) { it.rfTip = tip; syncA(b, 'title', tip); syncA(b, 'aria-label', tip); }
+    };
+    // 1s 进度环计时器（卸载时清零）
+    const cRf = () => { if (rfTm !== null) { try { (W?.clearInterval || clearInterval)(rfTm); } catch {} rfTm = null; rfTr = 0; } };
+    const sRf = () => {
+      if (rfTm !== null || !IS.size || off()) return;
+      const setI = W?.setInterval || (typeof setInterval === 'function' ? setInterval : null);
+      if (!setI) return;
+      rfTm = setI(() => {
+        if (!IS.size || off()) { cRf(); return; }
+        if (D?.hidden) return;
+        const t = now(); let due = 0;
+        for (const it of iV()) { syncRf(it, t); const el = it.rfAt > 0 ? t - it.rfAt : 0; if (el >= RF_TTL && el < 3e5) due = 1; }
+        // 圆环刚满时补一次刷新（无 forceRefresh，10s 内不重复）
+        if (due && !iBl() && t - rfTr >= 1e4) { rfTr = t; void refresh({ immediate: !0 }); }
+      }, 1000);
+    };
     const lvI = () => { const o = []; for (const it of iV()) if (iC(it.host)) o.push(it); return o; };
     const gPI = () => { const ls = lvI(); return ls.find((it) => it.host.id === PI) || ls[0] || null; };
     const iCO = (it) => !!(it && ((it.xD && !it.xD.hidden) || (it.sD && !it.sD.hidden)));
@@ -442,6 +493,7 @@
       IH.delete(it.host); IS.delete(it.anc);
     };
     const uFb = (kB = !1) => {
+      cRf();
       cWt(); cSw(); cBs(); cPl(); clCW(); cBl();
       if (dOff) dOff = cTry(dOff);
       if (!kB) { cSt(); clearPending(); if (hHost && W?.agPulseHost?.__prismFallback) delete W.agPulseHost; hHost = !1; }
@@ -564,12 +616,12 @@
       }
     };
 
-    const apSn = (it, sn, clr = 0) => {
+    const apSn = (it, sn, clr = 0, fq = !1) => {
       if (!it?.sr || !it.host || (!clr && (!sn || !isValidSnap(it.cid, sn, ownSnap(it))))) return;
       const str = gStr();
       if (clr) sn = { groups: [] };
       else {
-        sn = syQG(sn, !1);
+        sn = syQG(sn, fq);
         it.pAt = now(); it.snap = sn; it.snapCid = it.cid;
         if (it.cid) pCS(it.cid, sn);
         const act = actIn();
@@ -577,6 +629,10 @@
       }
       const mSet = parseMet(mStr);
       const qRes = skW()?.paintFallbackDom?.(it, sn, clr, { win: W, str, mSet, qm, isLe: isLE(sn), cardOpen: iCO(it) });
+      // 快照里的 quotaUpdatedAt 是 60s 自动刷新周期的起点，手动/自动刷新都会重置圆环
+      const qAt = clr ? NaN : skW()?.qRt?.(sn?.quotaUpdatedAt);
+      if (isNum(qAt) && qAt > 0) it.rfAt = qAt;
+      syncRf(it);
       apM(it, mSet, qRes?.s5 ?? !1, qRes?.sW ?? !1);
       sySC(it, clr ? null : sn);
       if (!clr) emit({ event: 'render', data: sn, host: it.host, [CK]: it.cid });
@@ -647,7 +703,7 @@
       const parts = sk?.createFallbackDom?.(D, HOST_ATTRS, gStr());
       const srK = parts?.sr?.children || parts?.sr?.childNodes;
       if (!parts?.host || !parts.sr || srK?.length === 0) return null;
-      const { host, sr, fC, wC, xD, sD } = parts, it = { ...mkTier(anc, host), ...parts, sr, pn: null, hV: !1, hO: null, hC: null, hT: null, nT: !1, cid: null, snap: null, lG: null, rG: 0 };
+      const { host, sr, fC, wC, xD, sD } = parts, rB = mkRfBtn(sr), it = { ...mkTier(anc, host), ...parts, sr, rB, pn: null, hV: !1, hO: null, hC: null, hT: null, nT: !1, cid: null, snap: null, lG: null, rG: 0 };
       const mA = () => { aH = host; }, tg = (cd, b) => (cd && !cd.hidden && it.pn === cd ? clC(it, !0) : opC(it, cd, b, !0));
       const oE = (b) => {
         if (b === fC || b === wC) untip(it);
@@ -661,6 +717,19 @@
       const EV = ['pointerenter', 'mouseenter'], LV = ['pointerleave', 'mouseleave'];
       on(host, 'pointerdown', mA); on(host, 'focusin', mA);
       for (const c of aCh(it)) { onM(c, EV, () => oE(c)); onM(c, LV, oL); on(c, 'click', (e) => { e?.stopPropagation?.(); tg(tCd(it, c), c); }); }
+      // 手动刷新：绕过 60s 冷却与 5 分钟冷启动缓存，强制取云端最新配额
+      // 悬停/聚焦时算一次倒计时文案
+      if (rB) onM(rB, ['pointerenter', 'focus'], () => syncRf(it, now(), !0));
+      if (rB) on(rB, 'click', (e) => {
+        e?.stopPropagation?.(); e?.preventDefault?.();
+        if (gA(rB, 'data-busy') === '1') return;
+        sA(rB, 'data-busy', '1');
+        Promise.resolve(refresh({ immediate: !0, force: !0, quotaRefresh: !0, quotaBypassCooldown: !0 })).then(() => {
+          // 强制刷新后周期归零重算
+          const t = now();
+          for (const o of iV()) { o.rfAt = t; syncRf(o, t, !0); }
+        }).catch(() => {}).finally(() => rA(rB, 'data-busy'));
+      });
       for (const cd of [xD, sD]) if (cd) { onM(cd, EV, () => { it.hC = clrT(it.hC); }); onM(cd, LV, oL); on(cd, 'pointerdown', () => { if (it.hV && !cd.hidden) { cHv(it); it.pn = cd; it.hV = !1; } }); on(cd, 'click', () => later(() => fitC(it, cd), 0)); }
       safeInsertBar(anc, host); IS.set(anc, it); IH.set(host, it); syH(host); apM(it); atT(it);
       const iCid = dCd(host, mlFor(host)); if (iCid) { it.cid = iCid; const c = gCS(iCid); if (c) apSn(it, c); }
@@ -677,7 +746,7 @@
         else { const cr = cBI(a); if (cr) added.push(cr); }
       }
       syPI(); pOr();
-      if (IS.size) { cET(); eDC(); enCW(); yld = !1; } else { if (dOff) dOff = cTry(dOff); clCW(); cBs(); cPl(); }
+      if (IS.size) { cET(); eDC(); enCW(); yld = !1; sRf(); } else { if (dOff) dOff = cTry(dOff); clCW(); cBs(); cPl(); cRf(); }
       [...added, ...reseated].forEach((x) => emit({ event: 'mount', host: x.host }));
       return { mounted: IS.size > 0, added, reseated };
     };
@@ -811,20 +880,20 @@
       eTO();
       const lv = lvI(); if (!lv.length) return null;
       wBsy = hasBs();
-      const mm = isMultiMain(), uSt = syPN(mm), nE = nav.nEp, fc0 = !!opts?.force, fc = !!opts?.freshContext, iP = !!opts?.poll;
+      const mm = isMultiMain(), uSt = syPN(mm), nE = nav.nEp, fc0 = !!opts?.force, fc = !!opts?.freshContext, iP = !!opts?.poll, qR = !!opts?.quotaRefresh, qB = !!opts?.quotaBypassCooldown;
       const hC = !mm && isStr(opts?.cascadeId) && GRE.test(opts.cascadeId) ? opts.cascadeId : null, rBK = new Map(), pl = [];
       for (let i = 0; i < lv.length; i++) {
         const it = lv[i]; stepBarCid(it, mm, uSt, fc, hC);
         const key = it.cid || `__pane_${i}`, op = iCO(it);
         pl.push({ it, rC: it.cid, rG: it.rG, nE, key });
-        if (!rBK.has(key)) rBK.set(key, rSF(key, { [CK]: it.cid, force: fc0, [IK]: op, ...(fc ? { freshContext: !0 } : {}), ...(iP && !fc0 && !fc ? { maxAgeMs: iRm() ? (op || wBsy ? 14000 : 18000) : (op || wBsy ? 2400 : pxM ? 5500 : 4500) } : {}) }, it.host));
+        if (!rBK.has(key)) rBK.set(key, rSF(key, { [CK]: it.cid, force: fc0, [IK]: op, ...(fc ? { freshContext: !0 } : {}), ...(qR ? { quotaRefresh: !0 } : {}), ...(qB ? { quotaBypassCooldown: !0 } : {}), ...(iP && !fc0 && !fc ? { maxAgeMs: iRm() ? (op || wBsy ? 14000 : 18000) : (op || wBsy ? 2400 : pxM ? 5500 : 4500) } : {}) }, it.host));
       }
       const sns = new Map(await Promise.all([...rBK].map(async ([k, p]) => [k, await p])));
       let aS = null; const act = actIn();
       for (let i = 0; i < pl.length; i++) {
         const { it, rC, rG, nE: rE, key } = pl[i], sn = sns.get(key) || null;
         if (iSR(it, rC, rG, rE)) continue;
-        apF(it, sn);
+        if (qB) apSn(it, sn, 0, !0); else apF(it, sn);
         if (it === act || (!act && i === 0)) aS = sn;
       }
       return aS ?? lS;

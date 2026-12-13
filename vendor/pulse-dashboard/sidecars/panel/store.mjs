@@ -258,7 +258,8 @@ export class MetricsStore {
     return { ...saved.metrics, transcriptRestoredFromHistory: !!saved.metrics.transcriptStats, restoredFromHistory: true, savedAt: saved.savedAt };
   }
 
-  async refreshQuota(force = false) {
+  async refreshQuota(force = false, opts = null) {
+    const bypassCooldown = Boolean(opts?.bypassCooldown);
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
     const now = Date.now();
     const USER_STATUS_TTL_MS = 60000;
@@ -297,7 +298,7 @@ export class MetricsStore {
       });
       return changed ? next : groups;
     };
-    if (force) {
+    if (force || bypassCooldown) {
       this.userStatus = null;
       this.userStatusAt = 0;
       this.quotaRetryAfter = 0;
@@ -324,7 +325,7 @@ export class MetricsStore {
       let userStatus;
       const backoffs = [5000, 15000, 30000, 60000];
       try {
-        userStatus = await this.client.call('GetUserStatus', {});
+        userStatus = await this.client.call('GetUserStatus', bypassCooldown ? { forceRefresh: true } : {});
       } catch (err) {
         if (!this.owned() || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
         this.quotaFailureCount = Math.min((this.quotaFailureCount || 0) + 1, 4);
@@ -659,7 +660,7 @@ export class MetricsStore {
     return entry.pending;
   }
 
-  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
+  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, quotaBypassCooldown = false, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
     if (cdpPort) this.setCdpPort(cdpPort);
     let connection = 'live', error = null, speed = null, sessionError = null, collection = null;
     try {
@@ -693,7 +694,7 @@ export class MetricsStore {
         this.clearUsagePersistenceErrors();
       }
       try {
-        await this.refreshQuota(force || quotaRefresh);
+        await this.refreshQuota(force || quotaRefresh, { bypassCooldown: quotaBypassCooldown });
       } catch (e) {
         connection = this.quota ? 'stale' : 'offline';
         error = e.message;
