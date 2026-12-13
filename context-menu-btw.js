@@ -10,7 +10,7 @@
   const SIDE = '[data-side-panel-focus-scope="true"],[data-testid="side-question-panel"]';
   const SIDE_IN = '[data-side-panel-focus-scope="true"] ' + CE + ',[data-testid="side-question-panel"] ' + CE;
   const SLASH = '[id^="typeahead-item-"][role="option"],[role="listbox"] [role="option"],[data-testid="slash-command-menu"] [role="option"]';
-  const SEND = '[data-testid="input-send-button"],[data-testid="send-button"],' + BOX + ' button[type="submit"]';
+  const SEND = '[data-testid="input-send-button"],[data-testid="send-button"],[data-tooltip-id="input-send-button-send-tooltip"],' + BOX + ' button[type="submit"],' + BOX + ' button[aria-label^="发送"],' + BOX + ' button[aria-label^="Send"]';
   const FB_ICONS = { copy: ['M9 9h11v11H9z', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'], btw: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'], sparkle: ['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z'], chev: ['M9 18l6-6-6-6'] };
   const safe = (f) => { try { return f(); } catch {} }, stop = (e) => { e?.preventDefault?.(); e?.stopPropagation?.(); }, isFld = (e) => /^(INPUT|TEXTAREA)$/i.test(e?.tagName || '');
   const sa = (el, o) => { if (el?.setAttribute) for (const k in o) el.setAttribute(k, o[k]); return el; }, ga = (el, k) => el?.getAttribute?.(k);
@@ -116,7 +116,6 @@ const fireEvt = (ed, ctor, type, init) => {
 const insT = (ed, text) => {
   if (!ed || !text) return;
   const dd = ddMod(); safe(() => mod('__agPrismStrictInputFocus', 'strictFocus')?.allowReturnFocus?.(doc, ed, 280));
-  if (typeof dd?.appendEditorPlainText === 'function' && dd.appendEditorPlainText(win, doc, ed, text)) return;
   safe(() => ed.focus?.()); let emit = 0;
   if (isFld(ed)) {
     const v = String(ed.value || '') + text, d = safe(() => Object.getOwnPropertyDescriptor(W['HTML' + (/^I/i.test(ed.tagName) ? 'Input' : 'TextArea') + 'Element']?.prototype, 'value'));
@@ -124,7 +123,12 @@ const insT = (ed, text) => {
     fireEvt(ed, 'InputEvent', 'input', { bubbles: true, inputType: 'insertText', data: text });
   } else {
     safe(() => { const s = getSel(), r = s?.removeAllRanges && doc?.createRange?.(); if (r) { r.selectNodeContents(ed); r.collapse(false); s.removeAllRanges(); s.addRange(r); } });
-    if (safe(() => doc?.execCommand?.('insertText', false, text)) !== true) { ed.textContent = String(ed.textContent || '') + text; fireEvt(ed, 'InputEvent', 'input', { bubbles: true, inputType: 'insertText', data: text }); }
+    // 富文本/Lexical 优先 execCommand('insertText')：真正触发原生输入事件，斜杠菜单与发送按钮才会随之刷新
+    if (safe(() => doc?.execCommand?.('insertText', false, text)) !== true) {
+      // 兜底 1：草稿 DOM 模块（可能走 Clipboard 粘贴）；兜底 2：直接写 textContent + input 事件
+      if (typeof dd?.appendEditorPlainText === 'function' && dd.appendEditorPlainText(win, doc, ed, text)) return;
+      ed.textContent = String(ed.textContent || '') + text; fireEvt(ed, 'InputEvent', 'input', { bubbles: true, inputType: 'insertText', data: text });
+    }
   }
 };
 const runBtw = (selTxt = '', targetEl = null) => {
@@ -254,11 +258,14 @@ const runCmd = async (cmd, selTxt = '', cmdOpts = null) => {
     else { const cur = edTxt(ed).toLowerCase(); if (cur.startsWith(norm) && cur.slice(norm.length).trimStart().startsWith(norm)) return fail('duplicate-command', cx); }
     if (argsStr) { if (picked) { await waitStep(); const ab = guard(); if (ab) return ab; } insT(ed, ' ' + argsStr); }
     if (quote) { if (picked && !argsStr) { await waitStep(); const ab = guard(); if (ab) return ab; } insT(ed, '\n' + quote); }
-    await waitStep(); const ab = guard(); if (ab) return ab;
+    // 发送按钮可能要多帧才从 disabled 变为可用（React/Lexical 状态刷新），最多轮询 10 轮（约 400ms）
     let sb = null;
-    for (const sc of [rootEl, ed.closest?.(BOX), doc]) { if (!sc) continue; for (const b of qa(SEND, sc)) if (!inSide(b) && !b.disabled && ga(b, 'aria-disabled') !== 'true' && !b.hasAttribute?.('disabled')) { sb = b; break; } if (sb) break; }
+    for (let t = 0; t < 10 && !sb; t++) {
+      await waitStep(); const ab = guard(); if (ab) return ab;
+      for (const sc of [rootEl, ed.closest?.(BOX), doc]) { if (!sc) continue; for (const b of qa(SEND, sc)) if (!inSide(b) && !b.disabled && ga(b, 'aria-disabled') !== 'true' && !b.hasAttribute?.('disabled')) { sb = b; break; } if (sb) break; }
+    }
     let sm = 'enter-key';
-    if (sb?.click) { safe(() => sb.click()); sm = 'click-send-button'; } else fireEvt(ed, 'KeyboardEvent', 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true });
+    if (sb?.click) { safe(() => sb.click()); sm = 'click-send-button'; } else { safe(() => ed.focus?.()); fireEvt(ed, 'KeyboardEvent', 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }); }
     return { ok: true, command: norm, pickedFromMenu: picked, hasQuote: !!quote, submitMethod: sm, ...(argsStr ? { args: argsStr } : null) };
   } finally { sBusy = false; }
 };

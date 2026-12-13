@@ -572,3 +572,49 @@ test('4. 范围收窄：外置项只出现在普通消息气泡与代码块，�
   assert.equal(hasCustom(), 1, '降级 spec 必须保留外置项');
   ctl.destroy();
 });
+
+test('5. 斜杠命令优先 execCommand 写入，并等待发送按钮可用后自动发送', async () => {
+  const env = createMockEnv();
+  const box = env.makeEl('div', { attrs: { 'data-testid': 'agent-input-box' } });
+  const ed = env.makeEl('div', { attrs: { contenteditable: 'true' }, text: '' });
+  const send = env.makeEl('button', { attrs: { 'data-testid': 'input-send-button' } });
+  send.disabled = true;
+  let sends = 0;
+  send.addEventListener('click', () => { if (!send.disabled) sends++; });
+  box.appendChild(ed);
+  box.appendChild(send);
+  env.rootEl.appendChild(box);
+
+  // 模拟原生 execCommand('insertText')：写入当前聚焦编辑器并返回 true
+  env.setExecCommandHandler((cmd, val, focus) => {
+    if (cmd !== 'insertText' || !focus) return false;
+    focus.textContent = String(focus.textContent || '') + String(val);
+    return true;
+  });
+
+  const appended = [];
+  const draftDom = {
+    readEditorPlainText: (el) => el.textContent || '',
+    appendEditorPlainText: (_w, _d, el, txt) => { appended.push(txt); el.textContent = String(el.textContent || '') + txt; return true; },
+  };
+
+  const ctl = ctxMenuMod.createContextMenuController({
+    doc: env.doc, win: env.win, nav: env.nav, loc: env.loc,
+    stepDelayMs: 40, draftDom,
+    customItems: [{ id: 'one-shot', command: '/claude-review', label: '单次评审' }],
+  });
+
+  ctl.openAt(220, 180, { selectedText: 'review me', spec: OPEN_SPEC });
+  const row = env.doc.querySelector('.ag-cs-ctx-menu [data-ctx-action="one-shot"]');
+  assert.ok(row, '单次评审外置项必须渲染');
+  row.click();
+
+  // 发送按钮在 3 帧后才由 disabled 变为可用（模拟宿主 React 状态刷新延迟）
+  setTimeout(() => { send.disabled = false; }, 120);
+  await new Promise((r) => setTimeout(r, 600));
+
+  assert.deepEqual(appended, [], '必须优先 execCommand 写入，不得走 appendEditorPlainText');
+  assert.ok(String(ed.textContent || '').startsWith('/claude-review'), '命令必须写入输入框');
+  assert.equal(sends, 1, '发送按钮可用后必须自动点击发送');
+  ctl.destroy();
+});
