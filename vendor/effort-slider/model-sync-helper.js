@@ -134,7 +134,6 @@
         return;
       }
       if (node.nodeType !== 1) return;
-      if (getAttr(node, 'data-ces-part') === 'trigger-effort') return;
       for (const child of node.childNodes || []) walk(child);
     };
     walk(labelEl);
