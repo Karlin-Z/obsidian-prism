@@ -182,7 +182,7 @@
     const iV = () => IS.values();
     // 刷新额度按钮与 60s 进度环（放本模块免得撑大皮肤模块）
     const RF_TTL = 60000;
-    const RF_CSS = '.rf-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;order:-1;width:20px;height:20px;padding:0;margin-right:3px;border:0;border-radius:999px;background:conic-gradient(var(--pv-tint,#38bdf8) var(--rf-deg,0deg),rgba(148,163,184,.24) 0);color:var(--ch);cursor:pointer;flex:none;transition:.15s}.rf-btn::before{content:"";position:absolute;inset:2px;border-radius:999px;background:var(--card,#141720);transition:background .15s}.rf-btn:is(:hover,:focus-visible){color:var(--f)}.rf-btn:is(:hover,:focus-visible)::before{background:color-mix(in srgb,var(--pv-tint,#38bdf8) 18%,var(--card,#141720))}:host([data-pv-light="1"]) .rf-btn{background:conic-gradient(var(--pv-tint,#2563eb) var(--rf-deg,0deg),rgba(15,23,42,.16) 0)}.rf-btn svg{position:relative;z-index:1;width:11px;height:11px;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linecap:round}.rf-btn[data-busy="1"]{opacity:1;pointer-events:none}.rf-btn[data-busy="1"] svg{animation:ag-rf-spin .8s linear infinite}@keyframes ag-rf-spin{to{transform:rotate(360deg)}}';
+    const RF_CSS = '.rf-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;order:-1;width:20px;height:20px;padding:0;margin-right:3px;border:0;border-radius:999px;background:var(--card,#141720);color:var(--ch);cursor:pointer;flex:none;opacity:.96;transition:color .15s,opacity .15s,box-shadow .15s,background .15s}.rf-btn::before{content:"";position:absolute;inset:0;border-radius:999px;background:transparent;transition:background .15s}.rf-btn:is(:hover,:focus-visible){color:var(--f);opacity:1;box-shadow:0 0 8px -1px color-mix(in srgb,var(--pv-tint,#38bdf8) 70%,transparent)}.rf-btn:is(:hover,:focus-visible)::before{background:color-mix(in srgb,var(--pv-tint,#38bdf8) 18%,transparent)}.rf-ring{position:absolute;inset:0;width:20px;height:20px;transform:rotate(-90deg);pointer-events:none}.rf-ring circle{fill:none;stroke-width:2}.rf-tr{stroke:rgba(148,163,184,.24)}.rf-fg{stroke:var(--pv-tint,#38bdf8);stroke-linecap:round;stroke-dasharray:56.55;stroke-dashoffset:56.55}.rf-btn[data-rf-k="a"] .rf-fg{animation:ag-rf-a 60s linear var(--rf-del,0s) 1 forwards}.rf-btn[data-rf-k="b"] .rf-fg{animation:ag-rf-b 60s linear var(--rf-del,0s) 1 forwards}@keyframes ag-rf-a{from{stroke-dashoffset:56.55}to{stroke-dashoffset:0}}@keyframes ag-rf-b{from{stroke-dashoffset:56.55}to{stroke-dashoffset:0}}.rf-ico{position:relative;z-index:1;width:11px;height:11px;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linecap:round;stroke-linejoin:round}.rf-btn[data-busy="1"]{opacity:1;pointer-events:none}.rf-btn[data-busy="1"] .rf-ico{animation:ag-rf-spin .8s linear infinite}@keyframes ag-rf-spin{to{transform:rotate(360deg)}}:host([data-pv-light="1"]) .rf-btn{background:var(--card,#fff)}:host([data-pv-light="1"]) .rf-tr{stroke:rgba(15,23,42,.16)}:host([data-pv-light="1"]) .rf-fg{stroke:var(--pv-tint,#2563eb)}';
     const rfTip = (at, rem) => {
       const lg = rCL(), cn = lg === 'zh-CN', tw = lg === 'zh-TW';
       if (!at) return cn ? '\u7acb\u5373\u5237\u65b0\u989d\u5ea6' : tw ? '\u7acb\u5373\u91cd\u65b0\u6574\u7406\u984d\u5ea6' : 'Refresh quota now';
@@ -200,19 +200,39 @@
       b.type = 'button'; b.className = 'rf-btn';
       sA(b, 'data-action', 'refresh-quota'); sA(b, 'aria-label', lb); sA(b, 'title', lb);
       if (isFn(D.createElementNS)) {
-        const ns = 'http://www.w3.org/2000/svg', sv = D.createElementNS(ns, 'svg'), pt = D.createElementNS(ns, 'path');
-        sA(pt, 'd', 'M13.5 8a5.5 5.5 0 1 1-1.35-3.6M13.5 2.5v2.7h-2.7'); sA(sv, 'viewBox', '0 0 16 16'); sv.appendChild(pt); b.appendChild(sv);
-      } else { const sp = D.createElement('span'); sp.textContent = '\u21bb'; b.appendChild(sp); }
+        const ns = 'http://www.w3.org/2000/svg';
+        // SVG 底轨 + 前景弧：纯 CSS 动画驱动，避免每秒重绘渐变
+        const rg = D.createElementNS(ns, 'svg'), tr = D.createElementNS(ns, 'circle'), fg = D.createElementNS(ns, 'circle');
+        sA(rg, 'class', 'rf-ring'); sA(rg, 'viewBox', '0 0 20 20'); sA(rg, 'aria-hidden', 'true');
+        for (const c of [tr, fg]) { sA(c, 'cx', '10'); sA(c, 'cy', '10'); sA(c, 'r', '9'); }
+        sA(tr, 'class', 'rf-tr'); sA(fg, 'class', 'rf-fg');
+        rg.appendChild(tr); rg.appendChild(fg);
+        const sv = D.createElementNS(ns, 'svg'), pt = D.createElementNS(ns, 'path');
+        sA(pt, 'd', 'M13.5 8a5.5 5.5 0 1 1-1.35-3.6M13.5 2.5v2.7h-2.7'); sA(sv, 'viewBox', '0 0 16 16'); sA(sv, 'class', 'rf-ico');
+        sv.appendChild(pt); b.appendChild(rg); b.appendChild(sv);
+      } else { const sp = D.createElement('span'); sp.className = 'rf-ico'; sp.textContent = '\u21bb'; b.appendChild(sp); }
       (qs(sr, '.bar') || sr).appendChild(b);
       return b;
     };
     // 仅悬停/聚焦时更新 tooltip，避免每秒改写 title 闪烁
     const syncRf = (it, t = now(), uT = !1) => {
       const b = it?.rB; if (!b) return;
-      const T = RF_TTL, at = it.rfAt > 0 ? it.rfAt : 0, el = at > 0 ? mx(0, t - at) : 0;
-      const deg = at > 0 ? rd(mn(1, el / T) * 360) : 0;
-      if (it.rfDeg !== deg) { it.rfDeg = deg; cTry(() => b.style.setProperty('--rf-deg', deg + 'deg')); }
+      const T = RF_TTL, at = it.rfAt > 0 ? it.rfAt : 0;
+      // 周期起点变化（手动/自动刷新）才重启 CSS 动画：负延迟直接接续当前进度
+      if (at > 0) {
+        if (it.rfSyncAt !== at) {
+          const sec = mn(T, mx(0, t - at)) / 1000;
+          it.rfSyncAt = at; it.rfK = it.rfK === 'a' ? 'b' : 'a';
+          cTry(() => b.style.setProperty('--rf-del', '-' + sec.toFixed(2) + 's'));
+          sA(b, 'data-rf-k', it.rfK);
+        }
+      } else if (it.rfSyncAt !== 0) {
+        it.rfSyncAt = 0;
+        cTry(() => b.style.setProperty('--rf-del', '0s'));
+        rA(b, 'data-rf-k');
+      }
       if (!uT) return;
+      const el = at > 0 ? mx(0, t - at) : 0;
       const tip = rfTip(at, at > 0 ? mx(0, Math.ceil((T - el) / 1000)) : 0);
       if (it.rfTip !== tip) { it.rfTip = tip; syncA(b, 'title', tip); syncA(b, 'aria-label', tip); }
     };
