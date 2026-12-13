@@ -112,6 +112,34 @@
     return opts.findFallback(doc);
   }
 
+  function shortenTriggerModelText(s) {
+    if (!s || typeof s !== 'string') return s;
+    if (!/\b(?:Orchestrator|Gemini|Claude)\b/i.test(s)) return s;
+    return s
+      .replace(/\bOrchestrator\b/gi, 'Orch')
+      .replace(/\bGemini\s+\d+(?:\.\d+)?\s+/gi, '')
+      .replace(/\bClaude\s+/gi, '')
+      .replace(/ {2,}/g, ' ');
+  }
+
+  function applyShortTriggerText(btn) {
+    const labelEl = btn?.querySelector?.('[data-testid="model-selector-trigger-label"], span.min-w-0');
+    if (!labelEl) return;
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        const cur = node.nodeValue || '';
+        const next = shortenTriggerModelText(cur);
+        if (next !== cur) node.nodeValue = next;
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (getAttr(node, 'data-ces-part') === 'trigger-effort') return;
+      for (const child of node.childNodes || []) walk(child);
+    };
+    walk(labelEl);
+  }
+
   function syncTriggerBtnVisual(doc, btn, profile, ctx, hasOverride, helpers) {
     if (!btn || !profile) return;
     const count = profile.levels.length;
@@ -139,19 +167,24 @@
         hasExp = true;
       }
       if (hasExp) {
+        const dispBase = shortenTriggerModelText(expBase);
         const normFull = (expBase + expEff).replace(/\s+/g, ' ').trim();
+        const dispFull = (dispBase + expEff).replace(/\s+/g, ' ').trim();
         const spanFull = String(outerSpan.textContent || '').replace(/\s+/g, ' ').trim();
-        const baseMatch = !expBase || (firstNode?.nodeType === 3 && String(firstNode.nodeValue || '').trim() === expBase.trim());
+        const rawBaseMatch = !expBase || (firstNode?.nodeType === 3 && String(firstNode.nodeValue || '').trim() === expBase.trim());
+        const dispBaseMatch = !dispBase || (firstNode?.nodeType === 3 && String(firstNode.nodeValue || '').trim() === dispBase.trim());
         const effMatch = !effortSpan || helpers.sameEffTxt(effortSpan.textContent, expEff);
-        const selMatch = !hasOverride && ctx?.selectedModel && ((baseMatch && effMatch) || spanFull === normFull);
+        const selMatch = !hasOverride && ctx?.selectedModel && (((rawBaseMatch || dispBaseMatch) && effMatch) || spanFull === normFull || spanFull === dispFull);
         if (selMatch) {
+          if (dispBase && firstNode?.nodeType === 3 && firstNode.nodeValue !== dispBase) firstNode.nodeValue = dispBase;
           if (effortSpan) effortSpan.__cesLastText = expEff;
         } else {
-          if (expBase && firstNode?.nodeType === 3 && firstNode.nodeValue !== expBase) firstNode.nodeValue = expBase;
+          if (dispBase && firstNode?.nodeType === 3 && firstNode.nodeValue !== dispBase) firstNode.nodeValue = dispBase;
           if (effortSpan) helpers.setEffTxt(effortSpan, expEff);
         }
       }
     }
+    applyShortTriggerText(btn);
     const trigLbl = profile.locked
       ? profile.modelOption && helpers.parseModelLabel(profile.modelOption.label)
         ? profile.currentLabel

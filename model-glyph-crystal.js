@@ -29,7 +29,9 @@
       p.push(n.textContent || '');
     };
     c(e);
-    return p.join(' ').trim() || (e.getAttribute?.('data-model-label') || '').trim() || (e.getAttribute?.('aria-label') || '').replace(/,\s*(?:model )?cannot be changed.*$/i, '').trim();
+    const dl = (e.getAttribute?.('data-model-label') || '').trim();
+    if (dl) return dl;
+    return p.join(' ').trim() || (e.getAttribute?.('aria-label') || '').replace(/,\s*(?:model )?cannot be changed.*$/i, '').trim();
   };
 
   const RE_CL = /\b(claude|anthropic|sonnet|opus|haiku)\b/;
@@ -40,7 +42,7 @@
   const parseModelLabelInfo = (rawText) => {
     const norm = normalizeModelEffortLabel(rawText).toLowerCase();
     const base = stripTranslatedEffortSuffix(rawText).toLowerCase();
-    const isOrchestrator = /\borchestrator\b|编排|调度器/.test(base);
+    const isOrchestrator = /\borchestrator\b|\borch\b|编排|调度器/.test(base);
     let brand = 'gemini';
     if (RE_CL.test(base)) brand = 'claude';
     else if (RE_ZC.test(base)) brand = 'zcode';
