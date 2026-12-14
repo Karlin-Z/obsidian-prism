@@ -13,6 +13,8 @@
   const isFn = (val) => typeof val === 'function';
   const getAttr = (el, key) => (el && isFn(el.getAttribute) ? el.getAttribute(key) : null);
   const dismissedSubStamp = typeof WeakMap === 'function' ? new WeakMap() : null;
+  // 模型按钮文字容器的局部监听器（React 就地改写文本节点后立刻重新缩短）
+  const shortTriggerObsMap = typeof WeakMap === 'function' ? new WeakMap() : null;
 
   function isPanelOpenCandidate(el) {
     if (!el || el.isConnected === false || el.hidden === true) return false;
@@ -175,6 +177,13 @@
   function applyShortTriggerText(btn, isOrch) {
     const labelEl = btn?.querySelector?.('[data-testid="model-selector-trigger-label"], span.min-w-0');
     if (!labelEl) return;
+    const st = shortTriggerObsMap?.get(labelEl);
+    if (st && st.busy) return;
+    if (st) st.busy = true;
+    try { walkShortText(labelEl, isOrch); } finally { if (st) st.busy = false; }
+  }
+
+  function walkShortText(labelEl, isOrch) {
     const walk = (node) => {
       if (!node) return;
       if (node.nodeType === 3) {
@@ -187,6 +196,37 @@
       for (const child of node.childNodes || []) walk(child);
     };
     walk(labelEl);
+  }
+
+  // 给模型按钮文字容器挂局部 MutationObserver：React 就地改写 nodeValue 时（上游 Observer
+  // 为了输入框性能关掉了 characterData）也能立即重新缩短可见文字
+  function ensureShortTriggerObserver(btn, isOrch) {
+    if (!btn || !shortTriggerObsMap) return;
+    btn.__agShortIsOrch = Boolean(isOrch);
+    const labelEl = btn.querySelector?.('[data-testid="model-selector-trigger-label"], span.min-w-0');
+    if (!labelEl) return;
+    const existed = shortTriggerObsMap.get(labelEl);
+    if (existed) { existed.btn = btn; return; }
+    const MO = btn.ownerDocument?.defaultView?.MutationObserver
+      || (typeof MutationObserver === 'function' ? MutationObserver : null);
+    if (!isFn(MO)) return;
+    const state = { btn, busy: false };
+    const mo = new MO(() => {
+      if (state.busy) return;
+      const cur = state.btn;
+      if (!cur || cur.isConnected === false || labelEl.isConnected === false) {
+        try { mo.disconnect(); } catch {}
+        shortTriggerObsMap.delete(labelEl);
+        return;
+      }
+      const mark = String(cur.getAttribute?.('data-model-label') || cur.getAttribute?.('aria-label') || '');
+      const orch = Boolean(cur.__agShortIsOrch || /\b(?:Orchestrator|Orch)\b/i.test(mark));
+      state.busy = true;
+      try { walkShortText(labelEl, orch); } finally { state.busy = false; }
+    });
+    try { mo.observe(labelEl, { characterData: true, childList: true, subtree: true }); }
+    catch { return; }
+    shortTriggerObsMap.set(labelEl, state);
   }
 
   function syncTriggerBtnVisual(doc, btn, profile, ctx, hasOverride, helpers) {
@@ -236,6 +276,7 @@
     const isOrch = Boolean(profile.isOrchestrator);
     syncOrchIcon(doc, btn, isOrch);
     applyShortTriggerText(btn, isOrch);
+    ensureShortTriggerObserver(btn, isOrch);
     const trigLbl = profile.locked
       ? profile.modelOption && helpers.parseModelLabel(profile.modelOption.label)
         ? profile.currentLabel
