@@ -59,7 +59,7 @@
    - **Channel 1 全语种（`auto` + 11 语：`zh-CN`/`zh-TW`/`en`/`ja`/`ko`/`es`/`fr`/`de`/`tr`/`vi`/`pt-BR`）**：硬上限 `< 450,000 B`（依 [`ADR-008`](../docs/adr/ADR-008-budget-headroom-and-anti-obfuscation.md) 与 [`ADR-010`](../docs/adr/ADR-010-11-locales-gate-admission.md) 校验）；
    - **`pulse-vial-bridge.js`**：硬上限 `< 36,864 B`；
    - **增量 `configRefresh` 表达式**（不含语言包切换）：硬上限 `< 6,144 B`；
-   - **26 条按需通道独立预算（以 [`src/channels/registry.cjs`](../src/channels/registry.cjs) 为唯一代码真源，由 `npm run test:gates` 实时强检，含 [`ADR-008`](../docs/adr/ADR-008-budget-headroom-and-anti-obfuscation.md) / [`ADR-009`](../docs/adr/ADR-009-ch25-ch26-gate-admission.md) 上限）**：覆盖 `Ch2–Ch20`（含 `Ch4.5`、`Ch10.5`）及 `Ch22 visualAccents`、`Ch23 promptEnhancer`、`Ch24 contextGuard`、`Ch25 composerDrafts`、`Ch26 hostPerf`，完整分通道字节预算与默认态见 [`docs/ROADMAP.md`](../docs/ROADMAP.md) 与 `src/channels/registry.cjs`；
+   - **29 条按需通道独立预算（以 [`src/channels/registry.cjs`](../src/channels/registry.cjs) 为唯一代码真源，由 `npm run test:gates` 实时强检，含 [`ADR-008`](../docs/adr/ADR-008-budget-headroom-and-anti-obfuscation.md) / [`ADR-009`](../docs/adr/ADR-009-ch25-ch26-gate-admission.md) 上限）**：覆盖 `Ch2–Ch20`（含 `Ch4.5`、`Ch10.5`）及 `Ch22 visualAccents`、`Ch23 promptEnhancer`、`Ch24 contextGuard`、`Ch25 composerDrafts`、`Ch26 hostPerf`、`Ch27 codexFlow`、`Ch28 sideStage`、`Ch29 nativeSkin`，完整分通道字节预算与默认态见 [`docs/ROADMAP.md`](../docs/ROADMAP.md) 与 `src/channels/registry.cjs`；
    - 任何涉及 Channel 1 的变更须保持字节中性或同步无损瘦身。
 
 ---
@@ -170,7 +170,7 @@ obsidian-prism/
 | --- | --- | --- |
 | [`repo-hygiene.test.mjs`](../test/gates/repo-hygiene.test.mjs) | ② ⑩ | 目录规范、根目录白名单棘轮、`AGENTS.md`/宪法/ADR 相对链接有效、测试命名棘轮 |
 | [`architecture-fitness.test.mjs`](../test/gates/architecture-fitness.test.mjs) | ① ② ⑥ | 0 外部依赖、0 循环依赖（含 Worker 边）、`L0→L4` 与 `src/` 四级内部单向分层、`src/` 扩展名统一与 Node 22.0 CJS 兼容、文件行数/体积棘轮、CSS 变量/卫生棘轮、运行期 0 `innerHTML`、0 原型 Mixin、唯一通道 SSOT、`config.example.json` 100% 对齐 `schema.cjs` |
-| [`bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs) | ④ ⑩ | Ch1 (`auto` + 11 语) `< 450,000 B`（对齐 `ADR-008` / `ADR-010`）、`CHANNEL_REGISTRY` 全量按需通道分通道预算（当前 26 条，含 `tr`/`vi`/`pt-BR` 语种包与 `Ch17–Ch26` 新通道）及关闭态 `0 B`、`pulse-vial-bridge.js < 36,864 B`、`configRefresh < 6,144 B`、全仓 0 BOM / 0 CRLF |
+| [`bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs) | ④ ⑩ | Ch1 (`auto` + 11 语) `< 450,000 B`（对齐 `ADR-008` / `ADR-010`）、`CHANNEL_REGISTRY` 全量按需通道分通道预算（当前 29 条，含 `tr`/`vi`/`pt-BR` 语种包与 `Ch17–Ch29` 新通道）及关闭态 `0 B`、`pulse-vial-bridge.js < 36,864 B`、`configRefresh < 6,144 B`、全仓 0 BOM / 0 CRLF |
 | [`security-redteam.test.mjs`](../test/gates/security-redteam.test.mjs) | ⑦ | 全仓严苛 CDP Domain 白名单（仅 `Page.*`/`Runtime.*`/`Target.*`/`Browser.close`，探针仅放行只读 `Performance`）、宿主 `.db` 物理绝缘、全仓 AV 红线 0 债（含变量名无关 `-e` 防护）、本地 HTTP 强制 `127.0.0.1` 绑定、PE 元数据与 SignPath 双步钩子 |
 | [`i18n-and-version-sync.test.mjs`](../test/gates/i18n-and-version-sync.test.mjs) | ③ ⑨ | 11 语种（`+tr/+vi/+pt-BR`）完整度 + 非 CJK 0 汉字 + 0 `yue` 独立词典、0 禁用词（覆盖文档/UI 运行时/全量 `src/`）、`bump-version.mjs` 全部静态版本锚点与 `CHANGELOG.md` 卫生校验 |
 | [`performance-fitness.test.mjs`](../test/gates/performance-fitness.test.mjs) | ⑥ | 首页/对话 WebGL2 原地 resize 与 0fps 休眠、`ripple-worker` 1×1 探针缓存与零泄漏释放、`vial-core` 零 `drawImage`、`crystal-prism-core` MSAA/DPR 上限、R2 V8 IC / 0 `preserveDrawingBuffer` / 暗色 CSS 与 stub 预算硬红线 |

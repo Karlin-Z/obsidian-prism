@@ -806,25 +806,25 @@ test('12. Wave O Dock dark stage lock without themeOverride mutation + wallpaper
   dock.sync({ themeOverride: 'light' });
   dock.open({ tab: 'wallpaper' });
   const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
-  assert.equal(hostEl.getAttribute('data-theme'), 'dark', 'wallpaper active must force Dock presentation theme to dark');
+  assert.equal(hostEl.getAttribute('data-theme'), 'light', 'wallpaper active must respect themeOverride="light" instead of forcing dark');
   assert.equal(dock.getState().config.themeOverride, 'light', 'wallpaper active must preserve themeOverride="light"');
   assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'single-slot wallpaper must use dark slot');
 
-  // Clicking Dock header theme button while wallpaper active pauses wallpaper and switches to light
+  // Clicking Dock header theme button while wallpaper active toggles theme without pausing wallpaper
   const themeBtn = hostEl.querySelector('[data-dock-action="theme"]');
   assert.ok(themeBtn, 'dock header theme button must exist');
   themeBtn.click();
-  assert.ok(wpCalls.some((c) => c.action === 'save-config' && c.payload?.enabled === false), 'clicking Dock theme button while wallpaper is on must save-config enabled:false');
-  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), null);
-  assert.equal(hostEl.getAttribute('data-theme'), 'light', 'after pausing wallpaper Dock must revert to light theme');
+  assert.equal(wpCalls.some((c) => c.action === 'save-config' && c.payload?.enabled === false), false, 'clicking Dock theme button while wallpaper is on must NOT pause wallpaper');
+  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on');
+  assert.equal(hostEl.getAttribute('data-theme'), 'dark', 'after toggling from light Dock must switch to dark theme');
   assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'single-slot wallpaper must remain on dark slot');
 
-  // Re-enabling wallpaper restores dark stage without touching themeOverride
-  doc.documentElement.setAttribute('data-ag-prism-wallpaper', 'on');
+  // Switching back to light preserves wallpaper and updates Dock theme to light
   for (const fn of listeners.get('ag-prism-theme-switch') || []) {
-    fn({ detail: { mode: 'light', resolvedTheme: 'dark' } });
+    fn({ detail: { mode: 'light', resolvedTheme: 'light' } });
   }
-  assert.equal(hostEl.getAttribute('data-theme'), 'dark', 're-enabling wallpaper must restore dark Dock presentation');
+  assert.equal(hostEl.getAttribute('data-theme'), 'light', 'switching back to light must reflect light Dock presentation while wallpaper stays on');
+  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on');
   assert.equal(dock.getState().config.themeOverride, 'light');
   dock.destroy();
 
@@ -941,7 +941,7 @@ test('13. Wallpaper tab auto-scans authorized unscanned Steam library once, rend
   assert.equal(selCall.payload.workshopId, '2860663011');
 });
 
-test('14. Wave J: dock-tokens.css & dock-layout.css separate light-mode readable --accent from high-luminance prism blade/sheen tokens', () => {
+test('14. v1.1.0 Four Zeros monochrome tokens: dock-tokens.css bridges --ag-prism-* neutral charcoal, keeps 1px top prism spine, and removes colored rail glow', () => {
   const tokensCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-tokens.css'), 'utf8');
   const layoutCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-layout.css'), 'utf8');
   assertCssHygiene(tokensCss, 'dock-tokens.css');
@@ -954,51 +954,30 @@ test('14. Wave J: dock-tokens.css & dock-layout.css separate light-mode readable
     return m[1];
   };
 
-  // Base :host declares the separated blade/glow/top-sheen token interface
+  // Base :host bridges L1 neutral charcoal --ag-prism-* and enforces Four Zeros (0 colored glow, 0 blue boxes)
   const hostBlock = extractBlock(tokensCss, ':host');
-  assert.match(hostBlock, /--prism-blade:\s*var\(--accent\);/, ':host must declare --prism-blade');
-  assert.match(hostBlock, /--prism-blade-glow:\s*var\(--accent-edge\);/, ':host must declare --prism-blade-glow');
-  assert.match(hostBlock, /--prism-top-sheen:\s*linear-gradient\(/, ':host must declare --prism-top-sheen');
+  assert.match(hostBlock, /--rail-bg:\s*var\(--ag-prism-bg-canvas,\s*#0e0e11\);/, ':host must bridge --rail-bg to L1 neutral charcoal');
+  assert.match(hostBlock, /--dock-bg:\s*var\(--ag-prism-bg-elevated,\s*#131418eb\);/, ':host must bridge --dock-bg to L1 elevated');
+  assert.match(hostBlock, /--group-bg:\s*var\(--ag-prism-bg-card,\s*#15161be0\);/, ':host must bridge --group-bg to L1 card');
+  assert.match(hostBlock, /--prism-blade:\s*var\(--rail-blade\);/, ':host must use neutral monochrome rail blade');
+  assert.match(hostBlock, /--prism-blade-glow:\s*transparent;/, ':host must enforce 0 colored glow on rail blade');
+  assert.match(hostBlock, /--prism-top-sheen:\s*linear-gradient\(/, ':host must keep restrained 1px top prism spine');
+  assert.match(hostBlock, /--sheen-opacity:\s*0\.36;/, 'dark top prism spine opacity must stay restrained at 0.34-0.38');
+  assert.equal(/oklch\([^)]*\b260\b/.test(tokensCss), false, 'dock-tokens.css must eliminate legacy hue-260 blue-grey');
 
-  // Light base & every light accent/skin override must keep low-L readable --accent
-  // while supplying high-luminance white-core --prism-blade / --prism-blade-glow / --prism-top-sheen
-  const lightSelectors = [
-    ':host([data-theme="light"])',
-    ':host([data-theme="light"][data-accent="cobalt"])',
-    ':host([data-theme="light"][data-accent="iris"])',
-    ':host([data-theme="light"][data-accent="amber"])',
-    ':host([data-theme="light"][data-accent="mono"])',
-  ];
+  // Light base preserves crisp 0.55 top prism spine & neutral monochrome rail blade
+  const lightBody = extractBlock(tokensCss, ':host([data-theme="light"])');
+  assert.match(lightBody, /--sheen-opacity:\s*0\.55;/, 'light top prism spine opacity must stay at 0.55');
+  assert.match(lightBody, /--prism-blade-glow:\s*transparent;/, 'light rail blade must keep 0 colored glow');
 
-  for (const sel of lightSelectors) {
-    const body = extractBlock(tokensCss, sel);
-    const accentL = body.match(/--accent:\s*oklch\((0\.\d+)/);
-    assert.ok(accentL && Number(accentL[1]) <= 0.48, `${sel} --accent must stay readable low-luminance ink/fill (L <= 0.48)`);
-
-    const blade = body.match(/--prism-blade:\s*([^;]+);/);
-    assert.ok(blade, `${sel} must define dedicated --prism-blade`);
-    assert.ok(blade[1].includes('rgba(255, 255, 255, 0.94)'), `${sel} --prism-blade must include white specular core`);
-    const bladeLs = [...blade[1].matchAll(/oklch\((0\.\d+)/g)].map((m) => Number(m[1]));
-    assert.ok(bladeLs.length >= 2 && bladeLs.every((l) => l >= 0.65), `${sel} --prism-blade color stops must remain high-luminance (L >= 0.65)`);
-
-    const glowL = body.match(/--prism-blade-glow:\s*oklch\((0\.\d+)/);
-    assert.ok(glowL && Number(glowL[1]) >= 0.65, `${sel} --prism-blade-glow must remain high-luminance (L >= 0.65)`);
-
-    const sheen = body.match(/--prism-top-sheen:\s*([^;]+);/);
-    assert.ok(sheen, `${sel} must define dedicated --prism-top-sheen`);
-    assert.ok(sheen[1].includes('rgba(255, 255, 255, 0.95)'), `${sel} --prism-top-sheen must include white specular core`);
-    const sheenLs = [...sheen[1].matchAll(/oklch\((0\.\d+)/g)].map((m) => Number(m[1]));
-    assert.ok(sheenLs.length >= 2 && sheenLs.every((l) => l >= 0.65), `${sel} --prism-top-sheen prism stops must remain high-luminance (L >= 0.65)`);
-  }
-
-  // Layout pseudo-elements consume --prism-top-sheen and --prism-blade / --prism-blade-glow
+  // Layout pseudo-elements consume --prism-top-sheen and neutral --rail-blade with 0 box-shadow glow
   const topSheenRule = extractBlock(layoutCss, '.prism-dock::before');
   assert.match(topSheenRule, /background:\s*var\(--prism-top-sheen\);/, '.prism-dock::before must consume --prism-top-sheen');
   assert.match(topSheenRule, /opacity:\s*var\(--sheen-opacity\);/, '.prism-dock::before must consume --sheen-opacity');
 
   const railBladeRule = extractBlock(layoutCss, '.rail-btn.is-active::before');
-  assert.match(railBladeRule, /background:\s*var\(--prism-blade\b/, '.rail-btn.is-active::before must consume --prism-blade');
-  assert.match(railBladeRule, /box-shadow:\s*[^;]*var\(--prism-blade-glow\b/, '.rail-btn.is-active::before must consume --prism-blade-glow');
+  assert.match(railBladeRule, /background:\s*var\(--rail-blade\);/, '.rail-btn.is-active::before must consume neutral --rail-blade');
+  assert.equal(railBladeRule.includes('box-shadow:'), false, '.rail-btn.is-active::before must have 0 colored glow box-shadow');
 });
 
 test('15. Wave M dual-zone gallery IA: Zone 1 light media & Zone 2 >65 scenes without 60-cap truncation, plus unsupported Steam web cards', async () => {
@@ -2500,16 +2479,15 @@ test('26. Phase 2 UI/UX closure: Ch22 Appearance controls, stale themeId fallbac
   assert.ok(wpCalls.some((c) => c.action === 'save-config' && c.payload?.enabled === true && c.payload?.preWallpaperTheme === 'light'), 'Enabling Wallpaper Mode must save preWallpaperTheme="light"');
   assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on');
 
-  // Clicking header theme button while in Wallpaper Mode switches to light & emits 6s undo toast with Back to Wallpaper
+  // Clicking header theme button while in Wallpaper Mode toggles theme without pausing Wallpaper Mode
   hostEl.querySelector('[data-dock-action="theme"]').click();
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), null);
-  const undoToast = hostEl.querySelector('.dock-toast');
-  assert.ok(undoToast && undoToast.textContent.includes('已切换浅色模式，壁纸已暂停'), 'Exiting Wallpaper Mode to Light in Dock must show pause toast');
-  const backBtn = Array.from(undoToast.querySelectorAll('button')).find((b) => b.textContent.includes('切回壁纸模式'));
-  assert.ok(backBtn, 'Pause toast must include [切回壁纸模式] undo button');
-  backBtn.click();
-  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on', 'Clicking undo must restore Wallpaper Mode');
+  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on', 'Toggling theme while Wallpaper Mode is active must keep wallpaper enabled');
+  assert.equal(hostEl.getAttribute('data-theme'), 'dark');
+  hostEl.querySelector('[data-dock-action="theme"]').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on', 'Toggling back to Light Mode must keep wallpaper active');
+  assert.equal(hostEl.getAttribute('data-theme'), 'light');
 
   // collectMods counts single-slot dark wallpaper optics cleanly without dual-slot drift
   win.__agPrismDockStore.setWallpaperState({ activeSlotKey: 'light', slots: { dark: { blurPx: 8 } } });
@@ -4783,9 +4761,9 @@ test('Wallpaper tab preview card syncs real covers across builtin/local-image/lo
     assert.ok(thumb().style.backgroundImage.includes('#3c4d73'), 'syncWp builtin switch must show exact builtin gradient');
     assert.equal(thumb().querySelector('img'), null);
 
-    // Darkroom --dock-solid alignment check in dock-tokens.css
+    // Neutral darkroom --dock-solid alignment check in dock-tokens.css
     const tokCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-tokens.css'), 'utf8');
-    assert.match(tokCss, /\.prism-dock\[data-active-tab="wallpaper"\]\s*\{[^}]*--dock-solid:\s*oklch\(0\.146 0\.006 260\);/, 'Wallpaper tab must align --dock-solid with darkroom --dock-bg');
+    assert.match(tokCss, /\.prism-dock\[data-active-tab="wallpaper"\]\s*\{[^}]*--dock-solid:\s*#111216;/, 'Wallpaper tab must align --dock-solid with neutral darkroom --dock-bg');
   } finally {
     dock.destroy();
   }
@@ -5323,4 +5301,373 @@ test('dock-shell preserves open <details> folds across in-place patchConfig rere
   } finally {
     shell.destroy();
   }
+});
+
+test('Slice 3 A3 + A6 frontend: initial get-state race guard protects active tab & motion-off banner patches motionLevel', async () => {
+  // 1) A3: switching activeTab away while initial get-state is in flight must NOT wipe the new tab's DOM
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const store = sandbox.__agPrismDockStore;
+  let resolveState = null;
+  let refreshCount = 0;
+  const state = { activeTab: 'wallpaper', activeSubtab: 'gallery', open: true, config: { language: 'zh-CN' }, resolvedTheme: 'dark' };
+  const ctx = {
+    doc,
+    win: sandbox,
+    lang: 'zh-CN',
+    store,
+    el: bridges.createEl(doc),
+    t: bridges.createTranslator(state, { doc, win: sandbox }),
+    state,
+    callWallpaper: (action) => {
+      if (action === 'get-state') return new Promise((r) => { resolveState = r; });
+      return Promise.resolve({ ok: true });
+    },
+    refresh: () => { refreshCount += 1; },
+    toast: () => {},
+  };
+
+  const mainBox = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(mainBox, ctx);
+  assert.equal(typeof resolveState, 'function', 'initial render must issue get-state');
+
+  // User switches to appearance tab while get-state is still pending; appearance paints into mainBox
+  state.activeTab = 'appearance';
+  const appMarker = doc.createElement('div');
+  appMarker.setAttribute('data-testid', 'appearance-tab-sentinel');
+  mainBox.replaceChildren(appMarker);
+
+  resolveState({
+    ok: true,
+    serverRunning: true,
+    config: { enabled: false, slots: { dark: {}, light: {} }, library: { recent: [], favorites: [] } },
+    steam: { authorized: false, scanned: false, items: [] },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.ok(mainBox.querySelector('[data-testid="appearance-tab-sentinel"]'), 'A3: delayed get-state must NOT wipe another active tab DOM');
+  assert.equal(mainBox.querySelector('[data-testid="prism-wp-sticky"]'), null, 'A3: wallpaper DOM must not redraw onto appearance tab');
+  assert.equal(refreshCount, 0);
+
+  // 2) A6: motionLevel='off' banner distinguishes motion-off from OS reduced-motion and patches motionLevel='standard'
+  const env2 = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
+  ]);
+  const patches = [];
+  let syncCalls = 0;
+  env2.doc.documentElement.setAttribute('data-ag-cs-motion', 'off');
+  env2.sandbox.__agPrismWallpaper = {
+    getState: () => ({ enabled: true, pausedByMotionOff: true, pausedBySystemReducedMotion: false, pausedByReducedMotion: true, ignoreReducedMotion: false }),
+    syncVideoPlayback: () => { syncCalls += 1; },
+  };
+  const st2 = {
+    activeTab: 'wallpaper',
+    activeSubtab: 'gallery',
+    open: true,
+    config: { language: 'en', motionLevel: 'off', ignoreReducedMotion: false },
+    resolvedTheme: 'dark',
+    wallpaper: { config: { enabled: true, slots: { dark: {}, light: {} }, library: { recent: [], favorites: [] } } },
+  };
+  const ctx2 = {
+    doc: env2.doc,
+    win: env2.sandbox,
+    lang: 'en',
+    store: env2.sandbox.__agPrismDockStore,
+    el: env2.sandbox.__agPrismDockBridges.createEl(env2.doc),
+    t: env2.sandbox.__agPrismDockBridges.createTranslator(st2, { doc: env2.doc, win: env2.sandbox }),
+    state: st2,
+    callWallpaper: async () => ({ ok: true }),
+    patchConfig: async (p) => { patches.push(p); },
+    refresh: () => {},
+    toast: () => {},
+  };
+  const host2 = env2.doc.createElement('div');
+  env2.sandbox.__agPrismDockModules.wallpaper.render(host2, ctx2);
+  const banner = host2.querySelector('[data-testid="prism-wp-rm-banner"]');
+  assert.ok(banner, 'A6: motion-off must render pause banner');
+  assert.equal(banner.getAttribute('data-pause-reason'), 'motion-off');
+  host2.querySelector('[data-testid="prism-wp-rm-resume"]')?.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual({ ...patches[0] }, { motionLevel: 'standard' }, 'A6: motion-off resume must patch motionLevel=standard');
+  assert.equal(env2.doc.documentElement.getAttribute('data-ag-cs-motion'), 'standard');
+  assert.equal(syncCalls, 1);
+
+  // A6: both OS RM and motion-off active -> patches both
+  env2.doc.documentElement.setAttribute('data-ag-cs-motion', 'off');
+  env2.sandbox.__agPrismWallpaper.getState = () => ({
+    enabled: true, pausedByMotionOff: true, pausedBySystemReducedMotion: true, pausedByReducedMotion: true, ignoreReducedMotion: false,
+  });
+  st2.config.motionLevel = 'off';
+  env2.sandbox.__agPrismDockModules.wallpaper.render(host2, ctx2);
+  assert.equal(host2.querySelector('[data-testid="prism-wp-rm-banner"]')?.getAttribute('data-pause-reason'), 'both');
+  host2.querySelector('[data-testid="prism-wp-rm-resume"]')?.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual({ ...patches[1] }, { ignoreReducedMotion: true, motionLevel: 'standard' });
+});
+
+test('Slice 3 A4 frontend: dock-we-props & dock-wp-gallery respect readyToRender===false and pass { force: true } on recheck', async () => {
+  // 1) dock-we-props: weFound=true & ffmpegFound=true & readyToRender=false -> NOT ready, recheck passes { force: true }
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-ui-kit.js', 'dock-we-props.js',
+  ]);
+  const calls = [];
+  let envCalls = 0;
+  const st = { config: { language: 'en' }, resolvedTheme: 'dark' };
+  const ctx = {
+    doc,
+    win: sandbox,
+    lang: 'en',
+    store: sandbox.__agPrismDockStore,
+    el: sandbox.__agPrismDockBridges.createEl(doc),
+    t: sandbox.__agPrismDockBridges.createTranslator(st, { doc, win: sandbox }),
+    state: st,
+    callWallpaper: async (action, payload) => {
+      calls.push({ action, payload });
+      if (action === 'we-scene-env') {
+        envCalls += 1;
+        return envCalls === 1
+          ? { ok: true, supported: true, platform: 'win32', weFound: true, ffmpegFound: true, readyToRender: false, preferredEncoder: null, encoders: { h264_nvenc: false, libx264: false }, captureModes: { gdigrab: false } }
+          : { ok: true, supported: true, platform: 'win32', weFound: true, ffmpegFound: true, readyToRender: true, preferredEncoder: 'libx264' };
+      }
+      if (action === 'we-scene-props-get') {
+        return { ok: true, schema: [], values: {}, defaults: {}, cached: false };
+      }
+      return { ok: true };
+    },
+    toast: () => {},
+  };
+  const slot = doc.createElement('div');
+  sandbox.__agPrismDockWeProps.renderWePropsPanel(slot, ctx, {
+    steamItem: { id: '2860663011', title: 'Test Scene', type: 'scene' },
+    slotKey: 'dark',
+    callWp: (a, p) => ctx.callWallpaper(a, p),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+
+  const badge = slot.querySelector('[data-testid="prism-we-env-badge"]');
+  const guide = slot.querySelector('[data-testid="prism-we-env-guide"]');
+  assert.ok(badge && badge.classList.contains('is-warn'), 'A4: readyToRender=false must render warning badge even when weFound & ffmpegFound are true');
+  assert.equal(guide.hidden, false, 'A4: capability-gap guide must be visible');
+  assert.ok(guide.textContent.includes('H.264') && guide.textContent.includes('gdigrab'), 'A4: guide must call out missing encoder/gdigrab');
+
+  slot.querySelector('[data-testid="prism-we-recheck-env"]')?.click();
+  await new Promise((r) => setTimeout(r, 20));
+  const recheckCall = calls.filter((c) => c.action === 'we-scene-env')[1];
+  assert.equal(recheckCall?.payload?.force, true, 'A4: dock-we-props recheck must send { force: true }');
+  assert.equal(badge.classList.contains('is-ok'), true, 'A4: forced recheck returning readyToRender=true updates badge to ok');
+
+  // 2) dock-wp-gallery: recheck passes { force: true } and refuses false-ready when readyToRender===false
+  const envG = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
+  ]);
+  const gCalls = [];
+  const gToasts = [];
+  const gSt = {
+    activeTab: 'wallpaper',
+    activeSubtab: 'gallery',
+    open: true,
+    config: { language: 'en' },
+    resolvedTheme: 'dark',
+    wallpaper: {
+      config: { enabled: false, slots: { dark: {}, light: {} }, library: { recent: [], favorites: [] } },
+      steam: { authorized: true, authorizedRoot: 'D:/Steam/431960', scanned: true, items: [{ id: '2860663011', title: 'Scene A', type: 'scene', hasPreview: true }] },
+    },
+  };
+  const gCtx = {
+    doc: envG.doc,
+    win: envG.sandbox,
+    lang: 'en',
+    store: envG.sandbox.__agPrismDockStore,
+    el: envG.sandbox.__agPrismDockBridges.createEl(envG.doc),
+    t: envG.sandbox.__agPrismDockBridges.createTranslator(gSt, { doc: envG.doc, win: envG.sandbox }),
+    state: gSt,
+    callDock: async (action) => (action === 'dlc-state' ? { ok: true, packs: [{ id: 'wallpaper-scene-engine', installed: true }] } : { ok: true }),
+    callWallpaper: async (action, payload) => {
+      gCalls.push({ action, payload });
+      if (action === 'select-steam') return { ok: false, code: 'ffmpeg_not_found', missingDependency: 'ffmpeg', platform: 'win32' };
+      if (action === 'we-scene-env') return { ok: true, weFound: true, ffmpegFound: true, readyToRender: false, platform: 'win32' };
+      return { ok: true };
+    },
+    refresh: () => {},
+    toast: (m, lv) => gToasts.push({ m, lv }),
+  };
+  const gHost = envG.doc.createElement('div');
+  envG.sandbox.__agPrismDockModules.wallpaper.render(gHost, gCtx);
+  await new Promise((r) => setTimeout(r, 20));
+  gHost.querySelector('[data-testid="prism-wp-steam-item-2860663011"]')?.click();
+  await new Promise((r) => setTimeout(r, 20));
+  const depCard = gHost.querySelector('[data-testid="prism-wp-dep-error"]');
+  assert.ok(depCard, 'gallery dep error card must mount on missing ffmpeg');
+  gHost.querySelector('[data-testid="prism-wp-dep-recheck"]')?.click();
+  await new Promise((r) => setTimeout(r, 20));
+  const gRecheck = gCalls.find((c) => c.action === 'we-scene-env');
+  assert.equal(gRecheck?.payload?.force, true, 'A4: dock-wp-gallery recheck must send { force: true }');
+  assert.equal(gToasts.some((x) => x.lv === 'ok'), false, 'A4: readyToRender=false must NOT toast ready');
+  const nextDepCard = gHost.querySelector('[data-testid="prism-wp-dep-error"]');
+  assert.ok(nextDepCard && nextDepCard.getAttribute('data-error-code') === 'render_env_not_ready', 'A4: gallery must keep capability-gap error card when readyToRender=false');
+});
+
+test('Slice 3 A5: unobs(rt) cancels in-flight gallery thumbs, clears src, and releases MAX_T=4 slots for queued items', async () => {
+  const { doc, sandbox } = loadDockScripts(['dock-bridges.js', 'dock-wp-gallery-filter.js']);
+  const filterApi = sandbox.__agPrismDockWpGalleryFilter;
+  assert.ok(filterApi && typeof filterApi.attachThumb === 'function' && typeof filterApi.unobs === 'function');
+  const mk = (c, tag, attrs = {}) => sandbox.__agPrismDockBridges.createEl(doc)(tag, attrs);
+  const br = { mk };
+  const c = { doc, win: sandbox };
+
+  const rootA = doc.createElement('div');
+  const rootB = doc.createElement('div');
+  const makeCard = (parent, id, url) => {
+    const card = doc.createElement('div');
+    card.setAttribute('data-wp-id', id);
+    const thumbHost = doc.createElement('div');
+    card.appendChild(thumbHost);
+    parent.appendChild(card);
+    filterApi.attachThumb(c, br, thumbHost, url, card);
+    return { card, img: thumbHost.querySelector('img'), url };
+  };
+
+  try {
+    const aCards = [1, 2, 3, 4].map((i) => makeCard(rootA, `a-${i}`, `http://127.0.0.1:4555/t/${i}.jpg`));
+    const bCard = makeCard(rootB, 'b-5', 'http://127.0.0.1:4555/t/5.jpg');
+    await new Promise((r) => setTimeout(r, 15));
+
+    for (const item of aCards) assert.equal(item.img.src, item.url, 'first 4 thumbs saturate MAX_T=4');
+    assert.equal(bCard.img.src || '', '', '5th thumb waits while MAX_T=4 slots are full');
+
+    // Cancelling rootA releases all 4 in-flight slots, clears src, and pumps bCard immediately
+    filterApi.unobs(rootA);
+    for (const item of aCards) assert.equal(item.img.getAttribute('src'), null, 'A5: cancelled in-flight img must remove src');
+    assert.equal(bCard.img.src, bCard.url, 'A5: releasing cancelled slots must immediately pump 5th queued thumb');
+  } finally {
+    filterApi.rstPl();
+  }
+});
+
+test('Slice 3 A0 Dock default: workspace telemetryPassiveQuotaOnly defaults to false when unset', () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-ui-kit.js', 'dock-tab-workspace.js',
+  ]);
+  const state = { activeTab: 'workspace', activeSubtab: 'telemetry', config: { language: 'en' }, resolvedTheme: 'dark' };
+  const ctx = {
+    doc,
+    win: sandbox,
+    lang: 'en',
+    store: sandbox.__agPrismDockStore,
+    el: sandbox.__agPrismDockBridges.createEl(doc),
+    t: sandbox.__agPrismDockBridges.createTranslator(state, { doc, win: sandbox }),
+    state,
+    patchConfig: () => {},
+  };
+  const host = doc.createElement('div');
+  sandbox.__agPrismDockModules.workspace.render(host, ctx);
+  const sw = host.querySelector('[data-testid="prism-dock-telemetryPassiveQuotaOnly-switch"]');
+  assert.ok(sw, 'telemetryPassiveQuotaOnly switch must render in workspace telemetry subtab');
+  assert.equal(sw.getAttribute('aria-checked'), 'false', 'A0 Dock default: telemetryPassiveQuotaOnly must default to false');
+});
+
+test('Slice 3 P4 + B3: dock-specimen avoids sync write-then-read thrash on drawers & dock-tokens/dock-shell use neutral focus/sheen defaults', () => {
+  // 1) P4: dock-specimen drawer expand defers read to rAF; close reads before write; dispose cancels pending rAF
+  const rafQueue = [];
+  const cancelledRafs = [];
+  let nextRafId = 1;
+  const events = [];
+  const { doc, sandbox } = loadDockScripts(['dock-specimen.js'], {
+    requestAnimationFrame(cb) {
+      const id = nextRafId++;
+      rafQueue.push({ id, cb, cancelled: false });
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      cancelledRafs.push(id);
+      const item = rafQueue.find((r) => r.id === id);
+      if (item) item.cancelled = true;
+    },
+    getComputedStyle() {
+      events.push('read:style');
+      return { paddingTop: '8px', paddingBottom: '8px', marginBottom: '0px' };
+    },
+  });
+
+  const dock = doc.createElement('div');
+  dock.setAttribute('data-motion', 'standard');
+  const main = doc.createElement('div');
+  const det = doc.createElement('details');
+  det.classList.add('swiss-drawer');
+  det.open = false;
+  const sum = doc.createElement('summary');
+  sum.classList.add('prism-fold-summary');
+  sum.closest = (sel) => (String(sel).includes('prism-fold-summary') ? sum : null);
+  const body = doc.createElement('div');
+  body.classList.add('prism-fold-body');
+  Object.defineProperty(body, 'offsetHeight', {
+    get() { events.push('read:height'); return 120; },
+  });
+  let animCount = 0;
+  body.animate = () => {
+    animCount += 1;
+    events.push('write:animate');
+    return { cancel() {}, onfinish: null, oncancel: null };
+  };
+  const origSetAttr = det.setAttribute.bind(det);
+  det.setAttribute = (k, v) => { if (k === 'open') events.push('write:open'); return origSetAttr(k, v); };
+  const origClassAdd = det.classList.add.bind(det.classList);
+  det.classList.add = (...cs) => { if (cs.includes('is-closing')) events.push('write:closing'); return origClassAdd(...cs); };
+
+  det.appendChild(sum);
+  det.appendChild(body);
+  main.appendChild(det);
+  dock.appendChild(main);
+  doc.body.appendChild(dock);
+
+  const motion = sandbox.__agPrismDockSpecimen.bindDockMotion({ dock, main, doc, win: sandbox });
+  try {
+    // Open click: must set open WITHOUT synchronous layout read inside click handler
+    dock.dispatchEvent({ type: 'click', target: sum, preventDefault() {} });
+    assert.equal(det.open, true);
+    assert.equal(events.filter((e) => e.startsWith('read:')).length, 0, 'P4: opening drawer must NOT force sync layout read during click');
+    assert.equal(rafQueue.length, 1, 'P4: opening drawer must schedule rAF for read + animate');
+
+    // Run rAF -> reads layout & animates cleanly
+    rafQueue[0].cb();
+    assert.equal(animCount, 1);
+
+    // Close click: must read layout BEFORE writing is-closing / overflow
+    events.length = 0;
+    dock.dispatchEvent({ type: 'click', target: sum, preventDefault() {} });
+    const firstWriteIdx = events.indexOf('write:closing');
+    const lastReadIdx = Math.max(events.lastIndexOf('read:style'), events.lastIndexOf('read:height'));
+    assert.ok(lastReadIdx >= 0 && firstWriteIdx > lastReadIdx, `P4: closing drawer must read before write (order: ${events.join(',')})`);
+
+    // Dispose cancels any pending drawer rAF
+    det.open = false;
+    dock.dispatchEvent({ type: 'click', target: sum, preventDefault() {} });
+    assert.equal(rafQueue.length, 2);
+  } finally {
+    motion.dispose();
+  }
+  assert.ok(cancelledRafs.includes(2), 'P4: dispose() must cancel pending drawer rAF');
+
+  // 2) B3: dock-tokens.css neutral --prism-top-sheen defaults + explicit accents preserved; dock-shell.js 0 #669DF6
+  const tokensCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-tokens.css'), 'utf8');
+  const shellJs = fs.readFileSync(path.join(DOCK_DIR, 'dock-shell.js'), 'utf8');
+  const hostBlock = tokensCss.match(/:host\s*\{([^}]*)\}/)?.[1] || '';
+  const lightBlock = tokensCss.match(/:host\(\[data-theme="light"\]\)\s*\{([^}]*)\}/)?.[1] || '';
+  const hostSheen = hostBlock.match(/--prism-top-sheen:\s*([^;]+);/)?.[1] || '';
+  const lightSheen = lightBlock.match(/--prism-top-sheen:\s*([^;]+);/)?.[1] || '';
+  assert.ok(hostSheen.includes('var(--ag-prism-accent,'), 'B3: dark :host --prism-top-sheen must use neutral/host --ag-prism-accent fallback');
+  assert.ok(lightSheen.includes('var(--ag-prism-accent,'), 'B3: light :host --prism-top-sheen must use neutral/host --ag-prism-accent fallback');
+  assert.equal(/#60a5fa|#a78bfa|#38bdf8/i.test(hostSheen + lightSheen), false, 'B3: default --prism-top-sheen must drop un-themed blue-purple gradient');
+  for (const acc of ['cobalt', 'iris', 'amber', 'mono']) {
+    assert.ok(tokensCss.includes(`[data-accent="${acc}"]`), `B3: explicit [data-accent="${acc}"] override must remain intact`);
+  }
+  assert.equal(shellJs.includes('#669DF6'), false, 'B3: dock-shell.js must remove hardcoded #669DF6 focus fallback');
+  assert.ok(shellJs.includes('var(--accent,var(--ag-prism-accent,currentColor))'), 'B3: dock-shell.js must use neutral/host focus token');
 });

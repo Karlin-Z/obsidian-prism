@@ -258,7 +258,7 @@ test('Obsidian Prism brand compliance, GPL-3.0 LICENSE, NOTICE, CITATION.cff, TH
 
   const sidecarJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'sidecars', 'daemon', 'sidecar.json'), 'utf8'));
   assert.equal(sidecarJson.command, 'node');
-  assert.deepEqual(sidecarJson.args, ['boot.mjs']);
+  assert.deepEqual(sidecarJson.args, ['../daemon/main.mjs']);
   assert.equal(sidecarJson.restart_policy, 'always');
   assert.equal(sidecarJson.display_name, 'Obsidian Prism Daemon');
   assert.equal(sidecarJson.has_web_ui, undefined);

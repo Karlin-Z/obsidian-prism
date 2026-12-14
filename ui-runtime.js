@@ -2,7 +2,7 @@
 if (typeof module === 'object' && module.exports) module.exports = factory;
 else root.__agCsUiMain = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
-const VERSION = '1.1.0-beta.2';
+const VERSION = '1.1.0-beta.3';
 const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, isA = Array.isArray, M = Math, mx = M.max, mn = M.min, rd = M.round, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
 const cT = (t) => { if (t) CT(t); return 0; }, dNow = () => Date.now(), pNow = () => performance.now();
 const isFn = (v) => typeof v === 'function', isS = (v) => typeof v === 'string', isO = (v) => !!(v && typeof v === 'object');
@@ -325,10 +325,9 @@ if (pre?.length) Promise.resolve().then(() => !destroyed && (b?.replayRecords ? 
 
 const setAttrIfChanged = (el, name, val) => { if (el && ga(el, name) !== val) sa(el, name, val); };
 const tA = (e, k, on, v = '1') => { if (e) { if (on) setAttrIfChanged(e, k, v); else if (ha(e, k)) ra(e, k); } };
-const isWpOn = () => { const h = de(), l = ga(h, 'data-ag-wp-live'); return ga(h, 'data-ag-prism-wallpaper') === 'on' || l === '1' || l === 'dark'; };
+const isWpOn = () => { const h = de(), l = ga(h, 'data-ag-wp-live'); return ga(h, 'data-ag-prism-wallpaper') === 'on' || l === '1' || l === 'dark' || l === 'light'; };
 const thOv = () => cfg.themeOverride || 'auto';
 const isDarkTheme = () => {
-if (isWpOn()) return true;
 const ov = thOv(); if (ov !== 'auto') return ov === 'dark';
 const es = [D.body, de()], hasC = (s) => es.some((e) => spB(s).some((c) => clHas(e, c)));
 if (hasC('theme-light|light-theme|light')) return false;
@@ -1970,7 +1969,7 @@ return cv;
       if (frc || t || actualRouteJump) ensurePulseBridge(!!(f || t || actualRouteJump));
       if (!deferRoutePostSync && (effectiveFull || s || c || o || r)) syncOffscreenRunningIo();
     });
-    if (effectiveFull || c || r || routeJumped) safe(() => wp('PeriodicPicker')?.onHostTriggerChanged?.());
+    if (effectiveFull || c || r || routeJumped) { safe(() => wp('PeriodicPicker')?.onHostTriggerChanged?.()); safe(() => wp('PeriodicStub')?.onHostTriggerChanged?.()); }
     if (!deferHeavyConvWork) {
       if (frc || l || b || t || s || g || o) {
         const ef = routeJumped ? { ...flags, f: true } : flags, sr = !ef.f && (addedRoots.length || collapsibleScope) ? [...addedRoots, ...(collapsibleScope || [])] : null;

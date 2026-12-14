@@ -6,7 +6,11 @@ import { quotaAccountHash } from '../../../../src/daemon/quota-guard.mjs';
 
 const MAX_PROXY_BYTES = 8 * 1024 * 1024;
 const PROXY_BYTES_EXACT_MARGIN = 512 * 1024;
-const NON_TRANSPORT_PROXY_ERR_RE = /超过采集上限|Invalid cascadeId|Unsupported renderer RPC|RetrieveUserQuotaSummary_removed|renderer_quota_summary_unavailable|会话暂时没有可用统计|会话统计分页|后台已重新连接/i;
+const HEAVY_TRAJECTORY_DB_BYTES = 50 * 1024 * 1024;
+const HEAVY_TRAJECTORY_RPC_MS = 1200;
+const HEAVY_TRAJECTORY_STEP_THRESHOLD = 2000;
+const HEAVY_GM_MAX_PAGES = 64;
+const NON_TRANSPORT_PROXY_ERR_RE = /超过采集上限|Invalid cascadeId|Unsupported renderer RPC|RetrieveUserQuotaSummary_removed|renderer_quota_summary_unavailable|renderer_gm_unavailable|会话暂时没有可用统计|会话统计分页|后台已重新连接/i;
 
 function estimateJsonBytes(root, stopAt) {
   if (root === null || root === undefined) return 4;
@@ -45,6 +49,7 @@ export class AntigravityClient {
     this.rendererRpc = typeof rendererRpc === 'function' ? rendererRpc : null;
     this.scopeResolver = typeof scopeResolver === 'function' ? scopeResolver : null;
     this._scopedDiscovery = new Map(); this._proxyTrajCache = new Map(); this._proxyTrajInFlight = new Map();
+    this._heavyTrajectoryIds = new Set();
     this.reader = new TrajectoryReader(this);
     this._rendererOwnsQuotaGuard = !!quotaGuard;
     this._quotaForceRefreshGuard = quotaGuard || null;
@@ -228,15 +233,89 @@ export class AntigravityClient {
     return isRemote ? 15000 : 4000;
   }
 
+  _markHeavyProxyTrajectory(key) {
+    if (!key) return;
+    this._heavyTrajectoryIds.add(key);
+    while (this._heavyTrajectoryIds.size > 256) this._heavyTrajectoryIds.delete(this._heavyTrajectoryIds.values().next().value);
+  }
+
+  _isHeavyProxyTrajectory(key, opts = null) {
+    if (key && this._heavyTrajectoryIds.has(key)) return true;
+    if (opts?.heavyCircuitOpen === true || opts?.summary?.heavyCircuitOpen === true) {
+      this._markHeavyProxyTrajectory(key);
+      return true;
+    }
+    const dbSize = Number(opts?.dbSize ?? opts?.summary?.dbSize ?? 0);
+    if (Number.isFinite(dbSize) && dbSize > HEAVY_TRAJECTORY_DB_BYTES) {
+      this._markHeavyProxyTrajectory(key);
+      return true;
+    }
+    const stepCount = Number(opts?.stepCount ?? opts?.summary?.stepCount ?? opts?.summary?.numTotalSteps ?? 0);
+    if (Number.isFinite(stepCount) && stepCount >= HEAVY_TRAJECTORY_STEP_THRESHOLD) {
+      this._markHeavyProxyTrajectory(key);
+      return true;
+    }
+    return false;
+  }
+
+  async _fetchHeavyProxyTrajectory(cascadeId, cached, optsObj) {
+    const peek = await this.rendererRpc('PeekContextState', { cascadeId }).catch(() => null);
+    const heavyGms = [];
+    let totalGm = null;
+    let gmSteps = 0;
+    let offset = 0;
+    for (let pageIdx = 0; pageIdx < HEAVY_GM_MAX_PAGES; pageIdx += 1) {
+      const page = await this.rendererRpc('GetCascadeTrajectoryGeneratorMetadata', {
+        cascadeId,
+        generatorMetadataOffset: offset,
+        includeMessages: false,
+      }).catch(() => null);
+      const chunk = page?.generatorMetadata || page?.generatorMetadatas || [];
+      if (page?.numTotalGeneratorMetadata !== undefined && page?.numTotalGeneratorMetadata !== null) {
+        totalGm = Number(page.numTotalGeneratorMetadata);
+      }
+      if (page?.numTotalSteps !== undefined && page?.numTotalSteps !== null) {
+        gmSteps = Math.max(gmSteps, Number(page.numTotalSteps) || 0);
+      }
+      if (!Array.isArray(chunk) || chunk.length === 0) break;
+      heavyGms.push(...chunk);
+      offset += chunk.length;
+      if (totalGm !== null && offset >= totalGm) break;
+    }
+    const base = cached?.data && typeof cached.data === 'object' ? cached.data : null;
+    const baseGms = Array.isArray(base?.trajectory?.generatorMetadata) ? base.trajectory.generatorMetadata : [];
+    const gms = heavyGms.length > 0 ? heavyGms : baseGms;
+    const stepCount = Number(peek?.stepCount ?? Math.max(gmSteps, Number(base?.numTotalSteps ?? optsObj?.summary?.stepCount ?? optsObj?.stepCount ?? 0) || 0)) || 0;
+    return {
+      ...(base || {}),
+      heavyCircuitOpen: true,
+      status: peek?.status ?? base?.status ?? optsObj?.summary?.status ?? '',
+      numTotalSteps: stepCount,
+      numTotalGeneratorMetadata: heavyGms.length > 0 ? (totalGm ?? heavyGms.length) : (base?.numTotalGeneratorMetadata ?? gms.length),
+      ...(peek?.contextWindowUsage ? { contextWindowUsage: peek.contextWindowUsage } : {}),
+      ...(Array.isArray(peek?.compactedAtStepIndices) ? { compactedAtStepIndices: peek.compactedAtStepIndices } : {}),
+      trajectory: {
+        ...(base?.trajectory || {}),
+        cascadeId,
+        steps: [],
+        generatorMetadata: gms,
+        _metadataOnly: true,
+      },
+    };
+  }
+
   async _getProxyTrajectory(cascadeId, force = false, summaryOrOpts = null) {
-    const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts || 'allowOversize' in summaryOrOpts || 'requireFull' in summaryOrOpts));
+    const isOptsObj = Boolean(summaryOrOpts && typeof summaryOrOpts === 'object' && ('summary' in summaryOrOpts || 'isCurrent' in summaryOrOpts || 'scopeKey' in summaryOrOpts || 'freshContext' in summaryOrOpts || 'lastStepCount' in summaryOrOpts || 'lastStepSig' in summaryOrOpts || 'allowOversize' in summaryOrOpts || 'requireFull' in summaryOrOpts || 'dbSize' in summaryOrOpts || 'heavyCircuitOpen' in summaryOrOpts || 'stepCount' in summaryOrOpts));
+    const optsObj = isOptsObj ? summaryOrOpts : { summary: summaryOrOpts || null };
     const scope = this._resolveScopeKey(isOptsObj && typeof summaryOrOpts.scopeKey === 'string' ? summaryOrOpts.scopeKey : '');
     const freshContext = Boolean(isOptsObj && summaryOrOpts.freshContext);
     const requireFull = Boolean(isOptsObj && summaryOrOpts.requireFull);
     const key = `${scope}::${String(cascadeId || '').toLowerCase()}`;
     const now = this.now();
-    const sumStamp = this._proxySummaryStamp(isOptsObj ? summaryOrOpts.summary || null : summaryOrOpts);
-    const cached = !force ? this._proxyTrajCache.get(key) : null;
+    const sumStamp = this._proxySummaryStamp(optsObj.summary || null);
+    const isHeavyNow = this._isHeavyProxyTrajectory(key, optsObj);
+    const rawCached = !force ? this._proxyTrajCache.get(key) : null;
+    const cached = rawCached && (!isHeavyNow || rawCached.data?.heavyCircuitOpen === true) ? rawCached : null;
     let peekChanged = false;
     if (cached && (cached.data || (cached.oversize && !requireFull))) {
       const age = now - cached.at;
@@ -301,21 +380,48 @@ export class AntigravityClient {
     if (existing) return existing;
 
     const req = (async () => {
+      if (isHeavyNow || this._isHeavyProxyTrajectory(key, optsObj)) {
+        const heavyData = await this._fetchHeavyProxyTrajectory(cascadeId, rawCached, optsObj);
+        const fetchedAt = this.now();
+        const ctxSig = this._proxyContextSig(heavyData);
+        this._proxyTrajCache.delete(key);
+        this._proxyTrajCache.set(key, { at: fetchedAt, data: heavyData, bytes: 0, sumStamp, ctxSig, lastStepMs: 0, peekAt: fetchedAt, peekMod: '' });
+        while (this._proxyTrajCache.size > 32) this._proxyTrajCache.delete(this._proxyTrajCache.keys().next().value);
+        return heavyData;
+      }
       const allowDelta = !force && !peekChanged && !freshContext && !requireFull;
       const reqSteps = allowDelta && isOptsObj && Number.isInteger(summaryOrOpts.lastStepCount) ? summaryOrOpts.lastStepCount : (allowDelta && Number.isInteger(cached?.data?.numTotalSteps) ? cached.data.numTotalSteps : (allowDelta && Number.isInteger(cached?.lastStepCount) ? cached.lastStepCount : null));
       const reqSig = allowDelta && isOptsObj && typeof summaryOrOpts.lastStepSig === 'string' && summaryOrOpts.lastStepSig ? summaryOrOpts.lastStepSig : (allowDelta && typeof cached?.data?.lastStepSig === 'string' ? cached.data.lastStepSig : (allowDelta && cached?.lastStepSig ? cached.lastStepSig : ''));
       const rpcBody = { cascadeId, ...(force ? { force: true } : {}), ...(reqSteps !== null && reqSig ? { lastStepCount: reqSteps, lastStepSig: reqSig } : {}) };
-      const data = await this.rendererRpc('GetCascadeTrajectory', rpcBody);
+      const rpcStartedAt = this.now();
+      let data;
+      try {
+        data = await this.rendererRpc('GetCascadeTrajectory', rpcBody);
+      } catch (err) {
+        if (this.now() - rpcStartedAt > HEAVY_TRAJECTORY_RPC_MS) {
+          this._markHeavyProxyTrajectory(key);
+        }
+        throw err;
+      }
+      if (this.now() - rpcStartedAt > HEAVY_TRAJECTORY_RPC_MS) {
+        this._markHeavyProxyTrajectory(key);
+      }
       if (data && data.unchanged === true) {
         const fetchedAt = this.now();
         if (cached) { cached.at = fetchedAt; cached.peekAt = fetchedAt; if (sumStamp) cached.sumStamp = sumStamp; }
         return cached?.data || data;
+      }
+      if (data?.heavyCircuitOpen === true || Number(data?.numTotalSteps || 0) >= HEAVY_TRAJECTORY_STEP_THRESHOLD) {
+        this._markHeavyProxyTrajectory(key);
       }
       let bytes = estimateJsonBytes(data || {}, MAX_PROXY_BYTES + PROXY_BYTES_EXACT_MARGIN);
       if (bytes >= MAX_PROXY_BYTES - PROXY_BYTES_EXACT_MARGIN && bytes <= MAX_PROXY_BYTES + PROXY_BYTES_EXACT_MARGIN) {
         bytes = Buffer.byteLength(JSON.stringify(data || {}));
       }
       const oversize = bytes > MAX_PROXY_BYTES;
+      if (bytes > HEAVY_TRAJECTORY_DB_BYTES) {
+        this._markHeavyProxyTrajectory(key);
+      }
       if (oversize && !(isOptsObj && summaryOrOpts.allowOversize)) {
         throw Object.assign(new Error('接口响应超过采集上限'), { nonTransport: true, code: 'PROXY_PAYLOAD_LIMIT' });
       }
@@ -347,7 +453,7 @@ export class AntigravityClient {
       return p;
     }
     if (method === 'GetCascadeTrajectory') {
-      return this._getProxyTrajectory(body?.cascadeId, Boolean(body?.force));
+      return this._getProxyTrajectory(body?.cascadeId, Boolean(body?.force), body);
     }
     if (method === 'GetCascadeTrajectorySteps') {
       const offset = Math.max(0, Math.floor(Number(body?.stepOffset || 0)));
@@ -360,6 +466,14 @@ export class AntigravityClient {
     }
     if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
       const offset = Math.max(0, Math.floor(Number(body?.generatorMetadataOffset || 0)));
+      const key = `${scope}::${String(body?.cascadeId || '').toLowerCase()}`;
+      if (this._isHeavyProxyTrajectory(key, body)) {
+        return this.rendererRpc('GetCascadeTrajectoryGeneratorMetadata', {
+          cascadeId: body?.cascadeId,
+          generatorMetadataOffset: offset,
+          includeMessages: false,
+        });
+      }
       const full = await this._getProxyTrajectory(body?.cascadeId, false);
       const all = Array.isArray(full?.trajectory?.generatorMetadata) ? full.trajectory.generatorMetadata : [];
       const allSteps = Array.isArray(full?.trajectory?.steps) ? full.trajectory.steps : [];
@@ -435,6 +549,7 @@ export class AntigravityClient {
   resetTrajectories() {
     this._proxyTrajCache?.clear?.();
     this._proxyTrajInFlight?.clear?.();
+    this._heavyTrajectoryIds?.clear?.();
     this.reader.reset();
   }
   async trajectory(id, options = {}) {
@@ -446,6 +561,9 @@ export class AntigravityClient {
       }
       const data = await this._getProxyTrajectory(id, Boolean(options?.force), {
         summary: options?.summary || null, scopeKey: scope, freshContext: Boolean(options?.freshContext), allowOversize: true, requireFull: Boolean(options?.requireFull),
+        ...(options?.dbSize !== undefined ? { dbSize: options.dbSize } : {}),
+        ...(options?.heavyCircuitOpen !== undefined ? { heavyCircuitOpen: options.heavyCircuitOpen } : {}),
+        ...(options?.stepCount !== undefined ? { stepCount: options.stepCount } : {}),
         ...(Number.isInteger(options?.lastStepCount) && typeof options?.lastStepSig === 'string' && options.lastStepSig ? { lastStepCount: options.lastStepCount, lastStepSig: options.lastStepSig } : {}),
       });
       if (options?.isCurrent && options.isCurrent() !== true) {
@@ -459,6 +577,7 @@ export class AntigravityClient {
     this._scopedDiscovery?.clear?.();
     this._proxyTrajCache?.clear?.();
     this._proxyTrajInFlight?.clear?.();
+    this._heavyTrajectoryIds?.clear?.();
     this._proxySumsCache?.clear?.();
     this._proxySumsInFlight?.clear?.();
     this.reader?.reset?.();

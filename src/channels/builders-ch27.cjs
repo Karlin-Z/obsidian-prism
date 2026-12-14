@@ -222,10 +222,11 @@ function readCompiledCh27Assets({ baseRootDir, bundleCache, opts }) {
   const sig = resolved.map((e) => (fs.existsSync(e.fullPath) ? getFileSig(e.fullPath) : '0')).join('|');
 
   const compileFn = () => {
-    const body = existing
-      .map((e) => minifySingleSource(fs.readFileSync(e.fullPath, 'utf8'), { allowMemberProps: false }))
+    const rawBody = existing
+      .map((e) => fs.readFileSync(e.fullPath, 'utf8'))
       .filter(Boolean)
       .join(';\n');
+    const body = rawBody ? minifySingleSource(rawBody, { allowMemberProps: false }) : '';
     const minWrap = getMinifiedCh27Wrapper();
     const preliminary = minWrap.replace('__RAW_BODY__', () => body);
     return { minRuntime: preliminary, codeHash: computeHash(preliminary) };

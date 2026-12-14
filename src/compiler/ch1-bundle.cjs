@@ -152,7 +152,7 @@ function createCh1Compiler({
         });
       }
       const allowMemberProps = !CH1_NO_MEMBER_PROP_POOL_PARTS.has(pm.partName);
-      const units = preprocessPartToUnits(pm.partName, raw, rootDir).map((u) => {
+      const units = preprocessPartToUnits(pm.partName, raw, rootDir, { stripBrowserCjs: true }).map((u) => {
         const uSig = `${pm.sig}:${u.key}:${allowMemberProps ? 1 : 0}`;
         const mangled = getMangledUnit(u.key, uSig, u.src, allowMemberProps);
         for (const [strVal, list] of mangled.occs.entries()) {

@@ -85,7 +85,7 @@ const i18n=opts.i18n||G.__agPrismCodexFlowI18n||(typeof module==='object'&&typeo
 const getLang=isFn(opts.getLang)?opts.getLang:()=>(i18n?i18n.resolveLang(doc,win,opts.config):'en');
 const tr=(k,v)=>(i18n?i18n.t(getLang(),k,v):k);
 
-let dead=false,reqSeq=1,lastCid='',lbClean=null;
+let dead=false,reqSeq=1,lastCid='',lbClean=null,prevTurns=[];
 const pRpc=new Map(),mCache=new Map(),regIds=new Set(),tBlobs=new Set(),eBlobs=new Set(),mById=new Map(),nMap=new WeakMap(),inHyd=new Map(),fKeys=new Set();
 const getCreateBmp=()=>win?.createImageBitmap||(typeof createImageBitmap==='function'?createImageBitmap:null);
 const cvToBlob=(cv,mime,q)=>new Promise((r)=>{try{cv.toBlob((b)=>r(b||null),mime,q);}catch{r(null);}});
@@ -152,7 +152,7 @@ if(isFn(win?.__agPrismCodexMediaRpc))safe(()=>win.__agPrismCodexMediaRpc(JSON.st
 function chkConv(){
 let cid=St(safe(()=>win?.__agPrismHostLsBridge?.readCascadeId?.())||'');
 if(!cid)cid=St(safe(()=>ga(qs(doc,'[data-cascade-id]'),'data-cascade-id'))||'');
-if(cid&&lastCid&&cid!==lastCid){closeLightbox();revokeAllBlobs();mCache.clear();mById.clear();inHyd.clear();fKeys.clear();revokeRegisteredMedia();}
+if(cid&&lastCid&&cid!==lastCid){prevTurns=[];closeLightbox();revokeAllBlobs();mCache.clear();mById.clear();inHyd.clear();fKeys.clear();revokeRegisteredMedia();}
 if(cid)lastCid=cid;
 return cid;
 }
@@ -212,8 +212,8 @@ const img=imgs[i];
 if(!img||img.closest?.('.ag-cf-gallery')||isInUserZone(img))continue;
 const src=St(ga(img,'src')||img.src||'').trim(),isStatic=isDirectStaticUrl(src);
 if(!src||(!isStatic&&!src.startsWith('data:image/')&&!src.startsWith('blob:')&&!src.startsWith('http://127.0.0.1')))continue;
-let inTarget=isStatic;
-for(let cur=img.parentElement,d=0;!inTarget&&cur&&cur!==turnEl&&d<10;cur=cur.parentElement,d++){
+let inTarget=isStatic?Boolean(img.closest?.('[data-testid="worked-for-collapsible"],[data-testid="tool-group-collapsible"]')):false;
+for(let cur=img.parentElement,d=0;!isStatic&&!inTarget&&cur&&cur!==turnEl&&d<10;cur=cur.parentElement,d++){
 if(/generate|media|browser|subagent|screenshot|view-file/.test(St(ga(cur,'data-testid')||'').toLowerCase()))inTarget=true;
 }
 if(inTarget)addUniq('src:'+src.slice(0,96)+':'+src.length,{kind:'direct',directUrl:src,displayName:safeBasename(ga(img,'alt')||(isStatic?src:'screenshot.png')),isSvg:/^data:image\/svg/i.test(src)||SVG_EXT_RE.test(src),sourceEl:img});
@@ -299,30 +299,43 @@ Object.assign(it,{mediaId:h.mediaId,httpUrl:h.url||'',fullUrl:h.fullUrl||'',full
 if(h.mediaId)mById.set(h.mediaId,it);
 return it;
 };
-function inUse(u){
-if(!u||!u.startsWith('blob:')||!doc?.querySelectorAll)return false;
-const els=qsa(doc,'img,[data-ag-cf-blob]');
-for(let i=0;i<els.length;i++)if(ga(els[i],'src')===u||els[i].src===u||ga(els[i],'data-ag-cf-blob')===u)return true;
-return false;
+function collectActiveBlobs(){
+const active=new Set();
+if(!doc?.querySelectorAll)return active;
+const els=qsa(doc,'img,[data-ag-cf-blob],[data-ag-cf-mini-blob]');
+for(let i=0;i<els.length;i++){
+const el=els[i];if(!live(el))continue;
+for(const u of[ga(el,'src'),el.src,ga(el,'data-ag-cf-blob'),ga(el,'data-ag-cf-mini-blob')])if(isStr(u)&&u.startsWith('blob:'))active.add(u);
 }
-function rvBlob(u){
-if(!u||!tBlobs.has(u))return;
-if(inUse(u)){eBlobs.add(u);return;}
-safe(()=>getUrlApi()?.revokeObjectURL?.(u));
+return active;
+}
+function pruneBlobs(extra){
+const cand=new Set(eBlobs);
+if(extra)for(const u of extra)cand.add(u);
+if(!cand.size)return;
+const active=collectActiveBlobs(),U=getUrlApi();
+for(const u of cand){
+if(!u||!tBlobs.has(u)){eBlobs.delete(u);continue;}
+if(active.has(u)){eBlobs.add(u);continue;}
+safe(()=>U?.revokeObjectURL?.(u));
 tBlobs.delete(u);eBlobs.delete(u);
 }
-function pruneBlobs(){for(const u of[...eBlobs]){if(!tBlobs.has(u))eBlobs.delete(u);else if(!inUse(u))rvBlob(u);}}
+}
+const rvBlob=(u)=>{if(u)pruneBlobs([u]);};
 function touchCache(k){const h=mCache.get(k);if(!h)return null;mCache.delete(k);mCache.set(k,h);return h;}
 function cachePut(k,v){
 if(mCache.has(k))mCache.delete(k);
+const ev=[];
 while(mCache.size>=MAX_CACHE){
 const fk=mCache.keys().next().value;
 if(fk===undefined)break;
 const old=mCache.get(fk);mCache.delete(fk);
-if(old?.thumbUrl)rvBlob(old.thumbUrl);
-if(old?.fullUrl&&old.fullUrl!==old.thumbUrl)rvBlob(old.fullUrl);
-if(old?.fullBlobUrl&&old.fullBlobUrl!==old.fullUrl&&old.fullBlobUrl!==old.thumbUrl)rvBlob(old.fullBlobUrl);
+if(old?.mediaId)mById.delete(old.mediaId);
+if(old?.thumbUrl?.startsWith('blob:'))ev.push(old.thumbUrl);
+if(old?.fullUrl?.startsWith('blob:')&&old.fullUrl!==old.thumbUrl)ev.push(old.fullUrl);
+if(old?.fullBlobUrl?.startsWith('blob:')&&old.fullBlobUrl!==old.fullUrl&&old.fullBlobUrl!==old.thumbUrl)ev.push(old.fullBlobUrl);
 }
+if(ev.length)pruneBlobs(ev);
 mCache.set(k,v);
 }
 
@@ -596,28 +609,30 @@ return null;
 function syncTurns(turns,opts){
 if(dead||!isA(turns))return;
 const cid=chkConv(),ex=opts?.excludeMap,preMap=opts?.preScannedMap,dirty=opts?.dirtyTurns,po=Boolean(opts?.processOnly),lK=St(getLang()||'en');
-const activeTurn=resolveActiveTurn(turns,opts);
+const activeTurn=resolveActiveTurn(turns,opts),sameTurns=Boolean(dirty&&prevTurns.length===turns.length&&turns.every((el,idx)=>el===prevTurns[idx]));
+prevTurns=turns.slice();
 for(let i=0;i<turns.length;i++){
-const te=turns[i],fe=turns.length-1-i,xs=ex?.get?.(te),p=ts.get(te);
-const isStreaming=Boolean(te&&(te===activeTurn||ga(te,'data-ag-turn-running')==='1')),isDirty=Boolean(dirty&&dirty.has(te)),sK=turnSig(te,cid,po,lK,fe);
-if(!isStreaming&&!isDirty&&stM.get(te)===sK&&(!p||!p.rootEl||live(p.rootEl)))continue;
+const te=turns[i],fe=turns.length-1-i,xs=ex?.get?.(te),p=ts.get(te),expF=fe<AUTO_EXPAND_RECENT_TURNS,xsN=xs?.size||0;
+const isStreaming=Boolean(te&&(te===activeTurn||ga(te,'data-ag-turn-running')==='1')),isDirty=Boolean(dirty&&dirty.has(te));
+const st=isStreaming?null:stM.get(te);
+if(st&&!isDirty&&(!p||!p.rootEl||live(p.rootEl))&&((sameTurns&&st.cid===cid&&st.po===po&&st.lK===lK&&st.exp===expF&&st.xs===xsN)||st.sK===turnSig(te,cid,po,lK,fe)))continue;
 if(isStreaming)stM.delete(te);
+const setSt=()=>{if(!isStreaming)stM.set(te,{sK:turnSig(te,cid,po,lK,fe),cid,po,lK,exp:expF,xs:xsN});};
 const pre=preMap?.get?.(te),raw=isA(pre)?pre:collectTurnImages(te),col=xs?.size?raw.filter((c)=>!xs.has(c.canonKey)):raw;
-if(!col.length){if(p?.rootEl){try{p.rootEl.remove();}catch{}p.rootEl=null;p.items=[];p.sig='';pruneBlobs();}if(!isStreaming)stM.set(te,turnSig(te,cid,po,lK,fe));continue;}
-const sig=(po?'P::':'')+lK+'::'+col.map((c)=>c.path||c.directUrl||(c.data?c.data.slice(0,24):'')).join('|'),defExp=po?false:(fe<AUTO_EXPAND_RECENT_TURNS);
+if(!col.length){if(p?.rootEl){try{p.rootEl.remove();}catch{}p.rootEl=null;p.items=[];p.sig='';pruneBlobs();}setSt();continue;}
+const sig=(po?'P::':'')+lK+'::'+col.map((c)=>c.path||c.directUrl||(c.data?c.data.slice(0,24):'')).join('|'),defExp=po?false:expF;
 if(p&&p.sig===sig&&live(p.rootEl)){
 if(!p.userTouched&&p.expanded!==defExp){p.expanded=defExp;renderTurnGallery(te,p,cid);}
-if(!isStreaming)stM.set(te,turnSig(te,cid,po,lK,fe));
-continue;
+setSt();continue;
 }
 const nx={expanded:p?.userTouched?p.expanded:defExp,showAll:Boolean(p?.showAll),userTouched:Boolean(p?.userTouched),processOnly:po,sig,rootEl:p?.rootEl||null,items:col};
-ts.set(te,nx);renderTurnGallery(te,nx,cid);
-if(!isStreaming)stM.set(te,turnSig(te,cid,po,lK,fe));
+ts.set(te,nx);renderTurnGallery(te,nx,cid);setSt();
 }
+if(eBlobs.size)pruneBlobs();
 }
 function destroy(){
 if(dead)return;
-dead=true;closeLightbox();
+dead=true;prevTurns=[];closeLightbox();
 for(const e of pRpc.values()){if(e?.timer)clearTimeout(e.timer);safe(()=>e?.resolve?.(null));}
 pRpc.clear();revokeAllBlobs();mCache.clear();mById.clear();inHyd.clear();fKeys.clear();revokeRegisteredMedia();
 if(win?.__agPrismCodexMediaResolve===onRpcResolve)safe(()=>{delete win.__agPrismCodexMediaResolve;});
@@ -625,7 +640,7 @@ safe(()=>qsa(doc,'.ag-cf-gallery')?.forEach?.((n)=>n.remove()));
 }
 const apiObj={
 syncTurns,collectTurnImages,hydrateItem,rehydrateItem,markFailed,ensureFullBlobUrl,bindNode,openLightbox,closeLightbox,ensurePortal,resolveFallbackWsRoot,destroy,
-getStats:()=>({trackedBlobs:tBlobs.size,cachedMedia:mCache.size,registeredMedia:regIds.size,lightboxOpen:Boolean(lbClean)}),
+getStats:()=>({trackedBlobs:tBlobs.size,cachedMedia:mCache.size,registeredMedia:regIds.size,mediaById:mById.size,lightboxOpen:Boolean(lbClean)}),
 };
 activeLightboxOpener=(spec={})=>{
 const s=isStr(spec)?{src:spec}:(spec||{}),node=s.node||null,mid=St(s.mediaId||ga(node,'data-ag-cf-media-id')||'').trim();

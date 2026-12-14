@@ -2695,3 +2695,227 @@ test('Wave 4-B: omni-client dynamically binds mousemove only when highlights > 0
   }
   assert.equal(mousemoveAdds - mousemoveRemoves, 0, 'destroy() must leave 0 leaked mousemove listeners');
 });
+
+test('Omni Aux Overlay: prevents HTML preview hijack on Markdown/Plan artifacts referencing index.html, multi-artifact Fiber lists, and async artifact hydration', async () => {
+  const env = createFakeDomEnvironment({
+    onRpc(req) {
+      if (req.action === 'resolvePath') return { ok: true, exists: true, size: 2048 };
+      return { ok: true };
+    },
+  });
+  const { window, document } = env;
+  mountMockHostRoot(document, { withBrowserCtx: true, withV2: true });
+
+  const strip = document.createElement('div');
+  strip.setAttribute('data-side-panel-strip', 'true');
+  const overflowBtn = document.createElement('button');
+  overflowBtn.setAttribute('data-testid', 'more-actions-overflow');
+  strip.appendChild(overflowBtn);
+  document.body.appendChild(strip);
+
+  const auxSplit = document.createElement('div');
+  auxSplit.setAttribute('data-testid', 'aux-pane-split');
+  document.body.appendChild(auxSplit);
+
+  // 1) Plan / Markdown view with commentable-content + nested index.html entity-pill & artifact-card refs
+  const planShell = document.createElement('div');
+  planShell.className = 'relative h-full w-full';
+  const commentBody = document.createElement('div');
+  commentBody.setAttribute('data-testid', 'commentable-content');
+  const mdBody = document.createElement('div');
+  mdBody.className = 'markdown-body';
+  const pillRef = document.createElement('span');
+  pillRef.setAttribute('data-testid', 'entity-pill');
+  pillRef.setAttribute('data-uri', 'file:///projects/demo/index.html');
+  pillRef.textContent = 'index.html';
+  const cardRef = document.createElement('div');
+  cardRef.setAttribute('data-testid', 'artifact-card');
+  cardRef.setAttribute('data-file-uri', 'file:///projects/demo/index.html');
+  mdBody.appendChild(pillRef);
+  mdBody.appendChild(cardRef);
+  commentBody.appendChild(mdBody);
+  planShell.appendChild(commentBody);
+  auxSplit.appendChild(planShell);
+
+  // 2) Artifact tab whose shared ancestor Fiber holds multiple artifactUris starting with .html
+  const multiArtShell = document.createElement('div');
+  multiArtShell.className = 'relative h-full w-full';
+  multiArtShell.__reactFiber$host = {
+    return: {
+      memoizedProps: {
+        tab: { content: { type: 'artifactView' } },
+        artifactUris: [
+          'file:///projects/demo/index.html',
+          'file:///C:/brain/1/implementation_plan.md',
+        ],
+      },
+    },
+  };
+  auxSplit.appendChild(multiArtShell);
+
+  // 3) Async hydration shell: starts as plain html fileShell, then hydrates into commentable-content
+  const asyncShell = document.createElement('div');
+  asyncShell.className = 'relative h-full w-full';
+  asyncShell.__reactFiber$host = {
+    return: {
+      memoizedProps: { fileUri: 'file:///projects/demo/async-target.html' },
+    },
+  };
+  auxSplit.appendChild(asyncShell);
+
+  // 4) Control: ordinary .html fileView shell must still auto-preview cleanly
+  const normalHtmlShell = document.createElement('div');
+  normalHtmlShell.className = 'relative h-full w-full';
+  normalHtmlShell.__reactFiber$host = {
+    return: {
+      memoizedProps: {
+        tab: { content: { type: 'fileView' } },
+        fileUri: 'file:///projects/demo/site/index.html',
+      },
+    },
+  };
+  const editorNode = document.createElement('div');
+  editorNode.className = 'monaco-editor-host';
+  normalHtmlShell.appendChild(editorNode);
+  auxSplit.appendChild(normalHtmlShell);
+
+  const client = omniMod.createOmniClient({ window, document });
+  try {
+    client.sync({ omniModule: 'on' }, { baseUrl: 'http://127.0.0.1:46820', token: 'tok_plan_guard' });
+    await flushMicrotasks();
+
+    let layers = document.querySelectorAll('#ag-prism-aux-portal [data-testid="ag-omni-aux-layer"]');
+    let paths = Array.from(layers).map((el) => el.getAttribute('data-wb-path'));
+    assert.equal(paths.includes('/projects/demo/index.html'), false, 'Plan markdown nested entity-pill/artifact-card must never trigger HTML overlay');
+    assert.equal(paths.includes('/projects/demo/site/index.html'), true, 'Normal .html fileView must still auto-preview');
+    assert.equal(paths.includes('/projects/demo/async-target.html'), true, 'Initial plain html shell mounts before artifact hydration');
+
+    // Hydrate asyncShell with commentable-content -> reconcile must immediately unmount the stale HTML overlay
+    const lateComment = document.createElement('div');
+    lateComment.setAttribute('data-testid', 'commentable-content');
+    asyncShell.appendChild(lateComment);
+    client._scanRoot(auxSplit);
+    await flushMicrotasks();
+
+    layers = document.querySelectorAll('#ag-prism-aux-portal [data-testid="ag-omni-aux-layer"]');
+    paths = Array.from(layers).map((el) => el.getAttribute('data-wb-path'));
+    assert.equal(paths.includes('/projects/demo/async-target.html'), false, 'Async artifact hydration must unmount stale HTML overlay');
+    assert.equal(paths.length, 1, 'Only the genuine .html fileView layer should remain mounted');
+    assert.equal(paths[0], '/projects/demo/site/index.html');
+  } finally {
+    client.destroy();
+  }
+});
+
+test('P4: syncAllAuxLayerRects batches all getBoundingClientRect reads before layer.style writes with 1 read per portal & composer', async () => {
+  const env = createFakeDomEnvironment();
+  const { window, document } = env;
+  mountMockHostRoot(document, { withBrowserCtx: true, withV2: true });
+
+  const trace = [];
+  let portalReads = 0;
+  let composerBaseReads = 0;
+  let composerMenuReads = 0;
+  let auxLayersCreated = 0;
+
+  const origCreateEl = document.createElement.bind(document);
+  document.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    const origSetAttr = el.setAttribute.bind(el);
+    el.setAttribute = (k, v) => {
+      origSetAttr(k, v);
+      if (k === 'data-ag-prism-aux-portal' && v === '1' && !el.__trappedPortal) {
+        el.__trappedPortal = true;
+        el.getBoundingClientRect = () => {
+          portalReads += 1;
+          trace.push(['read', 'portal']);
+          return { left: 400, top: 40, width: 700, height: 760, right: 1100, bottom: 800 };
+        };
+      }
+      if (k === 'data-testid' && v === 'ag-omni-aux-layer' && !el.__trappedLayer) {
+        el.__trappedLayer = true;
+        const idx = auxLayersCreated++;
+        const rawStyle = el.style || {};
+        el.style = new Proxy(rawStyle, {
+          set(t, prop, val) {
+            if (prop === 'display' || prop === 'position' || prop === 'left' || prop === 'top' || prop === 'width' || prop === 'height') {
+              trace.push(['write', `layer${idx}.${String(prop)}`]);
+            }
+            t[prop] = val;
+            return true;
+          },
+        });
+      }
+    };
+    return el;
+  };
+
+  const focusScope = document.createElement('div');
+  focusScope.setAttribute('data-side-panel-focus-scope', 'true');
+  focusScope.getBoundingClientRect = () => ({ left: 400, top: 40, width: 700, height: 760, right: 1100, bottom: 800 });
+
+  const auxSplit = document.createElement('div');
+  auxSplit.setAttribute('data-testid', 'aux-pane-split');
+
+  const mkShell = (idx, fileUri, top) => {
+    const sh = document.createElement('div');
+    sh.className = 'relative h-full w-full';
+    sh.setAttribute('data-side-panel-body', '1');
+    sh.getBoundingClientRect = () => {
+      trace.push(['read', `host${idx}`]);
+      return { left: 400, top, width: 700, height: 340, right: 1100, bottom: top + 340 };
+    };
+    sh.__reactFiber$host = { return: { memoizedProps: { fileUri } } };
+    return sh;
+  };
+  const s1 = mkShell(0, 'file:///C:/repo/one.html', 80);
+  const s2 = mkShell(1, 'file:///C:/repo/two.html', 440);
+  focusScope.appendChild(s1);
+  focusScope.appendChild(s2);
+
+  const compHost = document.createElement('div');
+  compHost.setAttribute('data-testid', 'aux-pane-floating-composer-host');
+  const compBase = document.createElement('div');
+  compBase.getBoundingClientRect = () => {
+    composerBaseReads += 1;
+    trace.push(['read', 'composerBase']);
+    return { left: 420, top: 700, width: 660, height: 80, right: 1080, bottom: 780 };
+  };
+  const compMenu = document.createElement('div');
+  compMenu.setAttribute('role', 'menu');
+  compMenu.getBoundingClientRect = () => {
+    composerMenuReads += 1;
+    trace.push(['read', 'composerMenu']);
+    return { left: 420, top: 650, width: 300, height: 50, right: 720, bottom: 700 };
+  };
+  compHost.appendChild(compBase);
+  compHost.appendChild(compMenu);
+  focusScope.appendChild(compHost);
+
+  auxSplit.appendChild(focusScope);
+  document.body.appendChild(auxSplit);
+
+  const client = omniMod.createOmniClient({ window, document });
+  try {
+    client.sync({ omniModule: 'on' }, { baseUrl: 'http://127.0.0.1:46899', token: 'tok_p4' });
+    await flushMicrotasks();
+
+    // Clear initial mount trace, then reset counters and invoke a fresh syncAllAuxLayerRects pass via resize
+    trace.length = 0;
+    portalReads = 0;
+    composerBaseReads = 0;
+    composerMenuReads = 0;
+    window.dispatchEvent({ type: 'resize' });
+    await new Promise((r) => setTimeout(r, 80));
+
+    const firstWriteIdx = trace.findIndex(([kind]) => kind === 'write');
+    const lastReadIdx = trace.map(([kind], i) => (kind === 'read' ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+    assert.ok(firstWriteIdx > 0 && lastReadIdx >= 0, `Expected batched reads and writes in syncAllAuxLayerRects trace: ${JSON.stringify(trace)}`);
+    assert.ok(lastReadIdx < firstWriteIdx, `Every getBoundingClientRect read must happen BEFORE any style write (lastRead=${lastReadIdx}, firstWrite=${firstWriteIdx})`);
+    assert.equal(portalReads, 1, 'Shared scoped portal getBoundingClientRect must be read once across all layers');
+    assert.equal(composerBaseReads, 1, 'Floating composer base getBoundingClientRect must be read once per syncAllAuxLayerRects pass');
+    assert.equal(composerMenuReads, 1, 'Floating composer menu getBoundingClientRect must be read once per syncAllAuxLayerRects pass');
+  } finally {
+    client.destroy();
+  }
+});

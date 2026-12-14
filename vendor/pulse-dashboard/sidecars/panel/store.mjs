@@ -24,35 +24,17 @@ function extractWorkspaceName(sum) {
   if (!sum || typeof sum !== 'object') return '';
   const wsList = sum.workspaces || sum.trajectoryMetadata?.workspaces;
   const first = Array.isArray(wsList) && wsList.length ? wsList[0] : null;
-  const raw = String(
-    first?.workspaceFolderAbsoluteUri ||
-    first?.gitRootAbsoluteUri ||
-    first?.uri ||
-    first?.path ||
-    sum.workspaceUri ||
-    sum.workspacePath ||
-    sum.trajectoryMetadata?.workspaceUri ||
-    ''
-  ).trim();
+  const raw = String(first?.workspaceFolderAbsoluteUri || first?.gitRootAbsoluteUri || first?.uri || first?.path || sum.workspaceUri || sum.workspacePath || sum.trajectoryMetadata?.workspaceUri || '').trim();
   if (!raw) return '';
-  try {
-    const decoded = decodeURIComponent(raw.replace(/^file:\/\//i, '')).replace(/[\\/]+$/, '');
-    const parts = decoded.split(/[\\/]/).filter(Boolean);
-    return parts.at(-1) || '';
-  } catch {
-    const parts = raw.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
-    return parts.at(-1) || '';
-  }
+  try { return decodeURIComponent(raw.replace(/^file:\/\//i, '')).replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1) || ''; }
+  catch { return raw.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1) || ''; }
 }
 
 function toIsoResetTime(raw) {
   if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(raw)) return raw;
   if (raw && typeof raw === 'object' && raw.seconds !== undefined) {
-    const sec = Number(raw.seconds);
-    const nanos = Number(raw.nanos ?? 0);
-    if (Number.isFinite(sec) && sec > 0) {
-      return new Date(sec * 1000 + Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6)).toISOString();
-    }
+    const sec = Number(raw.seconds), nanos = Number(raw.nanos ?? 0);
+    if (Number.isFinite(sec) && sec > 0) return new Date(sec * 1000 + Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6)).toISOString();
   }
   if (typeof raw === 'number' || typeof raw === 'bigint') {
     const n = Number(raw);
@@ -60,6 +42,41 @@ function toIsoResetTime(raw) {
   }
   return null;
 }
+
+const QUOTA_CLAUDE_RE = /claude|anthropic|sonnet|opus|haiku|gpt|openai|\bo[134]\b|(?:^|[-_\s])3p(?:$|[-_\s])|third[-_\s]?party/i;
+const QUOTA_GEMINI_RE = /gemini|google|neon|carbon|hydrogen|argon|orchestrator|wtu|pro|flash/i;
+const parseResetMs = (w) => { const ms = typeof w?.resetAt === 'string' ? Date.parse(w.resetAt) : NaN; return Number.isFinite(ms) ? ms : NaN; };
+const isUsableWin = (w) => Boolean(w && w.available === true && w.disabled !== true && (w.remaining !== null || w.amount !== null));
+const canonicalQuotaPoolKey = (g) => {
+  if (!g || typeof g !== 'object') return '';
+  const m = (s) => (QUOTA_CLAUDE_RE.test(s) ? 'claude' : QUOTA_GEMINI_RE.test(s) ? 'gemini' : '');
+  return m([g.id, g.groupId, g.name, g.label, g.displayName, g.windows?.['5h']?.id, g.windows?.weekly?.id].filter(Boolean).join(' ')) || (g.description ? m(g.description) : '') || String(g.id || '').trim();
+};
+const canonicalPoolName = (key, fallback) => (key === 'claude' ? 'Claude / GPT' : key === 'gemini' ? 'Gemini' : fallback);
+const pickQuotaWindow = (sgWin, lgWin) => {
+  if (!isUsableWin(lgWin)) return sgWin || lgWin;
+  if (!isUsableWin(sgWin)) return lgWin;
+  const lgReset = parseResetMs(lgWin), sgReset = parseResetMs(sgWin);
+  if (Number.isFinite(lgReset) && Number.isFinite(sgReset) && lgReset !== sgReset) return lgReset > sgReset ? lgWin : sgWin;
+  return lgWin.remaining !== null && (sgWin.remaining === null || lgWin.remaining <= sgWin.remaining) ? lgWin : sgWin;
+};
+const mergeQuotaPair = (base, incoming) => {
+  const windows = { ...(base.windows || {}) };
+  for (const k of ['5h', 'weekly']) { const p = pickQuotaWindow(base.windows?.[k], incoming.windows?.[k]); if (p) windows[k] = p; }
+  return { ...base, name: canonicalPoolName(base.id, base.name || incoming.name), description: base.description || incoming.description || '', windows };
+};
+const normalizeQuotaList = (groups) => {
+  const byKey = new Map(), unnamed = [];
+  for (const raw of groups) {
+    if (!raw || typeof raw !== 'object') continue;
+    const key = canonicalQuotaPoolKey(raw), name = canonicalPoolName(key, raw.name);
+    const norm = key && (raw.id !== key || raw.name !== name) ? { ...raw, id: key, name } : raw;
+    if (!key) { unnamed.push(norm); continue; }
+    const prev = byKey.get(key);
+    byKey.set(key, prev ? mergeQuotaPair(prev, norm) : norm);
+  }
+  return [...byKey.values(), ...unnamed];
+};
 
 export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
   const configs = user?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
@@ -78,8 +95,8 @@ export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
     const hay = `${label} ${modelId}`.toLowerCase();
     let family = 'model';
     let displayName = label || modelId || 'Quota Pool';
-    if (/claude|anthropic|sonnet|opus|haiku|gpt|openai|\bo[134]\b|^3p(?:$|[-_])/.test(hay)) { family = 'claude'; displayName = 'Claude / GPT'; }
-    else if (/gemini|google|neon|carbon|hydrogen|argon|orchestrator|wtu|pro|flash/.test(hay)) { family = 'gemini'; displayName = 'Gemini'; }
+    if (QUOTA_CLAUDE_RE.test(hay)) { family = 'claude'; displayName = 'Claude / GPT'; }
+    else if (QUOTA_GEMINI_RE.test(hay)) { family = 'gemini'; displayName = 'Gemini'; }
     else if (modelId || label) { family = (modelId || label).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'model'; }
     let winKey = '5h';
     if (typeof qi.window === 'string' && qi.window.trim()) {
@@ -217,6 +234,22 @@ export class MetricsStore {
   epoch = 0;
   disposed = false;
 
+  _resetQuotaState(clearUser = false) {
+    if (clearUser) {
+      this.userStatus = null;
+      this.userStatusAt = 0;
+      this.isUsingLocalGeminiApiKey = false;
+      this._identityEmail = null;
+    }
+    this.quotaDegraded = false;
+    this.quotaDegradedCount = 0;
+    this.quotaDegradedRetryAfter = 0;
+    this.quotaStaleReason = null;
+    this.quotaFailureCount = 0;
+    this.quotaRetryAfter = 0;
+    this.quotaLastError = null;
+  }
+
   owned() { return !this.disposed && this.owns() === true; }
   setUsagePersistenceError(source, failed) {
     if (failed) {
@@ -263,10 +296,6 @@ export class MetricsStore {
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
     const now = Date.now();
     const USER_STATUS_TTL_MS = 60000;
-    const parseResetMs = (w) => {
-      const ms = typeof w?.resetAt === 'string' ? Date.parse(w.resetAt) : NaN;
-      return Number.isFinite(ms) ? ms : NaN;
-    };
     const resetDue =
       now - (this.lastResetRefreshAttemptAt || 0) >= USER_STATUS_TTL_MS &&
       Array.isArray(this.quota) &&
@@ -356,14 +385,8 @@ export class MetricsStore {
         this.client.resetTrajectories?.();
         this.quota = null;
         this.quotaAt = 0;
-        this.quotaDegraded = false;
-        this.quotaDegradedCount = 0;
-        this.quotaDegradedRetryAfter = 0;
-        this.quotaStaleReason = null;
         this.lastResetRefreshAttemptAt = 0;
-        this.quotaFailureCount = 0;
-        this.quotaRetryAfter = 0;
-        this.quotaLastError = null;
+        this._resetQuotaState(false);
         this.sessions.clear();
         this.summaries = [];
         this.summariesAt = 0;
@@ -376,22 +399,20 @@ export class MetricsStore {
       if (enums.size > 0) this.knownModelEnums = enums;
       const labels = extractModelLabelMap(userStatus);
       if (labels.size > 0) this.knownModelLabels = labels;
-      const isUsableWin = (w) => Boolean(w && w.available === true && w.disabled !== true && (w.remaining !== null || w.amount !== null));
-      const summaryQuota = userStatus?.quotaSummary?.groups?.length ? quotaMetrics(userStatus.quotaSummary, nowTs) : [];
+      const summaryQuota = userStatus?.quotaSummary?.groups?.length ? normalizeQuotaList(quotaMetrics(userStatus.quotaSummary, nowTs)) : [];
       const hasValidSummary = summaryQuota.some((g) => ['5h', 'weekly'].some((k) => isUsableWin(g?.windows?.[k])));
-      const liveUsQuota = fallbackQuotaFromUserStatus(userStatus, nowTs);
+      const liveUsQuota = normalizeQuotaList(fallbackQuotaFromUserStatus(userStatus, nowTs));
       const summaryAt = Number(userStatus?.quotaSummaryAt || 0);
       const isCachedSummary = summaryAt > 0 && summaryAt < nowTs - 2000;
       let fbQuota = !hasValidSummary ? liveUsQuota : (!isCachedSummary || !liveUsQuota.length) ? summaryQuota : null;
       if (!fbQuota) {
-        const liveById = new Map(liveUsQuota.map((g) => [g.id, g]));
+        const liveById = new Map();
+        for (const g of liveUsQuota) if (g?.id) liveById.set(g.id, g);
         fbQuota = summaryQuota.map((sg) => {
-          const lg = liveById.get(sg.id);
+          const lg = sg?.id ? liveById.get(sg.id) : null;
           if (!lg) return sg;
           liveById.delete(sg.id);
-          const w5h = isUsableWin(lg.windows?.['5h']) ? lg.windows['5h'] : sg.windows?.['5h'];
-          const wWeek = isUsableWin(sg.windows?.weekly) ? sg.windows.weekly : (isUsableWin(lg.windows?.weekly) ? lg.windows.weekly : sg.windows?.weekly);
-          return { ...sg, windows: { ...sg.windows, ...(w5h ? { '5h': w5h } : {}), ...(wWeek ? { weekly: wWeek } : {}) } };
+          return mergeQuotaPair(sg, lg);
         });
         for (const lg of liveById.values()) fbQuota.push(lg);
       }
@@ -687,17 +708,7 @@ export class MetricsStore {
         this.transcripts?.reset();
         this.quota = null;
         this.quotaAt = 0;
-        this.userStatus = null;
-        this.userStatusAt = 0;
-        this.isUsingLocalGeminiApiKey = false;
-        this._identityEmail = null;
-        this.quotaDegraded = false;
-        this.quotaDegradedCount = 0;
-        this.quotaDegradedRetryAfter = 0;
-        this.quotaStaleReason = null;
-        this.quotaFailureCount = 0;
-        this.quotaRetryAfter = 0;
-        this.quotaLastError = null;
+        this._resetQuotaState(true);
         this.sessions.clear();
         this.identity = null;
         this.summaries = [];
@@ -769,17 +780,7 @@ export class MetricsStore {
 
   dispose() {
     this.disposed = true;
-    this.userStatus = null;
-    this.userStatusAt = 0;
-    this.isUsingLocalGeminiApiKey = false;
-    this._identityEmail = null;
-    this.quotaDegraded = false;
-    this.quotaDegradedCount = 0;
-    this.quotaDegradedRetryAfter = 0;
-    this.quotaStaleReason = null;
-    this.quotaFailureCount = 0;
-    this.quotaRetryAfter = 0;
-    this.quotaLastError = null;
+    this._resetQuotaState(true);
     this.background?.dispose();
     this.delegated.dispose();
     this.transcripts?.reset();

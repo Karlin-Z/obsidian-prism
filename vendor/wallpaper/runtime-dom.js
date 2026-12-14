@@ -54,7 +54,7 @@
     const syncWpLiveAttr = () => {
       const h = doc.documentElement; if (!h) return;
       const live = !rt.destroyed && Boolean(rt.state.enabled) && !isHole() && !rt.peekActive;
-      setAD(h, LIVE_A, live ? 'dark' : null);
+      setAD(h, LIVE_A, live ? (rt.curator?.detectHostThemeMeta?.().theme === 'light' ? 'light' : 'dark') : null);
     };
     const emitVars = (dt) => {
       const sig = `${dt?.tint ?? ''}|${dt?.persona ?? ''}|${dt?.overlayBg ?? ''}|${dt?.overlayFg ?? ''}|${dt?.spSig ?? dt?.sp0 ?? ''}|${dt?.glowSig ?? dt?.glow0 ?? ''}`;
@@ -121,7 +121,7 @@
       if (eco && rt.fxCanvasEl) { try { rt.fxCanvasEl.width = rt.fxCanvasEl.height = 0; } catch {} }
       rt.procEngine.configure({
         useBuiltin: useB, builtinId: spec.builtinId || 'obsidian-caustics',
-        theme: 'dark', palette: meta.palette, lightPreset: meta.lightPreset, accentKey: meta.accentKey,
+        theme: meta.theme === 'light' ? 'light' : 'dark', palette: meta.palette, lightPreset: meta.lightPreset, accentKey: meta.accentKey,
         motion: eco || isRM(doc, win) ? 'off' : meta.motion, vibe: eco ? 'static' : (slot.vibe || 'ambient'),
         disableParticles: eco, maxDpr: caps.maxDpr || 1.5, tintRgb: rt.activeRimRgb, paused,
         releaseVram: paused && (doc.hidden === true || isHole() || doc.documentElement?.getAttribute?.('data-ag-pp-open') === '1'),
@@ -133,10 +133,10 @@
     const fbVarsApplier = /* WP_VARS_FALLBACK_START */ function () {
       if (rt.destroyed || !rt.state.enabled) return;
       const h = doc.documentElement; if (!h?.style?.setProperty) return;
-      const cu = rt.curator, st = rt.state, p0 = cu?.getThemeProfile?.(), prof = !p0 || !p0.isLight ? (p0 || cMod.DEFAULT_THEME_PROFILES['obsidian-dark']) : cMod.DEFAULT_THEME_PROFILES[p0.isWarm ? 'warm-dark' : 'obsidian-dark'];
+      const cu = rt.curator, st = rt.state, p0 = cu?.getThemeProfile?.(), prof = p0 || cMod.DEFAULT_THEME_PROFILES['obsidian-dark'], isL = Boolean(prof.isLight);
       const slot = cu.getActiveSlot(), adv = slot.advanced || {}, lm = rt.layoutMetrics || {};
-      if (rt.appliedCssMode !== 'dark') ensureStyleTag();
-      if (!rt.dnaData && dMod?.buildFallbackDna) rt.dnaData = rt.paletteData = dMod.buildFallbackDna(prof.accentRgb, false);
+      if (rt.appliedCssMode !== (isL ? 'light' : 'dark')) ensureStyleTag();
+      if (!rt.dnaData && dMod?.buildFallbackDna) rt.dnaData = rt.paletteData = dMod.buildFallbackDna(prof.accentRgb, isL);
       if (!rt.paletteData) rt.paletteData = rt.dnaData;
       const dna = rt.dnaData, sws = rt.paletteData?.swatches || [];
       const activeSw = sws[cl(adv.selectedSwatchIndex, 0, Math.max(0, sws.length - 1), 0)] || { rgb: prof.accentRgb };
@@ -144,10 +144,10 @@
       const useV2 = Boolean(st._hasV2), stage = slot.stage === 'island' || slot.stage === 'aperture' ? slot.stage : 'melt';
       const exp = cl(useV2 ? slot.exposure : st.opacity, 0.05, useV2 ? 0.95 : 0.85, 0.4), blurPx = cl(useV2 ? slot.blurPx : st.blurPx, 0, 24, 0), eco = isEco(doc, win);
       const tok = cMod.deriveCohesiveSurfaceTokens(rt.activeRimRgb, prof, cl(adv.surfaceCohesion, 0, 1, 0.75));
-      const mood = slot.directorMood || 'auto', xp = tMod.computeCrossThemeProtection(dna, false, mood), sMode = (mood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
+      const mood = slot.directorMood || 'auto', xp = tMod.computeCrossThemeProtection(dna, isL, mood), sMode = (mood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
       rt.highlightRolloff = xp.highlightRolloff;
-      const z = tMod.computeZonalSmokedGlassAlphas ? tMod.computeZonalSmokedGlassAlphas(dna, mood, exp, false, adv.wcagLock !== false, sMode) : { readingAlpha: 0.36, sidebarAlpha: 0.54, topbarAlpha: 0.52, auxAlpha: 0.56, inputAlpha: 0.65, scrimDimAlpha: 0.09, glassBlurPx: 10, glassSaturatePct: 108 };
-      const gRgb = Array.isArray(tok.glassRgb) && tok.glassRgb.length >= 3 ? tok.glassRgb : tok.l1, readA = cl(z.readingAlpha, 0.1, 0.86, 0.36), sDim = cl(z.scrimDimAlpha, 0.04, sMode === 'smoked' ? 0.22 : 0.16, 0.09);
+      const z = tMod.computeZonalSmokedGlassAlphas ? tMod.computeZonalSmokedGlassAlphas(dna, mood, exp, isL, adv.wcagLock !== false, sMode) : { readingAlpha: isL ? 0.62 : 0.36, sidebarAlpha: isL ? 0.72 : 0.54, topbarAlpha: 0.66, auxAlpha: isL ? 0.70 : 0.56, inputAlpha: isL ? 0.82 : 0.65, scrimDimAlpha: isL ? 0.34 : 0.09, glassBlurPx: 10, glassSaturatePct: isL ? 118 : 108 };
+      const gRgb = Array.isArray(tok.glassRgb) && tok.glassRgb.length >= 3 ? tok.glassRgb : tok.l1, readA = cl(z.readingAlpha, isL ? 0.50 : 0.1, 0.86, isL ? 0.62 : 0.36), sDim = isL ? cl(z.scrimDimAlpha, 0.16, 0.66, 0.34) : cl(z.scrimDimAlpha, 0.04, sMode === 'smoked' ? 0.22 : 0.16, 0.09);
       const meltGrad = sMode === 'clear' && tMod.buildClearFeatherCloudGradient ? tMod.buildClearFeatherCloudGradient(gRgb, readA, lm.colLeft || 100, lm.colRight || 900, lm.seatWidth || 1180, lm.narrow) : tMod.buildMeltScrimGradient(gRgb, readA, 0.16, lm.colLeft || 100, lm.colRight || 900, lm.seatWidth || 1180, lm.narrow, 0.5, 0.4, 0.44);
       const fp = []; if (blurPx > 0) fp.push(`blur(${Math.round(blurPx)}px)`); if (rt.highlightRolloff > 0) fp.push(`brightness(${rt.highlightRolloff}) contrast(1.04) saturate(1.04)`);
       const isVL = rt.mediaTag === 'VIDEO' || rt.mediaTag === 'LIVE_SCENE', fExpr = isVL ? (blurPx > 0 ? `blur(${Math.round(blurPx)}px)` : 'none') : (fp.length ? fp.join(' ') : 'none');
@@ -220,8 +220,8 @@
     }
     function ensureStyleTag() {
       if (rt.destroyed) return null;
-      const mode = 'dark';
-      const css = C.WALLPAPER_CSS_DARK || C.WALLPAPER_CSS;
+      const mode = rt.curator?.detectHostThemeMeta?.().theme === 'light' ? 'light' : 'dark';
+      const css = (typeof C.getWallpaperCssForMode === 'function' ? C.getWallpaperCssForMode(mode) : null) || (mode === 'light' ? C.WALLPAPER_CSS : C.WALLPAPER_CSS_DARK) || C.WALLPAPER_CSS;
       const chg = rt.appliedCssText !== css;
       try {
         const SC = win.CSSStyleSheet || (typeof CSSStyleSheet === 'function' ? CSSStyleSheet : null);

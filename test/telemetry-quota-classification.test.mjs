@@ -831,7 +831,13 @@ test('v2.40.0 consumption-driven quota sync: 0 idle calls, 300s cooldown, timest
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
 
-  // 1) Cold start (empty queries): triggers cloudCodeService.retrieveUserQuotaSummary(false) once
+  // 0) Opt-in passive mode (passiveQuotaOnly: true): strictly 0 retrieveUserQuotaSummary calls even on cold start
+  const r0 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', { passiveQuotaOnly: true }), sandbox);
+  assert.equal(r0.ok, true);
+  assert.deepEqual(cloudCalls, [], 'Opt-in passive GetUserStatus (passiveQuotaOnly: true) must emit 0 retrieveUserQuotaSummary calls');
+  assert.equal(r0.data.quotaSummary, undefined);
+
+  // 1) Default mode (passiveQuotaOnly omitted -> false) cold start (empty queries): triggers cloudCodeService.retrieveUserQuotaSummary(false) once
   const r1 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
   assert.equal(r1.ok, true);
   assert.deepEqual(cloudCalls, [false]);
@@ -840,7 +846,7 @@ test('v2.40.0 consumption-driven quota sync: 0 idle calls, 300s cooldown, timest
 
   // 2) Idle before reset boundary (2h later, no 5h consumption, no trajectory progress): strictly 0 extra calls!
   fakeNow += 2 * 3600_000;
-  const r2 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  const r2 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', { passiveQuotaOnly: false }), sandbox);
   assert.equal(r2.ok, true);
   assert.deepEqual(cloudCalls, [false], 'Idle window with no consumption must emit 0 retrieveUserQuotaSummary calls');
   assert.equal(r2.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.52);
@@ -848,7 +854,7 @@ test('v2.40.0 consumption-driven quota sync: 0 idle calls, 300s cooldown, timest
   // 2b) Crossing minResetMs refreshes once with retrieveUserQuotaSummary(false)
   fakeNow += 4 * 3600_000; // 10:00Z crosses future5h=09:00Z
   nextCloudWeeklyFrac = 0.50;
-  const r2Reset = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  const r2Reset = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', { passiveQuotaOnly: false }), sandbox);
   assert.equal(r2Reset.ok, true);
   assert.deepEqual(cloudCalls, [false, false], 'Crossing minResetMs must trigger 1 refresh');
   assert.equal(r2Reset.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.5);
@@ -859,13 +865,13 @@ test('v2.40.0 consumption-driven quota sync: 0 idle calls, 300s cooldown, timest
   live5hFrac = 0.72;
   nextCloud5hFrac = 0.72;
   nextCloudWeeklyFrac = 0.44;
-  const r3Hidden = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  const r3Hidden = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', { passiveQuotaOnly: false }), sandbox);
   assert.deepEqual(cloudCalls, [false, false], 'Hidden window must make 0 retrieveUserQuotaSummary calls');
   assert.equal(r3Hidden.ok, true);
 
   // 4) Foreground visible + consumption + >=300s triggers passive false fetch and updates weekly
   visState = 'visible';
-  const r4Consumed = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  const r4Consumed = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', { passiveQuotaOnly: false }), sandbox);
   assert.deepEqual(cloudCalls, [false, false, false]);
   assert.equal(r4Consumed.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.44);
 
@@ -892,7 +898,7 @@ test('v2.40.0 consumption-driven quota sync: 0 idle calls, 300s cooldown, timest
   };
   fakeNow += 60_000; // still within 300s cooldown; live 5h changes to 0.65
   live5hFrac = 0.65;
-  const r5 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  const r5 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', { passiveQuotaOnly: false }), sandbox);
   assert.deepEqual(cloudCalls, [false, false, false]);
   assert.equal(r5.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.44, 'Older Redux snapshot must never overwrite fresher lazy summary');
 
@@ -917,7 +923,7 @@ test('v2.40.0 consumption-driven quota sync: 0 idle calls, 300s cooldown, timest
   fakeNow += 400_000;
   queriesState['getModelQuota(undefined)'].fulfilledTimeStamp = fakeNow;
   queriesState['getModelQuota(undefined)'].data.groups[0].buckets[1].remainingFraction = 0.91;
-  const r6 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  const r6 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', { passiveQuotaOnly: false }), sandbox);
   assert.deepEqual(cloudCalls, [false, false, false]);
   assert.equal(r6.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.91);
 
@@ -926,7 +932,339 @@ test('v2.40.0 consumption-driven quota sync: 0 idle calls, 300s cooldown, timest
   nextCloudWeeklyFrac = 0.77;
   fakeNow += 400_000;
   queriesState = {};
-  const r7 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', {}), sandbox);
+  const r7 = await vm.runInContext(buildRendererRpcExpression('GetUserStatus', { passiveQuotaOnly: false }), sandbox);
   assert.deepEqual(cloudCalls, [false, false, false, false]);
   assert.equal(r7.data.quotaSummary?.groups?.[0]?.buckets?.[1]?.remainingFraction, 0.77);
+});
+
+test('A0 ①+②: canonical quota pool dedup (3p + claude -> single claude), live override of stale 100% weekly/5h & syncQuotaGroups dedup', async (t) => {
+  const { MetricsStore, fallbackQuotaFromUserStatus } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
+  const speedCardMod = require(path.join(ROOT, 'vendor', 'pulse-dashboard', 'telemetry-speed-card.js'));
+  const schemaMod = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
+  const exampleCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));
+  assert.equal(schemaMod.CONFIG_SCHEMA.telemetryPassiveQuotaOnly.default, false);
+  assert.equal(exampleCfg.telemetryPassiveQuotaOnly, false);
+
+  const now = Date.parse('2026-12-14T08:00:00.000Z');
+  const origNow = Date.now;
+  Date.now = () => now;
+  t.after(() => { Date.now = origNow; });
+
+  const reset5h = '2026-12-14T12:00:00.000Z';
+  const resetWeek = '2026-12-20T00:00:00.000Z';
+  const newerWeek = '2026-12-27T00:00:00.000Z';
+
+  // 1) fallbackQuotaFromUserStatus matches infix/suffix 3p and third-party labels into single claude pool
+  const fb = fallbackQuotaFromUserStatus({
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          { label: 'Model 3P', modelId: 'pool-3p', quotaInfo: { remainingFraction: 0.72, window: '5h', resetTime: reset5h } },
+          { label: 'Third-Party Weekly', modelId: 'third-party-wk', quotaInfo: { remainingFraction: 0.72, window: 'weekly', resetTime: resetWeek } },
+          { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon', quotaInfo: { remainingFraction: 0.85, window: '5h', resetTime: reset5h } },
+        ],
+      },
+    },
+  }, now);
+  assert.deepEqual(fb.map((g) => g.id).sort(), ['claude', 'gemini']);
+  assert.equal(fb.find((g) => g.id === 'claude')?.name, 'Claude / GPT');
+  assert.equal(fb.find((g) => g.id === 'claude')?.windows?.weekly?.remaining, 0.72);
+
+  // 2) Cached quotaSummary with '3p' (100%) + live GetUserStatus 'claude' (0.72) merge into ONE 'claude' group and live overrides stale 1.0
+  let scenario = 'cached100';
+  const store = new MetricsStore({
+    async discover() { return { pid: 1, mode: 'renderer-proxy' }; },
+    async call(method) {
+      if (method !== 'GetUserStatus') return {};
+      if (scenario === 'freshDup') {
+        return {
+          userStatus: { email: 'dedup@example.test', cascadeModelConfigData: { clientModelConfigs: [] } },
+          quotaSummaryAt: now,
+          quotaSummary: {
+            groups: [
+              { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.8, resetTime: reset5h }] },
+              { displayName: '3P Models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.9, resetTime: reset5h }] },
+              { displayName: 'Claude / GPT', buckets: [{ bucketId: 'claude-5h', window: '5h', remainingFraction: 0.72, resetTime: reset5h }, { bucketId: 'claude-weekly', window: 'weekly', remainingFraction: 0.65, resetTime: resetWeek }] },
+            ],
+          },
+        };
+      }
+      if (scenario === 'newerReset') {
+        return {
+          userStatus: {
+            email: 'dedup@example.test',
+            cascadeModelConfigData: {
+              clientModelConfigs: [
+                { label: 'Claude Sonnet', modelId: 'claude-sonnet', quotaInfo: { remainingFraction: 0.95, window: 'weekly', resetTime: newerWeek } },
+              ],
+            },
+          },
+          quotaSummaryAt: now - 60_000,
+          quotaSummary: {
+            groups: [
+              { displayName: 'Third-party Models', buckets: [{ bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.4, resetTime: resetWeek }] },
+            ],
+          },
+        };
+      }
+      return {
+        userStatus: {
+          email: 'dedup@example.test',
+          cascadeModelConfigData: {
+            clientModelConfigs: [
+              { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon', quotaInfo: { remainingFraction: 0.88, window: '5h', resetTime: reset5h } },
+              { label: 'Claude Opus 4.6', modelId: 'claude-opus-4-6', quotaInfo: { remainingFraction: 0.72, window: '5h', resetTime: reset5h } },
+              { label: 'Claude Opus 4.6', modelId: 'claude-opus-4-6', quotaInfo: { remainingFraction: 0.72, window: 'weekly', resetTime: resetWeek } },
+            ],
+          },
+        },
+        quotaSummaryAt: now - 60_000,
+        quotaSummary: {
+          groups: [
+            { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 1.0, resetTime: reset5h }, { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.61, resetTime: resetWeek }] },
+            { displayName: 'Third-party Models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 1.0, resetTime: reset5h }, { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 1.0, resetTime: resetWeek }] },
+          ],
+        },
+      };
+    },
+  }, { background: null, transcripts: null });
+  t.after(() => store.dispose());
+
+  await store.refreshQuota(true);
+  assert.deepEqual(store.quota.map((g) => g.id), ['gemini', 'claude']);
+  const claude = store.quota.find((g) => g.id === 'claude');
+  const gem = store.quota.find((g) => g.id === 'gemini');
+  assert.equal(claude.name, 'Claude / GPT');
+  assert.equal(claude.windows['5h'].remaining, 0.72, 'Live GetUserStatus 5h must override stale cached 100%');
+  assert.equal(claude.windows.weekly.remaining, 0.72, 'Live GetUserStatus weekly must override stale cached 100%');
+  assert.equal(gem.windows['5h'].remaining, 0.88);
+  assert.equal(gem.windows.weekly.remaining, 0.61, 'Cached weekly preserved when live lacks weekly');
+
+  scenario = 'newerReset';
+  await store.refreshQuota(true);
+  assert.equal(store.quota.length, 1);
+  assert.equal(store.quota[0].id, 'claude');
+  assert.equal(store.quota[0].windows.weekly.remaining, 0.95, 'Newer live resetAt must win over older cached weekly');
+
+  scenario = 'freshDup';
+  await store.refreshQuota(true);
+  assert.deepEqual(store.quota.map((g) => g.id), ['gemini', 'claude']);
+  assert.equal(store.quota.find((g) => g.id === 'claude')?.windows?.['5h']?.remaining, 0.72);
+  assert.equal(store.quota.find((g) => g.id === 'claude')?.windows?.weekly?.remaining, 0.65);
+
+  // 3) syncQuotaGroups in telemetry-speed-card.js deduplicates both incoming & cached legacy '3p' + 'claude'
+  const qBox = { q: null };
+  const mergedIncoming = speedCardMod.syncQuotaGroups({
+    quotaContext: 'ctx-1',
+    quotaUpdatedAt: '2026-12-14T08:00:00.000Z',
+    groups: [
+      { id: 'gemini', name: 'Gemini Models', windows: { '5h': { available: true, id: 'gemini-5h', remaining: 0.9, resetAt: reset5h } } },
+      { id: '3p', name: 'Third-party Models', windows: { '5h': { available: true, id: '3p-5h', remaining: 1.0, resetAt: reset5h }, weekly: { available: true, id: '3p-weekly', remaining: 0.55, resetAt: resetWeek } } },
+      { id: 'claude', name: 'Claude / GPT', windows: { '5h': { available: true, id: 'claude-5h', remaining: 0.72, resetAt: reset5h } } },
+    ],
+  }, qBox, true);
+  assert.deepEqual(mergedIncoming.groups.map((g) => g.id), ['gemini', 'claude']);
+  assert.equal(mergedIncoming.groups[1].name, 'Claude / GPT');
+  assert.equal(mergedIncoming.groups[1].windows['5h'].remaining, 0.72);
+  assert.equal(mergedIncoming.groups[1].windows.weekly.remaining, 0.55);
+
+  // Pre-seeded dirty Map cache box.qg also deduplicates on return
+  const dirtyMapBox = new Map();
+  dirtyMapBox.quotaContext = 'ctx-2';
+  dirtyMapBox.qg = {
+    qt: now + 5000,
+    iso: '2026-12-14T08:00:05.000Z',
+    gs: [
+      { id: '3p', name: 'Third-party', windows: { weekly: { available: true, id: '3p-weekly', remaining: 1.0, resetAt: resetWeek } } },
+      { id: 'claude', name: 'Claude / GPT', windows: { weekly: { available: true, id: 'claude-weekly', remaining: 0.42, resetAt: resetWeek } } },
+    ],
+  };
+  const fromDirtyCache = speedCardMod.syncQuotaGroups({ quotaContext: 'ctx-2', quotaUpdatedAt: '2026-12-14T08:00:00.000Z', groups: [] }, dirtyMapBox, false);
+  assert.equal(fromDirtyCache.groups.length, 1);
+  assert.equal(fromDirtyCache.groups[0].id, 'claude');
+  assert.equal(fromDirtyCache.groups[0].windows.weekly.remaining, 0.42);
+});
+
+test('A1+A2+P2: remote summaries error propagation, heavy rollup live metadata fetch, heavy scope/client skip steps & renderer GM projection', async (t) => {
+  const { createScopedRendererClient, HEAVY_TRAJECTORY_DB_BYTES } = await import('../src/daemon/telemetry-scope.mjs');
+  const { resolveHeavyTrajectoryRollupRecord } = await import('../src/daemon/telemetry-rollup-helpers.mjs');
+  const { AntigravityClient } = await import('../vendor/pulse-dashboard/sidecars/panel/client.mjs');
+
+  const heavyCid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const slowCid = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const stepHeavyCid = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const gmSample1 = { stepIndices: [0], chatModel: { modelDisplayName: 'Gemini 4 Neon', usage: { inputTokens: '100', outputTokens: '50' }, chatStartMetadata: { createdAt: '2026-12-14T07:00:00.000Z' } } };
+  const gmSample2 = { stepIndices: [1], chatModel: { modelDisplayName: 'Gemini 4 Neon', usage: { inputTokens: '200', outputTokens: '80' }, chatStartMetadata: { createdAt: '2026-12-14T07:05:00.000Z' } } };
+
+  // A1: remote GetAllCascadeTrajectories rejects with original error (no ReferenceError on rpcStartedAt/cid)
+  const telErrMock = {
+    _scopedSummariesCache: new Map(),
+    _scopedSummariesInFlight: new Map(),
+    invokeRendererLsRpc: async () => { throw new Error('remote_summaries_boom'); },
+  };
+  const remoteClient = createScopedRendererClient(telErrMock, { pageId: 'p1' }, 'ssh:devbox', { strictEntry: true });
+  await assert.rejects(() => remoteClient.call('GetAllCascadeTrajectories', {}), /remote_summaries_boom/);
+  assert.equal(telErrMock._scopedSummariesInFlight.size, 0, 'In-flight entry must be cleaned up on rejection');
+
+  // A2 (telemetry-scope): heavy trajectory fetches PeekContextState + paginated GM (includeMessages:false), keeps steps:[]
+  const scopeCalls = [];
+  const telHeavyMock = {
+    _disableHeavyDiskStat: true,
+    _scopedTrajCache: new Map(),
+    _scopedTrajInFlight: new Map(),
+    invokeRendererLsRpc: async (method, body) => {
+      scopeCalls.push({ method, body });
+      if (method === 'PeekContextState') return { status: 'CASCADE_RUN_STATUS_IDLE', stepCount: 120, contextWindowUsage: { estimatedTokensUsed: 5000 } };
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        assert.equal(body.includeMessages, false);
+        if (body.generatorMetadataOffset === 0) return { generatorMetadata: [gmSample1], numTotalGeneratorMetadata: 2, numTotalSteps: 120 };
+        return { generatorMetadata: [gmSample2], numTotalGeneratorMetadata: 2, numTotalSteps: 120 };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  };
+  const heavyScopeClient = createScopedRendererClient(telHeavyMock, { pageId: 'p1' }, 'local', { strictEntry: true });
+  const scopeTraj = await heavyScopeClient.trajectory(heavyCid, { dbSize: HEAVY_TRAJECTORY_DB_BYTES + 1024 });
+  assert.equal(scopeTraj.heavyCircuitOpen, true);
+  assert.deepEqual(scopeTraj.trajectory.steps, []);
+  assert.equal(scopeTraj.trajectory.generatorMetadata.length, 2);
+  assert.equal(scopeCalls.some((c) => c.method === 'GetCascadeTrajectory'), false);
+
+  // A2 (resolveHeavyTrajectoryRollupRecord): stale diskHit is NOT frozen when metadata is returned; matching empty/error falls back cleanly
+  const staleDiskHit = { stepCount: 50, record: { stepCount: 50, calls: 1, days: { '2026-12-14': { calls: 1, total: 100 } } } };
+  const liveHeavyRes = await resolveHeavyTrajectoryRollupRecord({
+    id: heavyCid,
+    client: {
+      call: async (method, body) => {
+        if (method === 'PeekContextState') return { stepCount: 120 };
+        if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+          return body.generatorMetadataOffset === 0
+            ? { generatorMetadata: [gmSample1], numTotalGeneratorMetadata: 2, numTotalSteps: 120 }
+            : { generatorMetadata: [gmSample2], numTotalGeneratorMetadata: 2, numTotalSteps: 120 };
+        }
+        return {};
+      },
+    },
+    usageCore,
+    diskHit: staleDiskHit,
+    sanitizeUsageRecord: (_id, rec) => ({ ...rec }),
+    summaryStub: { stepCount: 120 },
+    stepCount: 120,
+    isForkConv: false,
+    effSubagent: false,
+    effParentId: '',
+    workspace: 'demo',
+    diskMeta: { dbSize: HEAVY_TRAJECTORY_DB_BYTES + 1024, dbMtimeSec: 1700000000 },
+  });
+  assert.equal(liveHeavyRes.heavyCircuitOpen, true);
+  assert.equal(liveHeavyRes.record.calls, 2, 'Live GM metadata must produce updated calls count instead of stale diskHit');
+
+  const fallbackRes = await resolveHeavyTrajectoryRollupRecord({
+    id: heavyCid,
+    client: {
+      call: async (method) => {
+        if (method === 'PeekContextState') return { stepCount: 50 };
+        throw new Error('gm_unavailable');
+      },
+    },
+    usageCore,
+    diskHit: staleDiskHit,
+    sanitizeUsageRecord: (_id, rec) => ({ ...rec }),
+    summaryStub: { stepCount: 50 },
+    stepCount: 50,
+    isForkConv: false,
+    effSubagent: false,
+    effParentId: '',
+    workspace: 'demo',
+    diskMeta: { dbSize: HEAVY_TRAJECTORY_DB_BYTES + 1024, dbMtimeSec: 1700000000 },
+  });
+  assert.equal(fallbackRes.record.calls, 1, 'Matching diskHit stepCount must be reused when GM throws');
+
+  // P2 (client.mjs): skips GetCascadeTrajectory on >50MB, heavyCircuitOpen, stepCount>=2000, and slow RPC >1200ms
+  let fakeClock = 1000;
+  const p2Calls = [];
+  const p2Client = new AntigravityClient({
+    now: () => fakeClock,
+    rendererRpc: async (method, body) => {
+      p2Calls.push({ method, body });
+      if (method === 'Probe') return { available: true };
+      if (method === 'PeekContextState') return { status: 'IDLE', stepCount: body.cascadeId === stepHeavyCid ? 2500 : 120 };
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        assert.equal(body.includeMessages, false);
+        if (body.generatorMetadataOffset === 0) return { generatorMetadata: [gmSample1], numTotalGeneratorMetadata: 2, numTotalSteps: 120 };
+        return { generatorMetadata: [gmSample2], numTotalGeneratorMetadata: 2, numTotalSteps: 120 };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        if (body.cascadeId === slowCid) fakeClock += 1500;
+        return { status: 'IDLE', numTotalSteps: 40, trajectory: { cascadeId: body.cascadeId, steps: [{}], generatorMetadata: [gmSample1] } };
+      }
+      return {};
+    },
+  });
+  t.after(() => p2Client.dispose());
+
+  const p2Heavy = await p2Client.trajectory(heavyCid, { dbSize: HEAVY_TRAJECTORY_DB_BYTES + 1 });
+  assert.equal(p2Heavy.heavyCircuitOpen, true);
+  assert.deepEqual(p2Heavy.trajectory.steps, []);
+  assert.equal(p2Heavy.trajectory.generatorMetadata.length, 2);
+  assert.equal(p2Calls.some((c) => c.method === 'GetCascadeTrajectory'), false);
+
+  const p2StepHeavy = await p2Client.trajectory(stepHeavyCid, { summary: { stepCount: 2500 } });
+  assert.equal(p2StepHeavy.heavyCircuitOpen, true);
+  assert.deepEqual(p2StepHeavy.trajectory.steps, []);
+  assert.equal(p2Calls.some((c) => c.method === 'GetCascadeTrajectory'), false);
+
+  // _fetchMetadataOnly on heavy trajectory must NOT recurse into GetCascadeTrajectory
+  const p2MetaOnly = await p2Client._fetchMetadataOnly(heavyCid);
+  assert.equal(p2MetaOnly.numTotalGeneratorMetadata, 2);
+  assert.equal(p2Calls.some((c) => c.method === 'GetCascadeTrajectory'), false);
+
+  // Slow RPC trips circuit so second call skips GetCascadeTrajectory
+  await p2Client.trajectory(slowCid, {});
+  assert.equal(p2Calls.filter((c) => c.method === 'GetCascadeTrajectory' && c.body.cascadeId === slowCid).length, 1);
+  const p2Slow2 = await p2Client.trajectory(slowCid, { force: true });
+  assert.equal(p2Slow2.heavyCircuitOpen, true);
+  assert.equal(p2Calls.filter((c) => c.method === 'GetCascadeTrajectory' && c.body.cascadeId === slowCid).length, 1);
+
+  // Renderer RPC adapter supports GetCascadeTrajectoryGeneratorMetadata (includeMessages:false, strips text/secrets)
+  const gmSandbox = vm.createContext({
+    document: {
+      getElementById: (id) => (id === 'root' ? {
+        __reactContainer$gm: {
+          memoizedProps: {
+            value: {
+              getUserStatus: async () => ({}),
+              getCascadeTrajectory: async () => ({}),
+              getCascadeTrajectoryGeneratorMetadata: async (arg) => {
+                assert.equal(arg.includeMessages, false);
+                return {
+                  numTotalGeneratorMetadata: 1,
+                  numTotalSteps: 10,
+                  generatorMetadata: [{
+                    stepIndices: [0],
+                    chatModel: {
+                      modelDisplayName: 'Gemini 4 Neon',
+                      usage: { inputTokens: 120n, outputTokens: 30n, secretText: 'must_strip' },
+                    },
+                  }],
+                };
+              },
+            },
+          },
+          child: null,
+          sibling: null,
+        },
+      } : null),
+      querySelectorAll: () => [],
+    },
+    WeakRef: globalThis.WeakRef,
+    Promise,
+  });
+  gmSandbox.window = gmSandbox;
+  gmSandbox.globalThis = gmSandbox;
+  const gmRes = await vm.runInContext(buildRendererRpcExpression('GetCascadeTrajectoryGeneratorMetadata', { cascadeId: heavyCid, generatorMetadataOffset: 0 }), gmSandbox);
+  assert.equal(gmRes.ok, true);
+  assert.equal(gmRes.data.numTotalSteps, 10);
+  assert.equal(gmRes.data.generatorMetadata[0].chatModel.usage.inputTokens, '120');
+  assert.equal(gmRes.data.generatorMetadata[0].chatModel.usage.secretText, undefined);
 });

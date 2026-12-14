@@ -53,20 +53,45 @@ const isValidSnap=(cid,snap,prev)=>{
   const snapTs=tsMs(snap?.speed?.context?.sampledAt),prevTs=tsMs(prev?.speed?.context?.sampledAt);
   return!(snap?.speed&&iN(snapTs)&&iN(prevTs)&&snapTs<prevTs);
 };
+const QCL=/claude|anthropic|sonnet|opus|haiku|gpt|openai|\bo[134]\b|(?:^|[-_\s])3p(?:$|[-_\s])|third[-_\s]?party/i;
+const QGM=/gemini|google|neon|carbon|hydrogen|argon|orchestrator|wtu|pro|flash/i;
+const qPK=g=>{const m=t=>QCL.test(t)?"claude":QGM.test(t)?"gemini":"";return m([g.id,g.groupId,g.name,g.label,g.displayName,g.windows?.["5h"]?.id,g.windows?.weekly?.id].filter(Boolean).join(" "))||(g.description?m(g.description):"")||(""+(g.id||"")).trim()};
+const uWin=w=>!!(w&&w.available===true&&w.disabled!==true&&(w.remaining!=null||w.amount!=null));
+const pWin=(a,b)=>{const ao=uWin(a),bo=uWin(b);if(!bo)return a||b;if(!ao)return b;const ar=tsMs(a.resetAt),br=tsMs(b.resetAt);if(iN(ar)&&iN(br)&&ar!==br)return br>ar?b:a;return b.remaining!=null&&(a.remaining==null||b.remaining<=a.remaining)?b:a};
+const normQG=gs=>{
+  if(!Array.isArray(gs)||!gs.length)return gs;
+  const mp=new Map();
+  let chg=false;
+  for(const g of gs){
+    if(!g||typeof g!=="object"){chg=true;continue}
+    const k=qPK(g),nm=k==="claude"?"Claude / GPT":k==="gemini"?"Gemini":g.name;
+    const ng=k&&(g.id!==k||g.name!==nm)?{...g,id:k,name:nm}:g;
+    if(ng!==g)chg=true;
+    const rk=k||Symbol(),pv=mp.get(rk);
+    if(!pv){mp.set(rk,ng);continue}
+    chg=true;
+    const w={...(pv.windows||{})};
+    for(const wk of["5h","weekly"]){const pw=pWin(pv.windows?.[wk],ng.windows?.[wk]);if(pw)w[wk]=pw}
+    mp.set(rk,{...pv,name:pv.id==="claude"?"Claude / GPT":pv.id==="gemini"?"Gemini":(pv.name||ng.name),description:pv.description||ng.description||"",windows:w});
+  }
+  return chg?[...mp.values()]:gs;
+};
 const syncQuotaGroups=(s,box,fr=false)=>{
   if(!s||typeof s!=="object"||isLocalEst(s))return s;
   const isM=typeof box?.get==="function",qc=s.quotaContext||"",cur=isM?box.qg:box.q;
   let cQc=isM?(box.quotaContext||""):(cur?.qc||"");
   if(qc&&cQc&&qc!==cQc){if(isM){box.clear();delete box.qg}else box.q=null;cQc=""}
-  const hasG=Array.isArray(s.groups)&&s.groups.length>0,qt=tsMs(s?.quotaUpdatedAt,0),c2=isM?box.qg:box.q;
+  const hasG=Array.isArray(s.groups)&&s.groups.length>0,ng=hasG?normQG(s.groups):s.groups,qt=tsMs(s?.quotaUpdatedAt,0),c2=isM?box.qg:box.q;
+  const cGs=c2?.gs?normQG(c2.gs):c2?.gs;
+  if(c2&&cGs!==c2.gs)c2.gs=cGs;
   const setQ=(q0,s0,g0)=>{if(isM)box.qg={qt:q0,iso:s0,gs:g0};else box.q={qc:qc||cQc,qt:q0,iso:s0,gs:g0}};
   const mQ=()=>s.groups!==c2.gs||s.quotaUpdatedAt!==c2.iso?{...s,groups:c2.gs,...(c2.iso?{quotaUpdatedAt:c2.iso}:{})}:s;
   if(hasG){
-    if(!c2||(qc&&!cQc))setQ(qt,s.quotaUpdatedAt||null,s.groups);
-    else if(qt>0?(c2.qt<=0||qt>=c2.qt):(!(c2.qt>0&&c2.gs?.length)&&fr))setQ(qt>0?qt:0,qt>0?s.quotaUpdatedAt:null,s.groups);
-    else if(qt>0||(c2.qt>0&&c2.gs?.length))return mQ();
+    if(!c2||(qc&&!cQc))setQ(qt,s.quotaUpdatedAt||null,ng);
+    else if(qt>0?(c2.qt<=0||qt>=c2.qt):(!(c2.qt>0&&cGs?.length)&&fr))setQ(qt>0?qt:0,qt>0?s.quotaUpdatedAt:null,ng);
+    else if(qt>0||(c2.qt>0&&cGs?.length))return mQ();
   }else if(c2&&(!qc||!cQc||qc===cQc))return mQ();
-  return s;
+  return ng!==s.groups?{...s,groups:ng}:s;
 };
 const readReactCid=(n)=>{
   for(let c=n,i=0;c&&i<4;c=c.parentElement,i++){

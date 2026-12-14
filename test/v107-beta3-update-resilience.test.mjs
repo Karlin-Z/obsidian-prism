@@ -255,6 +255,7 @@ test('盲区 1 & 4 (Windows C#): 死端口探活、非默认目录快捷方式�
         '/r:System.Net.Http.dll',
         path.join(ROOT_DIR, 'installer', 'common', 'MiniJson.cs'),
         path.join(ROOT_DIR, 'installer', 'common', 'CdpClient.cs'),
+        path.join(ROOT_DIR, 'installer', 'common', 'WindowsShortcut.cs'),
         probeCs,
       ],
       { stdio: 'pipe' }
@@ -991,6 +992,7 @@ test('#229 [P1-6] (Windows C#): 内存级 hostKey 去重兜底、ACCESS_DENIED/�
         '/r:System.Net.Http.dll',
         path.join(ROOT_DIR, 'installer', 'common', 'MiniJson.cs'),
         path.join(ROOT_DIR, 'installer', 'common', 'CdpClient.cs'),
+        path.join(ROOT_DIR, 'installer', 'common', 'WindowsShortcut.cs'),
         probeCs,
       ],
       { stdio: 'pipe' }

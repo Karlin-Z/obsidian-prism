@@ -278,7 +278,7 @@
         const parsedObj = p.parsedUri || p.resource;
         const objPath = parsedObj && typeof parsedObj === 'object' ? (parsedObj.fsPath || parsedObj.path || '') : '';
         if (typeof objPath === 'string' && (objPath.startsWith('file://') || /[\\/]/.test(objPath))) return objPath;
-        if (Array.isArray(p.artifactUris) && typeof p.artifactUris[0] === 'string') return p.artifactUris[0];
+        if (Array.isArray(p.artifactUris) && p.artifactUris.length === 1 && typeof p.artifactUris[0] === 'string') return p.artifactUris[0];
         if (isPathLike(p.title)) return p.title;
       }
     } catch (_) {}

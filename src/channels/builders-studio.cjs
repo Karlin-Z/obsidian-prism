@@ -371,7 +371,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         document.documentElement?.removeAttribute?.('data-ag-prism-periodic-picker');
         document.documentElement?.removeAttribute?.('data-ag-pp-open');
         document.documentElement?.removeAttribute?.('data-ag-pp-holding');
-        document.querySelectorAll?.(includeStub ? '#ag-prism-periodic-stub-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap' : '#ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap').forEach((n) => n.remove());
+        document.querySelectorAll?.(includeStub ? '#ag-prism-periodic-stub-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap' : '#ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring').forEach((n) => n.remove());
         for (const k of '${PERIODIC_PICKER_ALL_GLOBALS_STR}'.split(',')) {
           try { delete window[k]; } catch {}
           try { delete globalThis[k]; } catch {}

@@ -282,10 +282,15 @@ test('R2 Task 2: Ch8 periodicPicker <4KB stub prewarms/intercepts, upgrades via 
 
 test('R2 Task 3: compile cache hook, sharded .bundle-cache/ + legacy cleanup, fast stat hit (<15ms), and 1-byte same-mtime tamper fallback', async () => {
   const bootSrc = fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'boot.mjs'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'main.mjs'), 'utf8');
   const guardSrc = fs.readFileSync(path.join(ROOT, 'src', 'daemon', 'compile-cache-guard.mjs'), 'utf8');
   const sidecarJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'sidecar.json'), 'utf8'));
-  assert.deepEqual(sidecarJson.args, ['boot.mjs'], 'sidecar.json must launch boot.mjs');
+  assert.deepEqual(sidecarJson.args, ['../daemon/main.mjs'], 'sidecar.json must pass ../daemon/main.mjs so legacy Watchers also yield');
   assert.ok(bootSrc.includes('tryEnableEarlyDaemonCompileCache'), 'sidecars/daemon/boot.mjs must invoke early compile cache');
+  assert.ok(
+    mainSrc.indexOf('tryEnableEarlyDaemonCompileCache') < mainSrc.indexOf("import('./daemon-runtime.mjs')"),
+    'sidecars/daemon/main.mjs must enable early compile cache before dynamically importing ./daemon-runtime.mjs'
+  );
   assert.ok(guardSrc.includes('module.enableCompileCache'), 'compile-cache-guard.mjs must enable Node 24 compile cache');
   assert.ok(guardSrc.includes('compile-cache'), 'Compile cache must live under sidecar_data/obsidian-prism/compile-cache');
 

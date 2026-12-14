@@ -399,15 +399,16 @@ function createTestEnv(initialTime = 1000) {
   };
 }
 
-test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4843 exact + 469 patterns, zero private terms, compact JSON, and safe regexes', () => {
+test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4891 exact + 472 patterns, zero private terms, compact JSON, and safe regexes', () => {
   const dictPath = path.join(ROOT, 'vendor', 'host-i18n', 'zh-CN.json');
   const raw = fs.readFileSync(dictPath, 'utf8');
   assert.equal(raw.includes('\n  '), false, 'zh-CN.json must be compact JSON without pretty-print indentation');
 
   const dict = JSON.parse(raw);
   const exactKeys = Object.keys(dict.exact || {});
-  assert.equal(exactKeys.length, 4843);
-  assert.equal((dict.patterns || []).length, 469);
+  assert.equal(exactKeys.length, 4891);
+  assert.equal((dict.patterns || []).length, 472);
+  assert.equal(dict.exact.Auto, undefined, 'Effort tier "Auto" must stay excluded from host-i18n exact dictionary');
   assert.equal(dict.exact.Uninstall, '卸载');
   assert.equal(dict.exact['You said'], '你说');
   assert.equal(dict.exact['Unlock the power of agent swarms.'], '解锁智能体 Swarm 协作的强大能力。');
@@ -468,6 +469,15 @@ test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4843 exact + 469 patte
   const ptDict240 = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'pt-BR.json'), 'utf8'));
   assert.equal(viDict240.exact['Scroll to Top'], 'Cuộn lên đầu');
   assert.equal(ptDict240.exact['Scroll to Top'], 'Rolar para o topo');
+  // PR #420 selective 4-locale host UI alignment
+  assert.equal(eng.translate('Network secrets'), '网络密钥');
+  assert.equal(eng.translate('Environment variables'), '环境变量');
+  assert.equal(eng.translate('Search Settings'), '搜索设置');
+  assert.equal(eng.translate("What's up next, Ada?"), '接下来做什么，Ada？');
+  assert.equal(eng.translate('Upgrade to AI Ultra'), '升级至 AI Ultra');
+  assert.equal(trEng238.translate('Network secrets'), 'Ağ gizli anahtarları');
+  assert.equal(viDict240.exact['Network secrets'], 'Bí mật mạng');
+  assert.equal(ptDict240.exact['Search Settings'], 'Pesquisar configurações');
 
   const privRe = /ema-persona|emoji_emma|C:\\Users\\Administrator|\/Users\/|\/home\/|\.hermes|obsidian-prism/i;
   for (const k of exactKeys) {

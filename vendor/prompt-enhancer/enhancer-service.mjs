@@ -440,7 +440,7 @@ export class PromptEnhancerService {
         ).trim().slice(0, 480)
       : '';
     const hasRecentContext = Boolean(turns.length || cleanChangedFiles);
-    const preset = normalizePresetId(payload?.preset);
+    const preset = normalizePresetId(payload?.preset ?? r.cfg.defaultPreset, DEFAULT_PRESET_ID);
     const presetSpec = getPresetSpec(preset);
     const taskType = classifyEnhancementTask(original);
     const systemPrompt = buildEnhancementSystemPrompt(preset, {

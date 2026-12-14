@@ -13,9 +13,12 @@
   const AUTO_DATA_EXTS = new Set(['json', 'jsonc', 'yaml', 'yml']);
   const ARTIFACT_OPT_IN_EXTS = new Set(['svg', 'json', 'jsonc', 'yaml', 'yml', 'png', 'jpg', 'jpeg', 'webp', 'gif']);
   const AUX_NON_FILE_SEL = '[data-testid="conversation-view"],[data-testid="subagent-tab-conversation"],[data-testid="side-question-panel"],[data-testid="autoscroll-viewport"],[data-testid="agent-response"],[data-testid="user-message"],[data-testid="overview-panel"],[data-testid="overview-panel-host"],aside,.agy-home,.ag-omni-menu,.xterm';
+  const ARTIFACT_SHELL_SEL = '[data-testid="artifact-view"], [data-testid="commentable-content"]';
+  const AUX_SUB_REF_IGNORE_SEL =
+    'a, button, .ag-omni-pill, .inline-pill, [data-testid="entity-pill"], [data-testid="artifact-card"], [data-testid="bubble-artifact-card"], [data-testid="artifact-row"], [data-testid="user-message-document-chip"], [data-testid="commentable-content"], .markdown-body';
   const ALLOWED_AUX_TAB_TYPES = new Set(['fileView', 'artifactView', 'virtualFileView']);
 
-  function isAllowedAuxFiberTab(startEl) {
+  function readAuxFiberTabType(startEl) {
     let cur = startEl;
     for (let depth = 0; cur && depth < 6; cur = cur.parentElement, depth++) {
       let fk = '';
@@ -30,10 +33,15 @@
       for (let hops = 0; fib && hops < 16; fib = fib.return, hops++) {
         const mp = fib.memoizedProps;
         const tabType = mp?.tab?.content?.type || mp?.content?.type;
-        if (typeof tabType === 'string' && tabType) return ALLOWED_AUX_TAB_TYPES.has(tabType);
+        if (typeof tabType === 'string' && tabType) return tabType;
       }
     }
-    return true;
+    return '';
+  }
+
+  function isAllowedAuxFiberTab(startEl) {
+    const tabType = readAuxFiberTabType(startEl);
+    return !tabType || ALLOWED_AUX_TAB_TYPES.has(tabType);
   }
 
   function createOmniAuxOverlay(ctx) {
@@ -69,9 +77,13 @@
         const fromParent = readFiberFileHint(viewEl.parentElement, 20);
         if (fromParent) return fromParent;
       }
-      const subNode = viewEl.querySelector?.('[data-file-uri]:not(a):not(.ag-omni-pill):not(.inline-pill), [data-uri]:not(a):not(.ag-omni-pill):not(.inline-pill)');
-      const subAttr = firstAttr(subNode, ['data-file-uri', 'data-uri']);
-      if (subAttr) return subAttr;
+      const subNodes = viewEl.querySelectorAll?.('[data-file-uri], [data-uri]') || [];
+      for (let i = 0; i < subNodes.length; i++) {
+        const node = subNodes[i];
+        if (!node || findClosest(node, AUX_SUB_REF_IGNORE_SEL)) continue;
+        const subAttr = firstAttr(node, ['data-file-uri', 'data-uri']);
+        if (subAttr) return subAttr;
+      }
       return '';
     }
 
@@ -147,7 +159,9 @@
     }
 
     function isArtifactShell(shell) {
-      return Boolean(findClosest(shell, '[data-testid="artifact-view"]') || shell?.querySelector?.('[data-testid="artifact-view"]'));
+      if (!shell) return false;
+      if (findClosest(shell, ARTIFACT_SHELL_SEL) || shell.querySelector?.(ARTIFACT_SHELL_SEL)) return true;
+      return readAuxFiberTabType(shell) === 'artifactView';
     }
 
     function isAutoPreviewFilePath(filePath, isArt) {
@@ -230,16 +244,16 @@
       }
     }
 
-    function measureFloatingComposerOverlay(hostRect) {
-      if (!D || !hostRect || !(hostRect.width > 0) || !(hostRect.height > 0)) return { inset: 0, cutoutRect: null };
+    function readFloatingComposerRect() {
+      if (!D) return null;
       const host = D.querySelector?.('[data-testid="aux-pane-floating-composer-host"]');
-      if (!host) return { inset: 0, cutoutRect: null };
+      if (!host) return null;
       const presence = host.querySelector?.('[data-testid="aux-pane-floating-composer-presence"]');
-      if (presence && presence.getAttribute?.('data-visible') === 'false') return { inset: 0, cutoutRect: null };
-      const nodes = [];
+      if (presence && presence.getAttribute?.('data-visible') === 'false') return null;
+      const nodes = new Set();
       const base = (presence && presence.firstElementChild) || host.firstElementChild || host;
-      if (base) nodes.push(base);
-      host.querySelectorAll?.('[role="listbox"], [role="menu"]')?.forEach?.((el) => nodes.push(el));
+      if (base) nodes.add(base);
+      host.querySelectorAll?.('[role="listbox"], [role="menu"]')?.forEach?.((el) => { if (el) nodes.add(el); });
       let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
       for (const el of nodes) {
         const r = el?.getBoundingClientRect?.();
@@ -249,18 +263,21 @@
         if (r.right > maxR) maxR = r.right;
         if (r.bottom > maxB) maxB = r.bottom;
       }
-      if (!Number.isFinite(minL) || maxR <= minL || maxB <= minT) return { inset: 0, cutoutRect: null };
-      const cr = { left: minL, top: minT, right: maxR, bottom: maxB, width: maxR - minL, height: maxB - minT };
-      const overlapX = Math.min(hostRect.right, cr.right) - Math.max(hostRect.left, cr.left);
-      const overlapY = Math.min(hostRect.bottom, cr.bottom) - Math.max(hostRect.top, cr.top);
-      if (overlapX <= 0 || overlapY <= 0) return { inset: 0, cutoutRect: null };
-      const inset = Math.max(0, Math.round(hostRect.bottom - cr.top));
-      return { inset, cutoutRect: cr };
+      if (!Number.isFinite(minL) || maxR <= minL || maxB <= minT) return null;
+      return { left: minL, top: minT, right: maxR, bottom: maxB, width: maxR - minL, height: maxB - minT };
     }
 
-    function syncFloatingComposerInset(rec, hostRect) {
+    function computeFloatingComposerInset(hostRect, cr) {
+      if (!cr || !hostRect || !(hostRect.width > 0) || !(hostRect.height > 0)) return 0;
+      const overlapX = Math.min(hostRect.right, cr.right) - Math.max(hostRect.left, cr.left);
+      const overlapY = Math.min(hostRect.bottom, cr.bottom) - Math.max(hostRect.top, cr.top);
+      if (overlapX <= 0 || overlapY <= 0) return 0;
+      return Math.max(0, Math.round(hostRect.bottom - cr.top));
+    }
+
+    function applyFloatingComposerInset(rec, hostRect, cr) {
       if (!rec) return;
-      const { inset } = measureFloatingComposerOverlay(hostRect);
+      const inset = computeFloatingComposerInset(hostRect, cr);
       if (rec.floatingComposerInset !== inset) {
         rec.floatingComposerInset = inset;
         if (rec.iframe?.contentWindow && rec.activeMode === 'workbench') {
@@ -274,10 +291,27 @@
       if (!mountedAuxSwitches.size) return;
       const list = Array.from(mountedAuxSwitches);
       const rects = new Array(list.length);
+      const scopedParents = new Array(list.length);
+      const portalRects = new Map();
+      let hasVisible = false;
+      // Read phase FIRST: host rects, unique scoped portal rects, and floating composer bounds before ANY style write
       for (let i = 0; i < list.length; i++) {
         const h = list[i].hostEl;
-        rects[i] = h && h.isConnected && typeof h.getBoundingClientRect === 'function' ? h.getBoundingClientRect() : null;
+        const r = h && h.isConnected && typeof h.getBoundingClientRect === 'function' ? h.getBoundingClientRect() : null;
+        rects[i] = r;
+        if (r && r.width > 0 && r.height > 0) {
+          hasVisible = true;
+          const layer = list[i].layer;
+          const parentEl = layer?.parentElement;
+          const isScoped = parentEl?.getAttribute?.('data-ag-prism-aux-portal') === '1';
+          scopedParents[i] = isScoped ? parentEl : null;
+          if (isScoped && !portalRects.has(parentEl)) {
+            portalRects.set(parentEl, typeof parentEl.getBoundingClientRect === 'function' ? parentEl.getBoundingClientRect() : null);
+          }
+        }
       }
+      const composerCutoutRect = hasVisible ? readFloatingComposerRect() : null;
+      // Write phase SECOND: apply all layer styles cleanly with zero interleaved reads
       for (let i = 0; i < list.length; i++) {
         const rec = list[i];
         const layer = rec.layer;
@@ -286,16 +320,15 @@
         if (!r || !(r.width > 0) || !(r.height > 0)) {
           layer.style.display = 'none';
         } else {
-          const parentEl = layer.parentElement;
-          const isScoped = parentEl?.getAttribute?.('data-ag-prism-aux-portal') === '1';
-          const pr = isScoped && typeof parentEl.getBoundingClientRect === 'function' ? parentEl.getBoundingClientRect() : null;
-          layer.style.position = isScoped ? 'absolute' : 'fixed';
+          const scopedParent = scopedParents[i];
+          const pr = scopedParent ? portalRects.get(scopedParent) : null;
+          layer.style.position = scopedParent ? 'absolute' : 'fixed';
           layer.style.display = 'flex';
           layer.style.left = `${Math.round(r.left - (pr ? pr.left : 0))}px`;
           layer.style.top = `${Math.round(r.top - (pr ? pr.top : 0))}px`;
           layer.style.width = `${Math.round(r.width)}px`;
           layer.style.height = `${Math.round(r.height)}px`;
-          syncFloatingComposerInset(rec, r);
+          applyFloatingComposerInset(rec, r, composerCutoutRect);
         }
       }
     }
@@ -465,13 +498,14 @@
         const curRaw = extractAuxFileRef(rec.hostEl) || extractAuxFileRef(rec.viewEl);
         if (!curRaw) { if (!hostUnsupported) unmountSingleAuxSwitch(rec); continue; }
         const curPath = parseFileUriToPath(curRaw).filePath;
-        if (curPath && curPath !== rec.filePath) {
-          const nextExt = getFileExt(curPath);
-          const isArt = isArtifactShell(rec.hostEl);
+        const isArt = isArtifactShell(rec.hostEl);
+        if ((curPath && curPath !== rec.filePath) || isArt !== rec.isArtifact) {
+          const nextPath = curPath || rec.filePath;
+          const nextExt = getFileExt(nextPath);
           const keepUnsupported = Boolean(nextExt && AUX_SWITCHABLE_EXTS.has(nextExt) && hostUnsupported);
-          const keepDual = Boolean(nextExt && isDualSwitchFilePath(curPath, isArt) && isAutoPreviewAuxShell(rec.hostEl));
+          const keepDual = Boolean(nextExt && isDualSwitchFilePath(nextPath, isArt) && isAutoPreviewAuxShell(rec.hostEl));
           if (keepUnsupported || keepDual) {
-            rec.filePath = curPath;
+            rec.filePath = nextPath;
             rec.isArtifact = isArt;
             rec.userToggled = false;
             rec.sizeBlocked = false;

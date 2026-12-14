@@ -579,10 +579,14 @@ test('v107 A2-8: single-pass PrismDaemon.rebuildBundle cold hit parses .bundle-c
       }
       return origJsonParse.call(this, text, ...rest);
     };
+    const origDateNow = Date.now;
+    const frozenNow = origDateNow();
+    Date.now = () => frozenNow;
     let hitInjectExpr;
     try {
       hitInjectExpr = dHit.rebuildBundle();
     } finally {
+      Date.now = origDateNow;
       fs.readFileSync = origReadFileSync;
       JSON.parse = origJsonParse;
     }

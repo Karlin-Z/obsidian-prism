@@ -1424,6 +1424,114 @@ test('Ch23 P1 DOM extraction: aBuf merges consecutive assistant bubbles, cross-v
   rt.destroy();
 });
 
+test('Ch23 Batch 1: defaultPreset persistence, client savePreset/get-config refresh, enhance fallback & Dock prefs RPC validation', async (t) => {
+  const http = await import('node:http');
+  const { createLlmProfilesService } = await import('../src/daemon/llm-profiles-service.mjs');
+  const { handleDockActions } = await import('../src/daemon/prism-dock-actions.mjs');
+  const { PromptEnhancerService } = await import('../vendor/prompt-enhancer/enhancer-service.mjs');
+
+  let capturedSystemPrompt = '';
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const body = JSON.parse(raw || '{}');
+      capturedSystemPrompt = String(body?.messages?.find((m) => m.role === 'system')?.content || '');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Inspect auth middleware and verify token check.' } }] }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-pe-prefs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const llm = createLlmProfilesService({ configDir: dir, legacyConfigDir: dir });
+  llm.saveProfile({
+    id: 'p-1', name: 'Local', protocol: 'openai-compat',
+    baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'sk-test-key-1234',
+    defaultModel: 'gpt-4o-mini', useProxy: false, enabled: true,
+  });
+  llm.saveBindings({ promptEnhancer: { enabled: true, profileId: 'p-1', modelOverride: '' } });
+
+  const svc = new PromptEnhancerService({ configDir: dir, llmProfilesService: llm });
+  t.after(() => svc.dispose());
+
+  const env = { baseDir: dir, configDir: dir, readConfig: () => ({}), markConfig: () => {}, refresh: async () => true, ctx: { promptEnhancerService: svc } };
+  const get1 = await handleDockActions('prompt-enhancer-prefs-get', {}, env);
+  assert.equal(get1.ok, true);
+  assert.equal(get1.defaultPreset, 'concise');
+  assert.equal(get1.includeRecentContext, true);
+  assert.equal(get1.recentContextCount, 3);
+
+  for (const bad of [
+    { defaultPreset: 'invalid' },
+    { defaultPreset: 123 },
+    { includeRecentContext: 'true' },
+    { recentContextCount: '3' },
+    { recentContextCount: NaN },
+  ]) {
+    const rej = await handleDockActions('prompt-enhancer-prefs-save', bad, env);
+    assert.equal(rej.ok, false);
+    assert.equal(rej.code, 'invalid_config');
+  }
+
+  const saved = await handleDockActions('prompt-enhancer-prefs-save', {
+    defaultPreset: 'debug',
+    includeRecentContext: false,
+    recentContextCount: 99,
+  }, env);
+  assert.equal(saved.ok, true);
+  assert.equal(saved.defaultPreset, 'debug');
+  assert.equal(saved.includeRecentContext, false);
+  assert.equal(saved.recentContextCount, 5);
+  assert.equal(saved.config.defaultPreset, 'debug');
+
+  const enhRes = await svc.enhance({ prompt: 'fix auth token bug', stream: false });
+  assert.equal(enhRes.ok, true);
+  assert.equal(enhRes.preset, 'debug');
+  assert.match(capturedSystemPrompt, /Preset \(debug\)/);
+
+  const { win, doc } = createMockDom({ initialText: 'hello', language: 'en' });
+  const lsMap = new Map();
+  win.localStorage = { getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null), setItem: (k, v) => { lsMap.set(k, String(v)); } };
+  const calls = [];
+  win.__agPrismPromptEnhancerCall = (jsonStr) => {
+    const req = JSON.parse(jsonStr);
+    calls.push(req);
+    queueMicrotask(() => {
+      if (req.action === 'get-config') {
+        win.__agPrismPromptEnhancerResolve(req.id, {
+          ok: true,
+          enabled: true,
+          config: { lang: 'en', defaultPreset: 'elaborate', includeRecentContext: false, recentContextCount: 4 },
+        });
+      } else if (req.action === 'save-config') {
+        win.__agPrismPromptEnhancerResolve(req.id, { ok: true });
+      }
+    });
+  };
+  const rt = peClient.createRuntime({ win, doc, config: { enabled: true, lang: 'en', defaultPreset: 'architecture' } });
+  assert.equal(rt.getDebugState().pePreset, 'architecture');
+  assert.equal(win.localStorage.getItem('agPrism.promptEnhancer.preset.v1'), 'architecture');
+  await rt.refresh();
+  assert.equal(rt.getDebugState().pePreset, 'elaborate');
+  assert.equal(rt.getDebugState().includeRecentContext, false);
+  assert.equal(win.localStorage.getItem('agPrism.promptEnhancer.preset.v1'), 'elaborate');
+
+  const suiteHost = doc.querySelector('[data-testid="prism-prompt-enhancer-suite"]');
+  const mountRoot = suiteHost?.shadowRoot || suiteHost || doc;
+  const btn = mountRoot.querySelector('[data-testid="prism-prompt-enhancer-btn"]');
+  mountRoot.dispatchEvent({ type: 'contextmenu', target: btn, preventDefault() {}, stopPropagation() {} });
+  const debugOpt = [...mountRoot.querySelectorAll('button')].find((b) => b.getAttribute('data-pe-act') === 'preset' && b.getAttribute('data-pe-arg') === 'debug');
+  assert.ok(debugOpt, 'preset menu must render debug option');
+  mountRoot.dispatchEvent({ type: 'click', target: debugOpt, preventDefault() {}, stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(rt.getDebugState().pePreset, 'debug');
+  assert.ok(calls.some((c) => c.action === 'save-config' && c.payload?.defaultPreset === 'debug'));
+  rt.destroy();
+});
+
 test('Wave 4-B: positionSuite batches all layout reads BEFORE any DOM/style writes (including when un-hiding)', () => {
   const { win, doc } = createMockDom({ language: 'en' });
   const suite = pePanel.createSuite({ doc, win, onAction() {} });

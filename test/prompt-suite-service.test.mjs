@@ -162,6 +162,7 @@ test('enhancer defaults: includeRecentContext=true & recentContextCount=3 with e
     model: '',
     includeRecentContext: true,
     recentContextCount: 3,
+    defaultPreset: 'concise',
   });
   assert.deepEqual(sanitizePromptEnhancerConfig({}), {
     version: 1,
@@ -169,6 +170,7 @@ test('enhancer defaults: includeRecentContext=true & recentContextCount=3 with e
     model: '',
     includeRecentContext: true,
     recentContextCount: 3,
+    defaultPreset: 'concise',
   });
   assert.deepEqual(sanitizePromptEnhancerConfig({ includeRecentContext: false }), {
     version: 1,
@@ -176,6 +178,7 @@ test('enhancer defaults: includeRecentContext=true & recentContextCount=3 with e
     model: '',
     includeRecentContext: false,
     recentContextCount: 3,
+    defaultPreset: 'concise',
   });
 
   const capturedUserMsgs = [];

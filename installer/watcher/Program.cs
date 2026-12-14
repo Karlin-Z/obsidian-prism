@@ -469,7 +469,7 @@ namespace AgyClaudeStyle.Watcher
                 PluginManifest manifest = PluginManifest.Load(_baseDir);
                 Log(InstallerI18n.TrFormat("[*] Obsidian Prism (obsidian-prism) 守护模式启动 (PID {0})，每 2 秒检查一次窗口", "[*] Obsidian Prism (obsidian-prism) watcher started (PID {0}), polling windows every 2s", selfPid));
 
-                // 懒加载兜底脚本：仅在确认原生 Daemon 离线、需由 Watcher 接管时才读取拼接，避免热备态无谓 I/O 与内存占用
+                // 懒加载兜底脚本：仅在确认原生 Daemon 离线、需由 Watcher 接管时才读取拼接
                 string currentExpr = "";
                 string currentOmniExpr = "";
                 string currentThoughtExpr = "";
@@ -1058,7 +1058,7 @@ namespace AgyClaudeStyle.Watcher
                                         lastDaemonBootTick = nowTick;
                                         if (CdpHelper.EnsureNativeDaemonRunning(_pluginDir, overridePort, null, Log))
                                         {
-                                            // 给足 1.5s 避让窗口等待原生 Daemon 写锁并接管，防止未压缩 codeHash 抢注引发二次全量重注
+                                            // 给足 1.5s 避让窗口等待原生 
                                             for (int waitIdx = 0; waitIdx < 10 && !exitEvent.IsSet; waitIdx++)
                                             {
                                                 if (CdpHelper.IsNativeDaemonAlive(_pluginDir)) break;
@@ -1205,7 +1205,7 @@ namespace AgyClaudeStyle.Watcher
                                     BareHostProcessInfo bare = CdpHelper.FindBareAntigravityMainProcess();
                                     if (bare != null)
                                     {
-                                        // 发现裸启主进程时立即复检并自愈补齐快捷方式参数（无需干等 45 秒周期）
+                                        // 发现裸启主进程时立即复检并自愈补齐快捷方式
                                         lastShortcutCheckTick = Environment.TickCount & int.MaxValue;
                                         CdpHelper.EnsureAntigravityShortcutsOptIn(
                                             _baseDir,
@@ -1253,7 +1253,7 @@ namespace AgyClaudeStyle.Watcher
                                         livePort.Value
                                     ));
                                     lastPort = livePort.Value;
-                                    // 端口切换或重连后立即复检快捷方式（应对更新覆盖 .lnk）
+                                    // 端口切换或重连后立即复检快捷方式（应对更新覆盖 .
                                     lastShortcutCheckTick = Environment.TickCount & int.MaxValue;
                                     CdpHelper.EnsureAntigravityShortcutsOptIn(_baseDir, defaultWatcherDir, shortcutStateDir, Log);
                                 }
@@ -1525,7 +1525,9 @@ namespace AgyClaudeStyle.Watcher
         }
         private static bool ShouldSuppressNativeDaemonRespawn()
         {
-            return Volatile.Read(ref _manualArchiveInFlight) == 1 || HasPendingArchiveTask() || HasActiveArchiveLockOrRecentRestore();
+            bool hasSc = false;
+            try { hasSc = !string.IsNullOrEmpty(_pluginDir) && File.Exists(Path.Combine(_pluginDir, "sidecars", "daemon", "sidecar.json")); } catch { }
+            return hasSc || Volatile.Read(ref _manualArchiveInFlight) == 1 || HasPendingArchiveTask() || HasActiveArchiveLockOrRecentRestore();
         }
 
         private static bool TryRunConversationArchiveScript(string argSuffix, int timeoutMs, ManualResetEventSlim exitEvent, out int exitCode, out bool timedOut, out string errMsg)

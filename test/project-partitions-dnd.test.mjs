@@ -428,6 +428,7 @@ test('S1 direct pointer DnD: >5px threshold, project assign/remove, partition & 
   doc.dispatchEvent({ type: 'pointerdown', button: 0, target: nativeHdr, clientX: 50, clientY: 260 });
   setHitTarget(sB.sec);
   win.dispatchEvent({ type: 'pointermove', target: sB.sec, clientX: 50, clientY: 170 });
+  flushRaf();
   const ghost = doc.querySelector('.ag-pp-drag-ghost');
   assert.ok(ghost, 'ghost pill must appear after >5px drag');
   assert.equal(ghost.getAttribute('data-ag-cs-prism-box'), '1');
@@ -442,7 +443,8 @@ test('S1 direct pointer DnD: >5px threshold, project assign/remove, partition & 
   doc.dispatchEvent({ type: 'pointerdown', button: 0, target: p1Row, clientX: 40, clientY: 75 });
   setHitTarget(nativeRow);
   win.dispatchEvent({ type: 'pointermove', target: nativeRow, clientX: 40, clientY: 385 });
-  // Near bottom edge (385 > 400 - 40) triggers edge auto-scroll rAF
+  // Near bottom edge (385 > 400 - 40): 1st rAF flushes pointermove & schedules scroll rAF, 2nd rAF advances scrollTop
+  flushRaf();
   flushRaf();
   assert.ok(listEl.scrollTop > 0, 'edge auto-scroll should advance scrollTop near bottom edge');
   win.dispatchEvent({ type: 'pointerup' });
@@ -452,11 +454,12 @@ test('S1 direct pointer DnD: >5px threshold, project assign/remove, partition & 
   doc.dispatchEvent({ type: 'pointerdown', button: 0, target: sA.head, clientX: 40, clientY: 50 });
   setHitTarget(sB.sec);
   win.dispatchEvent({ type: 'pointermove', target: sB.sec, clientX: 40, clientY: 205 });
+  flushRaf();
   assert.ok(doc.querySelector('.ag-pp-drop-line'), '2px drop line must render');
   win.dispatchEvent({ type: 'pointerup' });
   assert.deepEqual(log.pop(), ['part', 'part-a', 'part-b', false]);
 
-  // 5) Drag project p2 onto upper half of p1 -> reorder project
+  // 5) Drag project p2 onto upper half of p1 -> reorder project (without intermediate flushRaf)
   const p2Row = sA.sec.querySelector('[data-project-id="p2"]');
   doc.dispatchEvent({ type: 'pointerdown', button: 0, target: p2Row, clientX: 40, clientY: 100 });
   setHitTarget(p1Row);
@@ -468,6 +471,7 @@ test('S1 direct pointer DnD: >5px threshold, project assign/remove, partition & 
   doc.dispatchEvent({ type: 'pointerdown', button: 0, target: sA.head, clientX: 40, clientY: 50 });
   setHitTarget(sB.sec);
   win.dispatchEvent({ type: 'pointermove', target: sB.sec, clientX: 40, clientY: 155 });
+  flushRaf();
   assert.ok(doc.querySelector('.ag-pp-drag-ghost'));
   doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
   assert.equal(doc.querySelector('.ag-pp-drag-ghost'), null);
@@ -684,5 +688,167 @@ test('Wave 4-B: vRootRo caches measured height for 0-offsetHeight syncVirtualCan
     assert.equal(canvas.style['--ag-pp-shift-y'], '128px');
   } finally {
     dnd.e();
+  }
+});
+
+test('Antigravity 2.40.0 sticky main-section-header (no translateY): mounts before-canvas as peer section without virtual shift or collapse-hiding', () => {
+  const { doc, win } = createMiniDom();
+  const listEl = doc.createElement('div');
+  listEl.setAttribute('data-testid', 'conversation-list-sidebar');
+  const canvas = doc.createElement('div');
+  canvas.className = 'w-full relative';
+  canvas.style.setProperty = function (k, v) { this[k] = String(v); };
+  canvas.style.removeProperty = function (k) { delete this[k]; };
+
+  const stickyHdrWrap = doc.createElement('div');
+  stickyHdrWrap.setAttribute('data-sidebar-section-drop-id', 'main-section-header');
+  stickyHdrWrap.setAttribute('style', 'position: sticky; top: 0px; z-index: 10; width: 100%;');
+  const stickyHdr = doc.createElement('div');
+  stickyHdr.setAttribute('data-testid', 'section-header');
+  stickyHdr.setAttribute('data-section-id', 'main-section-header');
+  stickyHdr.setAttribute('data-title', 'Projects');
+  stickyHdr.setAttribute('data-collapsed', 'true');
+  const h2 = doc.createElement('h2');
+  const toggleBtn = doc.createElement('button');
+  toggleBtn.setAttribute('aria-expanded', 'false');
+  const titleSpan = doc.createElement('span');
+  titleSpan.className = 'truncate';
+  titleSpan.textContent = 'Projects';
+  toggleBtn.appendChild(titleSpan);
+  h2.appendChild(toggleBtn);
+  stickyHdr.appendChild(h2);
+  stickyHdrWrap.appendChild(stickyHdr);
+
+  const projRow = doc.createElement('div');
+  projRow.setAttribute('data-sidebar-section-drop-id', 'proj-1');
+  projRow.setAttribute('style', 'position: absolute; top: 0px; transform: translateY(26px);');
+  canvas.appendChild(stickyHdrWrap);
+  canvas.appendChild(projRow);
+  listEl.appendChild(canvas);
+  doc.body.appendChild(listEl);
+
+  const ctl = partitionsFactory.createProjectPartitionsController({
+    win, doc, dnd: dndMod, getLang: () => 'zh-CN',
+    hostStore: { getState: () => ({ conversations: { summaries: {} } }), subscribe: () => () => {} },
+    hostServices: {
+      core: {
+        projectManagementService: {
+          projectsStateProvider: {
+            getState: () => [
+              { id: 'proj-a', name: 'Alpha', path: '/a', projectResources: { resources: [] } },
+              { id: 'proj-b', name: 'Beta', path: '/b', projectResources: { resources: [] } },
+              { id: 'proj-c', name: 'Gamma', path: '/c', projectResources: { resources: [] } },
+            ],
+          },
+        },
+      },
+    },
+    initialState: {
+      version: 1,
+      partitions: [{ id: 'part-1', name: 'Auto', collapsed: false }],
+      projectToPartition: { 'proj-a': 'part-1' },
+      expandedProjects: {},
+    },
+    hasPersistedState: true,
+  });
+
+  const rootEl = doc.querySelector('.ag-prism-partitions-root');
+  assert.ok(rootEl, 'partitions root must mount');
+  assert.equal(rootEl.getAttribute('data-ag-part-anchor'), 'before-canvas');
+  assert.equal(rootEl.parentNode, listEl, 'must mount in normal flow before virtualized canvas');
+  assert.equal(rootEl.nextSibling, canvas);
+  assert.equal(rootEl.hidden, false, 'collapsing native Projects must NOT hide peer custom partitions');
+  assert.equal(canvas.getAttribute('data-ag-pp-virtual-host'), null, 'must NOT apply virtual canvas margin-top shift');
+  assert.equal(projRow.getAttribute('data-ag-pp-shift-item'), null, 'must NOT shift virtual rows');
+
+  // Peer header parity on native Projects header
+  assert.equal(stickyHdr.getAttribute('data-ag-pp-peer-header'), '1');
+  assert.ok(toggleBtn.querySelector('.ag-pp-nat-icon'), 'native Projects header must receive peer icon');
+  assert.equal(toggleBtn.querySelector('.ag-pp-nat-count')?.textContent, '2', 'ungrouped count must equal total(3) - assigned(1)');
+  assert.ok(rootEl.querySelector('.ag-prism-part-sec-icon'), 'custom partition header must render icon');
+  assert.equal(rootEl.querySelector('.ag-prism-part-sec-count')?.textContent, '1', 'custom partition count must render 1');
+
+  // Cleanup on destroy removes peer header markers & injected badges
+  ctl.destroy();
+  assert.equal(stickyHdr.getAttribute('data-ag-pp-peer-header'), null);
+  assert.equal(toggleBtn.querySelector('.ag-pp-nat-icon'), null);
+  assert.equal(toggleBtn.querySelector('.ag-pp-nat-count'), null);
+});
+
+test('P4: onPointerMove coalesces multiple events into 1 rAF with reads strictly before writes and sync fallback without rAF', () => {
+  const { win, doc, setHitTarget, flushRaf } = createMiniDom();
+  const trace = [];
+  const listEl = doc.createElement('div');
+  listEl.setAttribute('data-testid', 'conversation-list-sidebar');
+  const origListRect = listEl.getBoundingClientRect.bind(listEl);
+  listEl.getBoundingClientRect = () => { trace.push('read:list'); return { left: 0, top: 0, width: 260, height: 400, right: 260, bottom: 400 }; };
+  const rootEl = doc.createElement('div');
+  rootEl.className = 'ag-prism-partitions-root';
+  listEl.appendChild(rootEl);
+
+  const mkSec = (id, top) => {
+    const sec = doc.createElement('div');
+    sec.className = 'ag-prism-part-section';
+    sec.setAttribute('data-part-id', id);
+    sec.getBoundingClientRect = () => { trace.push('read:sec'); return { left: 0, top, width: 250, height: 100, right: 250, bottom: top + 100 }; };
+    const head = doc.createElement('div');
+    head.className = 'ag-prism-part-sec-head';
+    sec.appendChild(head);
+    rootEl.appendChild(sec);
+    return { sec, head };
+  };
+  const sA = mkSec('part-a', 20);
+  const sB = mkSec('part-b', 130);
+  doc.body.appendChild(listEl);
+
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    const sty = {};
+    el.style = new Proxy(sty, {
+      set(t, k, v) { trace.push('write:style:' + String(k)); t[k] = v; return true; },
+    });
+    return el;
+  };
+  const origBodyAppend = doc.body.appendChild.bind(doc.body);
+  doc.body.appendChild = (ch) => { trace.push('write:append:' + (ch.className || 'el')); return origBodyAppend(ch); };
+
+  const reordered = [];
+  const ctl = dndMod.createPartitionsDndController({
+    win, doc, getLang: () => 'en',
+    getState: () => ({ partitions: [{ id: 'part-a', name: 'A' }, { id: 'part-b', name: 'B' }] }),
+    onReorderPart: (a, b, bef) => reordered.push([a, b, bef]),
+  });
+
+  // 3 rapid pointermove calls before 1 rAF -> coalesced into 1 flush, and ALL reads precede ALL writes
+  setHitTarget(sB.sec);
+  doc.dispatchEvent({ type: 'pointerdown', button: 0, target: sA.head, clientX: 40, clientY: 30 });
+  win.dispatchEvent({ type: 'pointermove', target: sB.sec, clientX: 40, clientY: 140 });
+  win.dispatchEvent({ type: 'pointermove', target: sB.sec, clientX: 42, clientY: 150 });
+  win.dispatchEvent({ type: 'pointermove', target: sB.sec, clientX: 45, clientY: 210 });
+  assert.equal(trace.length, 0, 'Before rAF fires, pointermove must perform 0 DOM geometry reads or style writes');
+
+  flushRaf();
+  const firstWriteIdx = trace.findIndex((e) => e.startsWith('write:'));
+  const lastReadIdx = trace.map((e, i) => (e.startsWith('read:') ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+  assert.ok(firstWriteIdx > 0 && lastReadIdx >= 0, `Expected both reads and writes in flush trace: ${JSON.stringify(trace)}`);
+  assert.ok(lastReadIdx < firstWriteIdx, `Every read must precede every write (lastRead=${lastReadIdx}, firstWrite=${firstWriteIdx})`);
+  assert.equal(trace.filter((e) => e === 'read:sec').length, 1, '3 coalesced pointermoves must read hit target geometry only once');
+  win.dispatchEvent({ type: 'pointerup' });
+  assert.deepEqual(reordered, [['part-a', 'part-b', false]]);
+
+  // Sync fallback when win.requestAnimationFrame is absent
+  const savedRaf = win.requestAnimationFrame;
+  win.requestAnimationFrame = undefined;
+  try {
+    trace.length = 0;
+    doc.dispatchEvent({ type: 'pointerdown', button: 0, target: sA.head, clientX: 40, clientY: 30 });
+    win.dispatchEvent({ type: 'pointermove', target: sB.sec, clientX: 40, clientY: 140 });
+    assert.ok(trace.some((e) => e.startsWith('write:')), 'Without rAF, pointermove must fall back synchronously');
+    win.dispatchEvent({ type: 'pointerup' });
+    assert.deepEqual(reordered[1], ['part-a', 'part-b', true]);
+  } finally {
+    win.requestAnimationFrame = savedRaf;
+    ctl.destroy();
   }
 });

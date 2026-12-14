@@ -5,6 +5,85 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.1.0-beta.3] - 2026-12-14
+
+> **Obsidian Prism `v1.1.0-beta.3` (Preview)** delivers the **Wallpaper Studio Guided Setup & Search/Filter/Playback Overhaul (`WP-UX1/2`, `#391`, `#321`)**, **Prism Dock v3 Swiss Optical Controls & FLIP Thumb Flight (`W4`, `T2-E`, `#373`, `#402`)**, **Configurable Passive Quota Mode (`telemetryPassiveQuotaOnly`) & Cross-Platform Watcher Single-Sovereignty Lock (`#433`)**, **Zero-Degradation Bundle & 240–300Hz Performance Improvements**, **Quota Pool Normalization**, **Ch27 Inline Media Native-Card Deduplication & Lightbox Delegation**, **Community PRs (`PR #427`, `PR #428`, `PR #430`, `PR #420` 4-locale UI parity)**, and **Orchestrator Badge & Cut-Crystal Canvas Pooling Fixes (`#431`, `#432`)**.
+>
+> **Obsidian Prism `v1.1.0-beta.3`（预览版）**带来：**壁纸引导卡、槽位预览与库内搜索/分类/播控全面升级（`WP-UX1/2`、`#391`、`#321`）**、**Prism Dock v3 瑞士光学精密控件与 FLIP 滑块飞跃动画（`W4`、`T2-E`、`#373`、`#402`）**、**可选严格被动配额开关（`telemetryPassiveQuotaOnly`）与跨平台守护进程单主权互斥锁（`#433`）**、**零降级包体瘦身与 240–300Hz 性能提升**、**配额池归一化显示**、**Ch27 原生媒体卡去重与灯箱委托点击**、**社区 PR 集成（`PR #427`、`PR #428`、`PR #430` 与 `PR #420` 四语常规词条对齐）**，以及 **编排徽章与水晶面板 WebGL2 池化复用修复（`#431`、`#432`）**。
+>
+> *3D Periodic Table Console attribution: optional `periodic-keyboard-3d` DLC assets build upon [RMvdesi/prism-periodic-console](https://github.com/RMvdesi/prism-periodic-console) under GPL-3.0.*
+
+### Upgrade & Installation Notes / 升级与安装温馨提示
+
+- **Beta Upgrade Safety**: Upgrading from `v1.0.9` or `v1.1.0-beta.1/2` preserves `config.json`, `custom.css`, `wallpapers/`, `project-partitions.json`, `composer-drafts`, DLC packs, and telemetry ledgers losslessly. Modules still under active iteration (`Interaction & Workflow Suite`, `Context Guard`, and `Mascot`) carry **`Beta`** badges in Prism Dock.
+  - **Beta 升级保护**：从 `v1.0.9` 或 `v1.1.0-beta.1/2` 覆盖升级时，配置、样式、壁纸、分区、草稿、DLC 与遥测账本 100% 无损保留；三大持续打磨模块均已标识 **`Beta`**。
+- **Git Source / CLI**: Run `git pull --ff-only` (or **Prism Dock → System → Sync**) and restart Antigravity once, or deploy binary-free via `npm run install:plugin` (Node.js >= 22).
+  - **Git 源码 / CLI 安装**：执行 `git pull --ff-only`（或在 **Prism Dock → 系统 → 同步**）后重启一次 Antigravity，或使用 `npm run install:plugin` 免二进制部署（需 Node.js >= 22）。
+
+---
+
+### English Summary
+
+#### Wallpaper Studio Guided UX, Prism Dock v3 & Telemetry/Daemon Hardening
+- **Wallpaper Studio & Prism Dock v3 Overhaul (`WP-UX1/2`, `W4`, `T2-E`, `#391`, `#321`, `#373`, `#402`)**:
+  - Added guided Wallpaper onboarding cards, instant dark/light slot previews even before wallpaper activation (`#391`), blur/transition smoothness upgrades (`#321`), and built-in Wallpaper Library search, category filtering, and playback controls.
+  - Upgraded Prism Dock to v3 Swiss optical segmented tracks with FLIP thumb animations, `T2-E` refinements, conditional `#373` theme coexistence hints, and the "Archive & Safe Restart" action in the System tab (`#402`).
+- **Configurable Passive Quota Telemetry & Single-Sovereignty Watcher Lock (`#433`)**:
+  - Added `telemetryPassiveQuotaOnly` (default `false` across `schema.cjs`, `CdpClient.cs`, and `CdpClient.swift`) so `Ch13` telemetry runs in read-only local/in-memory `auto` monitoring by default and can be switched to strict passive quota mode anytime.
+  - Updated Windows C# and macOS Swift Watchers (`ShouldSuppressNativeDaemonRespawn()` / `shouldSuppressNativeDaemonRespawn(...)`) to yield when `sidecars/daemon/sidecar.json` is present (`#433`), preventing respawn races under managed AGY Dock hosting, and calibrated wording across `README.md`, `docs/README.zh-CN.md`, and `.github/ARCHITECTURE.md` (reflecting 29 channels and 11 UI languages).
+- **Zero-Degradation Bundle & 240–300Hz Performance Improvements**:
+  - Halved the `Ch7` L0 resident bundle by separating legacy UI code, expanded `Ch1`, `Ch13`, and `CdpClient.cs` headroom (extracting Windows shortcut codec into `installer/common/WindowsShortcut.cs`), and eliminated layout thrashing in DnD, Omni, and Dock alongside `Ch27` incremental turn sync for steady 240–300Hz responsiveness.
+- **Quota Pool Normalization**:
+  - Merged `3p` and `Claude` pools into a single `Claude / GPT` pill while keeping live `5h` and `weekly` quota updates synchronized.
+
+#### Ch27 Inline Media Polish, Community PRs & Regression Fixes
+- **Ch27 `codexFlow` Native Media Card Deduplication & Headroom Expansion**:
+  - Pre-scans non-collapsible `[data-testid="media-card-frame"] img` nodes (`nativeShown`, tracked in `turnCacheKey` via `img.length`) to suppress redundant `.ag-cf-inline-card` mounts while keeping 16px pill mini-thumbs and hover popovers intact; scoped `/static/artifacts/` `<img>` capture strictly to collapsible work/tool groups; delegated clicks on native media cards (excluding buttons/links/stickers) directly to the Prism frosted-glass lightbox; expanded Ch27 budget headroom to `> 7 KB`.
+- **Community PRs (`PR #427`, `PR #428`, `PR #430`, `PR #420`) & Bug Fixes (`#431`, `#432`, macOS Bundle Cache)**:
+  - Merged [PR #427](https://github.com/RMvdesi/obsidian-prism/pull/427) (`@Lookatm3ovo`): added `configMutEpoch` and `sync({ resetMutSeq: true })` so wallpaper reconnects after daemon restarts never drop fresh configs.
+  - Merged [PR #428](https://github.com/RMvdesi/obsidian-prism/pull/428) (`@zjp007`): fixed Ch17 project-partition drag-and-drop, tooltip, and sync edge cases.
+  - Merged [PR #430](https://github.com/RMvdesi/obsidian-prism/pull/430) (`@y10reo`): fixed Omni Aux overlay mis-routing Markdown/Plan Artifacts to `.html` preview.
+  - Cherry-picked 48 missing ordinary host UI strings and 3 regex patterns from [PR #420](https://github.com/RMvdesi/obsidian-prism/pull/420) (`@keaihh0325`) aligned across `zh-CN`, `tr`, `vi`, and `pt-BR` (`4,891` exact + `472` patterns, keeping effort-tier labels untouched).
+  - Fixed `#431` (`@Asaka-RUM`): fixed `periodic-picker-stub` nested-icon insertion, telemetry `0·1H` badge fallback, `onHostTriggerChanged` updates, and cold-start short-click replay (`relEv`) handing off cleanly to the full 2D picker.
+  - Fixed `#432` (`@Asaka-RUM`): pooled the `orch-crystal-panel` WebGL2 `<canvas>` and instance across normal panel open/close cycles (`dispose()` only on destroy, off, or context loss), eliminating the ~2s shader recompile stutter.
+  - Fixed `macos-26-intel` `v107-bundle-cache` timer-precision test flake (`BUNDLE_CACHE_ROOT_MEM_TTL_MS` increased to `2000ms` with deterministic clock freeze in test).
+
+---
+
+### 中文更新摘要
+
+#### 壁纸引导与播控升级、Prism Dock v3、被动只读遥测与守护互斥
+- **壁纸引导体系与 Prism Dock v3 光学升级（`WP-UX1/2`、`W4`、`T2-E`、`#391`、`#321`、`#373`、`#402`）**：
+  - 上线壁纸引导卡片，支持未开启壁纸时直接预览深浅槽位媒体（`#391`）、模糊与切换平滑度优化（`#321`），以及壁纸库搜索、分类筛选与播控工具栏。
+  - Prism Dock 升级 v3 瑞士光学分段轨道与 FLIP 滑块飞跃动效，合入 `T2-E`、`#373` 条件主题协同卡与系统页「归档并安全重启」入口（`#402`）。
+- **可选严格被动配额遥测与跨平台 Watcher 单主权互斥锁（`#433`）**：
+  - 新增 `telemetryPassiveQuotaOnly`（默认 `false`，全端与 Windows/macOS Schema 对齐），使 `Ch13` 遥测默认运行于本地/内存态只读 `auto` 模式，并支持按需切换至严格被动配额模式。
+  - 同步更新 Windows C# 与 macOS Swift Watcher（`ShouldSuppressNativeDaemonRespawn()` / `shouldSuppressNativeDaemonRespawn(...)`）在检测到 `sidecars/daemon/sidecar.json` 时主动退让（`#433`），消除托管环境下的拉起竞态；同步校准 `README.md`、`docs/README.zh-CN.md` 与 `.github/ARCHITECTURE.md` 表述并更新为 29 条按需通道与 11 种界面语言。
+- **零降级包体瘦身与 240–300Hz 性能提升**：
+  - 通过分离旧版 UI 将 `Ch7` L0 常驻包体减半，扩充 `Ch1`、`Ch13` 与 `CdpClient.cs` 预算余量（将 Windows 快捷方式编解码抽离至 `installer/common/WindowsShortcut.cs`），并结合 `Ch27` 增量回合同步消除 DnD、Omni 与 Dock 中的布局抖动，维持 240–300Hz 丝滑帧率。
+- **配额池归一化显示**：
+  - 将 `3p` 与 `Claude` 合并为单一 `Claude / GPT` 配额胶囊，同时保持 `5h` 与 `weekly` 实时额度同步刷新。
+
+#### Ch27 媒体去重灯箱、社区 PR 合入与专项回归修复
+- **Ch27 `codexFlow` 原生媒体卡去重与预算扩充**：
+  - 预扫非折叠区 `[data-testid="media-card-frame"] img` 并在 `turnCacheKey` 追加 `img.length`，命中已原生展示的图片时跳过重复 `.ag-cf-inline-card` 但保留胶囊 `16px` 小缩略图与悬停大窗；将 `/static/artifacts/` 图片收集限缩于折叠工具区；点击原生媒体卡空白图像区直接呼出 Prism 毛玻璃灯箱；Ch27 预算余量扩充至 `> 7 KB`。
+- **社区 PR 集成（`PR #427`、`PR #428`、`PR #430`、`PR #420`）与缺陷修复（`#431`、`#432`、macOS 缓存抖动）**：
+  - 合入 [PR #427](https://github.com/RMvdesi/obsidian-prism/pull/427)（`@Lookatm3ovo`）：引入 `configMutEpoch` 与 `sync({ resetMutSeq: true })`，防止守护重启后旧序号丢弃新壁纸配置。
+  - 合入 [PR #428](https://github.com/RMvdesi/obsidian-prism/pull/428)（`@zjp007`）：修复 Ch17 侧栏项目分区拖拽、悬停提示与状态同步边界问题。
+  - 合入 [PR #430](https://github.com/RMvdesi/obsidian-prism/pull/430)（`@y10reo`）：修复 Omni Aux 覆盖层误将 Markdown/Plan Artifact 劫持为 `.html` 预览的问题。
+  - 选择性挑拣 [PR #420](https://github.com/RMvdesi/obsidian-prism/pull/420)（`@keaihh0325`）中 48 条常规宿主 UI 词条与 3 条正则规则，对齐 `zh-CN` / `tr` / `vi` / `pt-BR` 四语词典（`4,891` 条精确 + `472` 条正则），保持推理档位词条纯净。
+  - 修复 `#431`（`@Asaka-RUM`）：修复 `periodic-picker-stub` 嵌套图标挂载定位、遥测 `0·1H` 回退徽章、`onHostTriggerChanged` 刷新与冷启动短按点击回放（`relEv`）交接至 2D 周期表。
+  - 修复 `#432`（`@Asaka-RUM`）：为 `orch-crystal-panel` 复用 WebGL2 `<canvas>` 与渲染实例，常规关闭仅卸载暂停而不销毁上下文，消除重开编排面板 ~2s 卡顿。
+  - 修复 `macos-26-intel` `v107-bundle-cache` 时钟精度抖动（内存根目录缓存 TTL 提至 `2000ms` 并在单测冻结 `Date.now`）。
+
+---
+
+### Acknowledgements / 社区致谢（Community Credits）
+
+- Heartfelt thanks to every community contributor and feedback reporter advancing **Obsidian Prism `v1.1.0-beta.3`** (merged PRs carry `Co-authored-by` attribution and permanent credits in [`docs/CONTRIBUTORS.md`](./docs/CONTRIBUTORS.md)):
+  - **Code Contributors (PRs)**: **[@Lookatm3ovo](https://github.com/Lookatm3ovo)** ([PR #427](https://github.com/RMvdesi/obsidian-prism/pull/427)), **[@zjp007](https://github.com/zjp007)** ([PR #428](https://github.com/RMvdesi/obsidian-prism/pull/428)), **[@y10reo](https://github.com/y10reo)** ([PR #430](https://github.com/RMvdesi/obsidian-prism/pull/430)), and **[@keaihh0325](https://github.com/keaihh0325)** ([PR #420](https://github.com/RMvdesi/obsidian-prism/pull/420)).
+  - **Bug & UX Feedback**: **[@Asaka-RUM](https://github.com/Asaka-RUM)** (`#431`, `#432`).
+
 ## [1.1.0-beta.2] - 2026-12-13
 
 > **Obsidian Prism `v1.1.0-beta.2` (Preview)** advances the `v1.1.0` cycle with **consumption-driven zero-risk telemetry weekly & `5h` split freshness sync**, **dual-layer `wallpaper-scene-engine` DLC trust roots & offline Ed25519 signature verification**, **native host-aligned skin (`Ch29 nativeSkin`) unified under the Interaction & Workflow Suite**, **Antigravity `v2.40.0` `text-box-trim` / `"Scroll to Top"` / fullscreen tab / inline lightbox polish**, **Prism Dock fold-state preservation ([PR #414](https://github.com/RMvdesi/obsidian-prism/pull/414))**, **legacy settings dialog focus-flicker elimination (`#421`)**, and **active-parent subagent archive sparing (`#417`)**.

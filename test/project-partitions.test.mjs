@@ -1517,8 +1517,8 @@ test('virtualizer scrollMargin sync: tracks partition height via ResizeObserver,
     assert.ok(secHead && !secHead.classList.contains('bg-sidebar'), 'partition header must NOT carry sticky bg-sidebar backdrop');
     assert.ok(secToggle, 'partition toggle button must render');
     assert.equal(/\.ag-prism-part-sec-head\{[^}]*position:sticky/.test(partitionsFactory.PARTITIONS_CSS), false, 'partition header CSS must NOT be sticky');
-    assert.match(partitionsFactory.PARTITIONS_CSS, /\.ag-prism-part-sec-head\{[^}]*padding:3px 6px 3px 14px/, 'partition header must indent 14px under Projects');
-    assert.match(partitionsFactory.PARTITIONS_CSS, /\.ag-prism-part-sec-toggle\{[^}]*font-size:11\.5px;font-weight:450/, 'partition toggle must use lighter 11.5px / 450 hierarchy');
+    assert.match(partitionsFactory.PARTITIONS_CSS, /\.ag-prism-part-sec-head\{[^}]*padding:0 6px 0 8px/, 'partition header must align flush as peer section');
+    assert.match(partitionsFactory.PARTITIONS_CSS, /\.ag-prism-part-sec-toggle\{[^}]*font-size:12\.5px;font-weight:500/, 'partition toggle must use readable 12.5px / 500 peer hierarchy');
     assert.equal(/\.ag-prism-part-sec-toggle\{[^}]*letter-spacing/.test(partitionsFactory.PARTITIONS_CSS), false, 'partition toggle must drop uppercase-like letter-spacing');
     Object.defineProperty(partRoot, 'offsetTop', { configurable: true, get: () => 0 });
     Object.defineProperty(partRoot, 'offsetHeight', { configurable: true, get: () => partHeight });

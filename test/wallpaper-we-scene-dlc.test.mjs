@@ -411,6 +411,17 @@ test('ChannelServiceManager + createWallpaperService(rootDir) 共享插件 dlc �
       platform: 'win32',
       arch: 'x64',
       execFileImpl: (_f, _a, _o, cb) => cb(new Error('mock'), '', ''),
+      detectEnvironmentImpl: async () => ({
+        ok: true,
+        supported: true,
+        platform: 'win32',
+        weFound: true,
+        weExe: 'C:\\Steam\\wallpaper64.exe',
+        ffmpegFound: true,
+        ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+        preferredEncoder: 'libx264',
+        wgcAvailable: false,
+      }),
     });
     const envRes = await directSvc.handleRpc('we-scene-env', {});
     assert.equal(envRes.dlcInstalled, true);
@@ -1007,9 +1018,8 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     assert.equal(reEnable.config.liveScene.switchSeq, 3);
     assert.equal(wgc1.startCalls[2].fps, 30);
 
-    // 5) dispatchSetThemeAction 单槽下切主题且未暂关壁纸时不冗余重连；若暂关壁纸 (pausedWallpaper:true) 则立即真关窗停桥
+    // 5) dispatchSetThemeAction 切至浅色/auto 不暂停壁纸、不关停 live-scene，并按 effTheme 协调场景
     const hostEvalExprs = [];
-    let pauseOnNextLight = false;
     const hostEntry = {
       id: 'win-theme-1',
       session: {
@@ -1019,7 +1029,7 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
           if (String(params?.expression || '').includes('__agPrismToggleTheme')) {
             const m = /"([a-z]+)"/.exec(String(params.expression));
             const mode = m ? m[1] : 'toggle';
-            return { result: { value: { ok: true, themeOverride: mode, effectiveTheme: mode, ...(pauseOnNextLight && mode === 'light' ? { pausedWallpaper: true } : {}) } } };
+            return { result: { value: { ok: true, themeOverride: mode, effectiveTheme: mode } } };
           }
           return { result: { value: { ok: true } } };
         },
@@ -1037,17 +1047,12 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     assert.equal(wgc1.stopCalls.length, 2, '壁纸开启期间切 auto 不得关停 live-scene');
     assert.equal(wgc1.startCalls.length, 3, '壁纸开启期间切主题不得冗余重建 live-scene');
 
-    pauseOnNextLight = true;
-    const toLightPause = await dispatchSetThemeAction(fakeRpc, { mode: 'light' });
-    assert.equal(toLightPause.ok, true);
-    assert.equal(wgc1.stopCalls.length, 3, '点太阳暂关壁纸切浅色必须立即真关窗停桥');
-    assert.equal(wgc1.standbyCalls.length, 0, '暂关壁纸不得进入 WARM_STANDBY');
-    const reEnabled = await svc1.handleRpc('save-config', { enabled: true });
-    assert.equal(reEnabled.ok, true);
-    assert.equal(svc1.getConfigSync('dark').liveScene.workshopId, '887766');
-    assert.equal(svc1.getConfigSync('dark').liveScene.switchSeq, 4);
+    const toLightKeep = await dispatchSetThemeAction(fakeRpc, { mode: 'light' });
+    assert.equal(toLightKeep.ok, true);
+    assert.equal(toLightKeep.effectiveTheme, 'light');
+    assert.equal(wgc1.stopCalls.length, 2, '切至浅色模式必须保持壁纸开启，不得关窗停桥');
+    assert.equal(svc1.getConfigSync('dark').enabled, true);
 
-    // 5b) Codex P1 回归：多窗延迟广播期间若用户点击恢复壁纸，迟到的 set-theme 绝不可再次覆盖为 enabled=false
     const slaveEntry = {
       id: 'win-theme-slave',
       session: {
@@ -1063,13 +1068,10 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
       },
     };
     fakeRpc.sessionRegistry.sessions.set('win-theme-slave', slaveEntry);
-    const raceTask = dispatchSetThemeAction(fakeRpc, { mode: 'light' });
-    await new Promise((r) => setTimeout(r, 10));
-    await svc1.handleRpc('save-config', { enabled: true });
-    const raceRes = await raceTask;
+    const raceRes = await dispatchSetThemeAction(fakeRpc, { mode: 'light' });
     assert.equal(raceRes.ok, true);
-    assert.equal(svc1.getConfigSync('dark').enabled, true, '并发恢复后迟到的跨窗广播绝不可撤销 enabled=true');
-    assert.ok(hostEvalExprs.at(-1).includes('"enabled":true'), '并发恢复后跨窗广播必须携带 enabled:true');
+    assert.equal(svc1.getConfigSync('dark').enabled, true, '切浅色广播后壁纸仍必须保持 enabled=true');
+    assert.ok(hostEvalExprs.at(-1).includes('"enabled":true'), '跨窗广播必须携带 enabled:true');
     fakeRpc.sessionRegistry.sessions.delete('win-theme-slave');
 
     // 6) we-scene-props-reset 与 we-scene-props-sync-we 实时应用全量 wePayload

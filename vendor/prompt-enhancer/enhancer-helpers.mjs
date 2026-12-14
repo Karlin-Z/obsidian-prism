@@ -8,10 +8,10 @@ import { cleanProfileInput, maskApiKey, redactProfileSecrets } from '../../src/d
 import { assertNoSymlink } from '../../src/security/net-guard.mjs';
 import { redactProxySecrets } from '../../sidecars/daemon/proxy-fetch.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
-import { buildEnhancementSystemPrompt as buildPresetSystemPrompt } from './enhancer-presets.mjs';
+import { DEFAULT_PRESET_ID, normalizePresetId, buildEnhancementSystemPrompt as buildPresetSystemPrompt } from './enhancer-presets.mjs';
 
 export const PROMPT_ENHANCER_ACTIONS = new Set(['get-config', 'save-config', 'fetch-models', 'test-connection', 'enhance', 'cancel']);
-export const DEFAULT_PROMPT_ENHANCER_CONFIG = Object.freeze({ version: 1, profileId: '', model: '', includeRecentContext: true, recentContextCount: 3 });
+export const DEFAULT_PROMPT_ENHANCER_CONFIG = Object.freeze({ version: 1, profileId: '', model: '', includeRecentContext: true, recentContextCount: 3, defaultPreset: DEFAULT_PRESET_ID });
 export const MAX_PROMPT_CHARS = 10000;
 export const MAX_ENHANCED_CHARS = 16000;
 export const MAX_RESPONSE_BYTES = 256 * 1024;
@@ -174,7 +174,7 @@ export function sanitizePromptEnhancerConfig(raw = {}) {
   const s = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const pid = cleanProfileInput(typeof s.profileId === 'string' ? s.profileId : typeof s.activeProfileId === 'string' ? s.activeProfileId : '').slice(0, 80);
   const c = s.recentContextCount === undefined || s.recentContextCount === null || s.recentContextCount === '' ? NaN : Number(s.recentContextCount);
-  return { version: 1, profileId: pid && !BAD_KEYS.has(pid) ? pid : '', model: typeof s.model === 'string' ? cleanProfileInput(s.model).slice(0, 140) : '', includeRecentContext: s.includeRecentContext === undefined ? true : Boolean(s.includeRecentContext), recentContextCount: Number.isFinite(c) ? Math.max(1, Math.min(10, Math.round(c))) : 3 };
+  return { version: 1, profileId: pid && !BAD_KEYS.has(pid) ? pid : '', model: typeof s.model === 'string' ? cleanProfileInput(s.model).slice(0, 140) : '', includeRecentContext: s.includeRecentContext === undefined ? true : Boolean(s.includeRecentContext), recentContextCount: Number.isFinite(c) ? Math.max(1, Math.min(10, Math.round(c))) : 3, defaultPreset: normalizePresetId(s.defaultPreset ?? s.preset, DEFAULT_PRESET_ID) };
 }
 
 export function extractAssistantResult(body, protocol = '') {

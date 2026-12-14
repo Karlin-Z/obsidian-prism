@@ -293,7 +293,7 @@ if((needDomMarkerOnReady||!doc.documentElement)&&doc.addEventListener){doc.addEv
       }
     }
     if (selected.length > 0) {
-      selected.sort((a, b) => b.netGain - a.netGain || b.list.length - a.list.length);
+      selected.sort((a, b) => (a.strVal < b.strVal ? -1 : a.strVal > b.strVal ? 1 : 0));
       const packedRaw = applyModulePoolReplacements(reTokens, selected, (activeItems, bodyCode) => {
         const varNames = activeItems.map((x) => x.varName);
         const joined = activeItems.map((x) => x.strVal).join('\x7f');

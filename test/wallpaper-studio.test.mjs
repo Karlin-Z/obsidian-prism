@@ -2525,3 +2525,224 @@ test('WallpaperStudioServer: /api/wallpaper/media/slot-preview/(dark|light) serv
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('wallpaper reconnect: configMutEpoch & sync({ resetMutSeq: true }) prevent stale lastConfigMutSeq from dropping post-restart config', async () => {
+  const wpDir = path.join(ROOT, 'vendor', 'wallpaper');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-wp-epoch-'));
+  const cfgPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
+
+  // 1) Distinct service instances (daemon restart) emit distinct configMutEpoch values
+  const svc1 = createWallpaperService({ configPath: cfgPath, baseDir: tmpDir });
+  const svc2 = createWallpaperService({ configPath: cfgPath, baseDir: tmpDir });
+  try {
+    const s1 = svc1.getStateSync();
+    const s2 = svc2.getStateSync();
+    assert.equal(typeof s1.configMutEpoch, 'string');
+    assert.ok(s1.configMutEpoch.length >= 8, 'configMutEpoch must be non-empty');
+    assert.equal(s1.config.configMutEpoch, s1.configMutEpoch);
+    assert.equal(s2.config.configMutEpoch, s2.configMutEpoch);
+    assert.notEqual(s1.configMutEpoch, s2.configMutEpoch, 'restarted service instance must emit a new configMutEpoch');
+  } finally {
+    await svc1.dispose();
+    await svc2.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2) L0 wallpaper-client: reject same-epoch stale seq, accept seq=0 on new epoch & resetMutSeq
+  const makeClientEnv = (onRpc) => {
+    const nodes = new Map();
+    const makeEl = (tag) => ({
+      tagName: String(tag).toUpperCase(),
+      id: '',
+      className: '',
+      textContent: '',
+      attrs: new Map(),
+      children: [],
+      parentElement: null,
+      style: { setProperty() {}, removeProperty() {} },
+      setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === 'id') { this.id = String(v); nodes.set(this.id, this); } },
+      getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; },
+      removeAttribute(k) { this.attrs.delete(k); },
+      appendChild(c) { c.parentElement = this; this.children.push(c); if (c.id) nodes.set(c.id, c); return c; },
+      remove() {
+        if (this.id) nodes.delete(this.id);
+        if (this.parentElement) {
+          const i = this.parentElement.children.indexOf(this);
+          if (i >= 0) this.parentElement.children.splice(i, 1);
+          this.parentElement = null;
+        }
+      },
+      querySelector() { return null; },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    const doc = {
+      documentElement: makeEl('html'),
+      head: makeEl('head'),
+      body: makeEl('body'),
+      getElementById: (id) => nodes.get(id) || null,
+      createElement: (tag) => makeEl(tag),
+      querySelector: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const win = {
+      document: doc,
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {},
+      setTimeout,
+      clearTimeout,
+      requestAnimationFrame: (fn) => setTimeout(fn, 0),
+      cancelAnimationFrame: clearTimeout,
+    };
+    win.window = win;
+    win.globalThis = win;
+    if (typeof onRpc === 'function') {
+      win.__agPrismWallpaperCall = (raw) => {
+        const req = JSON.parse(raw);
+        Promise.resolve(onRpc(req.action, req.payload)).then((res) => {
+          win.__agPrismWallpaperResolve?.(req.id, res);
+        });
+      };
+    }
+    vm.runInNewContext(fs.readFileSync(path.join(wpDir, 'wallpaper-client.js'), 'utf8'), win, { filename: 'wallpaper-client.js' });
+    return win.__agPrismWallpaperFactory({ window: win, document: doc });
+  };
+
+  let daemonCfg = { enabled: false, mediaPath: '', mediaType: '', configMutSeq: 3, configMutEpoch: 'epoch-old' };
+  const client = makeClientEnv((action) => (
+    action === 'get-config' || action === 'get-state' ? { ok: true, config: { ...daemonCfg } } : { ok: true }
+  ));
+  try {
+    client.applyConfig({ ...daemonCfg });
+    assert.equal(client.getState().enabled, false);
+
+    // Same-epoch stale update must remain blocked
+    client.applyConfig({ enabled: true, mediaPath: '/tmp/stale.jpg', mediaType: 'image', configMutSeq: 1, configMutEpoch: 'epoch-old' });
+    assert.equal(client.getState().enabled, false, 'stale same-epoch config must be rejected');
+
+    // Restarted daemon sends new configMutEpoch with seq=0 -> must apply
+    daemonCfg = { enabled: true, mediaPath: '/tmp/reconnected.jpg', mediaType: 'image', configMutSeq: 0, configMutEpoch: 'epoch-new' };
+    await client.refresh();
+    assert.equal(client.getState().enabled, true, 'new configMutEpoch with seq=0 must reset lastConfigMutSeq');
+    assert.equal(client.getState().mediaPath, '/tmp/reconnected.jpg');
+
+    // Advance within epoch-new, then verify legacy/epoch-less reconnect via sync({ resetMutSeq: true })
+    client.applyConfig({ ...daemonCfg, mediaPath: '/tmp/reconnected-v2.jpg', configMutSeq: 4 });
+    assert.equal(client.getState().mediaPath, '/tmp/reconnected-v2.jpg');
+
+    daemonCfg = { enabled: true, mediaPath: '/tmp/reconnected-v3.jpg', mediaType: 'image', configMutSeq: 0 };
+    client.sync({ resetMutSeq: true });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(client.getState().mediaPath, '/tmp/reconnected-v3.jpg', 'sync({ resetMutSeq: true }) must allow seq=0 after daemon re-attach');
+
+    // 3) Mounted L1 runtime receives epoch-reset configs & resetMutSeq()
+    const applied = [];
+    let l1Seq = -1, l1Epoch = '', resetCalls = 0;
+    const fakeL1 = ({ initialState }) => {
+      let st = { ...initialState };
+      return {
+        applyConfig(nextCfg) {
+          const re = typeof nextCfg.configMutEpoch === 'string' ? nextCfg.configMutEpoch.trim() : '';
+          if (re && re !== l1Epoch) { l1Seq = -1; l1Epoch = re; }
+          const sq = Number(nextCfg.configMutSeq);
+          if (Number.isFinite(sq)) { if (sq < l1Seq) return st; l1Seq = sq; }
+          st = { ...st, ...nextCfg };
+          applied.push(st.mediaPath);
+          return st;
+        },
+        resetMutSeq() { l1Seq = -1; l1Epoch = ''; resetCalls += 1; },
+        syncHoleAvoidance() {},
+        syncVideoPlayback() {},
+        setLastError() {},
+        getState: () => st,
+        getDebugState: () => ({ destroyed: false }),
+        destroy() {},
+      };
+    };
+    assert.equal(client.attachRuntimeModules(fakeL1), true);
+    client.applyConfig({ enabled: true, mediaPath: '/tmp/l1-a.jpg', configMutSeq: 5, configMutEpoch: 'ep-1' });
+    client.applyConfig({ enabled: true, mediaPath: '/tmp/l1-stale.jpg', configMutSeq: 2, configMutEpoch: 'ep-1' });
+    client.applyConfig({ enabled: true, mediaPath: '/tmp/l1-b.jpg', configMutSeq: 0, configMutEpoch: 'ep-2' });
+    assert.deepEqual(applied.slice(-2), ['/tmp/l1-a.jpg', '/tmp/l1-b.jpg']);
+    client.sync({ resetMutSeq: true });
+    assert.equal(resetCalls, 1);
+  } finally {
+    client.destroy();
+  }
+
+  // 4) Reuse path & L1 runtime invariants
+  const buildersSrc = fs.readFileSync(path.join(ROOT, 'src', 'channels', 'builders-wallpaper.cjs'), 'utf8');
+  assert.ok(buildersSrc.includes('existing.sync?.({ resetMutSeq: true })'), 'builders-wallpaper reuse path must pass { resetMutSeq: true }');
+  const rtSrc = fs.readFileSync(path.join(wpDir, 'wallpaper-runtime.js'), 'utf8');
+  assert.ok(rtSrc.includes('lastConfigMutEpoch') && rtSrc.includes('resetMutSeq()'), 'wallpaper-runtime must handle configMutEpoch and resetMutSeq()');
+});
+
+test('Slice 3 A4 backend: we-scene-env { force: true } bypasses 30s cachedEnv via { forceRefresh: true }', async () => {
+  const { createWeBridgeService } = await import('../src/daemon/wallpaper-we-bridge.mjs');
+  const { createWeSceneRpcHelper } = await import('../src/daemon/wallpaper-we-scene-rpc.mjs');
+  const tmpDir = mkTempDir('prism-wp-a4-');
+  try {
+    let probeCalls = 0;
+    const seenOpts = [];
+    const bridge = createWeBridgeService({
+      baseDir: tmpDir,
+      detectEnvironmentImpl: async (opts) => {
+        probeCalls += 1;
+        seenOpts.push(opts);
+        return {
+          supported: true,
+          platform: 'win32',
+          weFound: true,
+          ffmpegFound: true,
+          readyToRender: probeCalls >= 2,
+          preferredEncoder: probeCalls >= 2 ? 'libx264' : null,
+          encoders: { h264_nvenc: false, libx264: probeCalls >= 2 },
+          captureModes: { gdigrab: true, liveWgc: false },
+          probeSeq: probeCalls,
+        };
+      },
+    });
+
+    const helper = createWeSceneRpcHelper({
+      baseDir: tmpDir,
+      dlcDir: path.join(tmpDir, 'dlc'),
+      renderedCacheDir: path.join(tmpDir, 'rendered-cache'),
+      platform: 'win32',
+      weBridge: bridge,
+      getConfig: () => ({}),
+      getConfigSync: () => ({}),
+      getSteamCache: () => ({}),
+      scanSteamLibrary: async () => ({ items: [] }),
+      normalizeSlotName: () => 'dark',
+      savePatch: async () => ({ ok: true }),
+      isDisposed: () => false,
+    });
+
+    const r1 = await helper.handleAction('we-scene-env', {});
+    assert.equal(r1.ok, true);
+    assert.equal(r1.readyToRender, false);
+    assert.equal(probeCalls, 1);
+
+    // Without force, 30s cache returns cachedEnv without re-probing
+    const rCached = await helper.handleAction('we-scene-env', {});
+    assert.equal(rCached.readyToRender, false);
+    assert.equal(probeCalls, 1, 'cached we-scene-env must not re-probe within TTL');
+
+    // With { force: true }, RPC passes { forceRefresh: true } to bypass cachedEnv
+    const rForced = await helper.handleAction('we-scene-env', { force: true });
+    assert.equal(rForced.ok, true);
+    assert.equal(rForced.readyToRender, true);
+    assert.equal(probeCalls, 2, 'we-scene-env { force: true } must bypass cachedEnv');
+    assert.equal(seenOpts[1]?.forceRefresh, true);
+
+    // Direct bridge call with { force: true } also bypasses cache
+    const rDirect = await bridge.detectEnvironment({ force: true });
+    assert.equal(rDirect.probeSeq, 3);
+    assert.equal(probeCalls, 3);
+    assert.equal(seenOpts[2]?.forceRefresh, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

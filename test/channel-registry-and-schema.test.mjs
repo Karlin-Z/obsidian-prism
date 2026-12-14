@@ -627,10 +627,10 @@ test('Phase 4D: schema.cjs, settings-panel bridge, cdp.js zombie pruning, instal
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 88 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 90 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 88, 'CONFIG_SCHEMA expected 88 keys');
+  assert.equal(allSchemaKeys.length, 90, 'CONFIG_SCHEMA expected 90 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -802,7 +802,7 @@ test('CONFIG_SCHEMA exclusion metadata stays 100% consistent and Ch9 + Prism Doc
     'userBubbleStyle', 'permissionIconTone', 'uiFontSize',
     'sidePanelVerticalTabs', 'customCss', 'uiFont', 'uiFontCustom',
     'terminalFont', 'terminalFontCustom', 'promptEnhancer', 'contextGuard',
-    'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard', 'hostPerf', 'composerDrafts', 'inlineDiff', 'strictInputFocus', 'batterySaver', 'codexFlow', 'sideStage', 'sideStageMiniPod', 'nativeSkin',
+    'compactThreshold', 'telemetryMetrics', 'telemetryPassiveQuotaOnly', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard', 'hostPerf', 'composerDrafts', 'inlineDiff', 'strictInputFocus', 'batterySaver', 'codexFlow', 'sideStage', 'sideStageMiniPod', 'nativeSkin',
   ]);
 
   // Verify visualAccents channel tracks themeOverride for hot theme switching
@@ -1025,4 +1025,19 @@ test('Teardown expressions clean all Track 6C DOM nodes/globals and Ch2/Ch3 buil
     '',
     'Ch3 sidebar build(offCfg) must short-circuit to empty string'
   );
+
+  // preAstraPalette schema, legacyMap, and dock-store parity
+  assert.equal(cdp.DEFAULT_CONFIG.preAstraPalette, '');
+  assert.equal(cdp.validateConfigEntry('preAstraPalette', ''), true);
+  assert.equal(cdp.validateConfigEntry('preAstraPalette', 'obsidian'), true);
+  assert.equal(cdp.validateConfigEntry('preAstraPalette', 'warm'), true);
+  assert.equal(cdp.validateConfigEntry('preAstraPalette', 'host'), false);
+  assert.equal(cdp.reconcileConfigAliases({ preAstraPalette: 'claude' }).preAstraPalette, 'warm');
+
+  const storeSb = {};
+  storeSb.window = storeSb;
+  storeSb.globalThis = storeSb;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-store.js'), 'utf8'), vm.createContext(storeSb));
+  assert.equal(storeSb.__agPrismDockStore.DEFAULT_CONFIG.preAstraPalette, '');
+  assert.equal(storeSb.__agPrismDockStore.normCfgVal('preAstraPalette', 'claude'), 'warm');
 });

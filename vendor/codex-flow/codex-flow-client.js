@@ -10,7 +10,7 @@
   const NAV_SEL = '[data-testid="conversation-navigator"],[data-testid="conversation-navigator-turn"]';
   const TURN_SCOPE = '[data-testid="conversation-turn"],[data-ag-cf-turn="1"],[data-turn-index]';
   const TURN_CONTENT_SEL = '[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="user-message"],[data-testid="user-message-bubble"],[data-testid="worked-for-collapsible"]';
-  const MUT_ATTR_FILTER = ['aria-expanded', 'data-status', 'data-state', 'data-error', 'href', 'src', 'data-uri', 'data-path', 'title', 'data-ag-turn-running'];
+  const MUT_ATTR_FILTER = ['aria-expanded', 'data-status', 'data-state', 'data-error', 'href', 'src', 'alt', 'data-uri', 'data-path', 'title', 'data-ag-turn-running'];
   const PRISM_OVERLAY_RE = /(?:^|\s)ag-(?:cs|prism)-/;
   const HOST_TURN_TIDS = new Set(['conversation-turn', 'conversation-view', 'autoscroll-viewport', 'planner-response-text', 'agent-response']);
   const unwrapCache = new WeakMap();
@@ -79,7 +79,7 @@
     const custNavMod = opts.custNavMod || win?.__agPrismCodexFlowCustNav || G.__agPrismCodexFlowCustNav || (typeof module === 'object' && typeof require === 'function' ? require('./codex-flow-customizations-nav.js') : null);
 
     let dead = false, observer = null, domBusUnsub = null, syncTimer = 0, syncRaf = 0, styleEl = null;
-    let pendingVisibleSync = false, visBound = false, needsFullSync = true, lastConvEl = null, lastTurnsLen = -1, lastActiveTurnEl = null;
+    let pendingVisibleSync = false, visBound = false, needsDiscovery = true, lastConvEl = null, lastTurns = [], lastActiveTurnEl = null;
     let lastTurnSet = new Set();
     const dirtyTurns = new Set();
 
@@ -155,14 +155,21 @@
       const activeTurnEl = findActiveTurnEl(conv, turns);
       if (scrollSnap) scrollSnap.streaming = Boolean(activeTurnEl);
 
-      const containerChanged = conv !== lastConvEl || turns.length !== lastTurnsLen;
+      const convChanged = conv !== lastConvEl;
+      const sameOrder = turns.length === lastTurns.length && turns.every((el, idx) => el === lastTurns[idx]);
       if (lastActiveTurnEl && lastActiveTurnEl !== activeTurnEl) dirtyTurns.add(lastActiveTurnEl);
-      const useDirty = (!forceFull && !needsFullSync && !containerChanged && dirtyTurns.size > 0) ? new Set(dirtyTurns) : null;
-      if (useDirty && activeTurnEl) useDirty.add(activeTurnEl);
+      let useDirty = null;
+      if (!forceFull && !convChanged && (dirtyTurns.size > 0 || needsDiscovery)) {
+        useDirty = new Set(dirtyTurns);
+        if (!sameOrder) {
+          for (let i = 0; i < turns.length; i++) if (!lastTurnSet.has(turns[i])) useDirty.add(turns[i]);
+        }
+        if (activeTurnEl) useDirty.add(activeTurnEl);
+      }
       dirtyTurns.clear();
-      needsFullSync = false;
+      needsDiscovery = false;
       lastConvEl = conv;
-      lastTurnsLen = turns.length;
+      lastTurns = turns.slice();
       lastActiveTurnEl = activeTurnEl;
       lastTurnSet = new Set(turns);
 
@@ -242,7 +249,7 @@
         anyRelevant = true;
         const turnHit = resolveDirtyTurnFromTarget(t);
         if (turnHit) dirtyTurns.add(turnHit);
-        else needsFullSync = true;
+        else needsDiscovery = true;
       }
       if (anyRelevant) scheduleSync();
     }
@@ -283,6 +290,10 @@
       if (observer) { try { observer.disconnect(); } catch {} observer = null; }
       dirtyTurns.clear();
       lastTurnSet.clear();
+      lastTurns = [];
+      lastConvEl = null;
+      lastActiveTurnEl = null;
+      needsDiscovery = true;
       if (inlineCtl) inlineCtl.destroy();
       if (gallery) gallery.destroy();
       if (anti) anti.destroy();

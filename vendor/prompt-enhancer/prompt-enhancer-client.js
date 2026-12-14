@@ -193,7 +193,7 @@
   const storeOf = (k) => env[k] || T(() => win?.[k]) || null;
   const isFresh = (at, now) => Number.isFinite(at) && now - at <= 9e5 && at - now <= 60000;
   const readPreset = () => { const v = T(() => storeOf('localStorage')?.getItem?.(PRESET_STORAGE_KEY)); return VALID_PRESETS.has(v) ? v : 'concise'; };
-  const savePreset = (p) => { uiPreset = VALID_PRESETS.has(p) ? p : 'concise'; T(() => storeOf('localStorage')?.setItem?.(PRESET_STORAGE_KEY, uiPreset)); };
+  const savePreset = (p) => { uiPreset = VALID_PRESETS.has(p) ? p : 'concise'; T(() => storeOf('localStorage')?.setItem?.(PRESET_STORAGE_KEY, uiPreset)); void Promise.resolve(callBridge('save-config', { defaultPreset: uiPreset }, 6000)).catch(() => {}); };
   let destroyed = false, active = false, initialized = false, reqSeq = 0;
   let activeReq = null, domBusUnsub = null, activeListeners = 0, frostTimer = 0;
   let uiPreset = readPreset(), initialRefreshDone = false, resizeObs = null;
@@ -207,6 +207,11 @@
    if (next.recentContextCount !== undefined && next.recentContextCount !== null && next.recentContextCount !== '') {
     const cnt = Number(next.recentContextCount);
     if (Number.isFinite(cnt)) cfgCtxCount = Math.max(0, Math.min(12, Math.round(cnt)));
+   }
+   const dp = isStr(next.defaultPreset) ? next.defaultPreset.trim().toLowerCase() : '';
+   if (VALID_PRESETS.has(dp)) {
+    uiPreset = dp;
+    T(() => storeOf('localStorage')?.setItem?.(PRESET_STORAGE_KEY, uiPreset));
    }
    if (isStr(next.profileId)) cfgProfile = next.profileId;
    if (isStr(next.model)) cfgModel = next.model; else if (isStr(next.modelOverride)) cfgModel = next.modelOverride;
@@ -617,7 +622,18 @@
    initialRefreshDone = true;
    const res = await callBridge('get-config', {}, 6000);
    if (destroyed) return fail('destroyed');
-   if (res?.ok) applyConfig(res.config && typeof res.config === 'object' ? (typeof res.enabled === 'boolean' ? { ...res.config, enabled: res.enabled } : res.config) : res);
+   if (res?.ok) {
+    const nextCfg = res.config && typeof res.config === 'object'
+     ? {
+      ...res.config,
+      ...(typeof res.enabled === 'boolean' ? { enabled: res.enabled } : null),
+      ...(res.defaultPreset !== undefined && res.config.defaultPreset === undefined ? { defaultPreset: res.defaultPreset } : null),
+      ...(typeof res.includeRecentContext === 'boolean' && res.config.includeRecentContext === undefined ? { includeRecentContext: res.includeRecentContext } : null),
+      ...(res.recentContextCount !== undefined && res.config.recentContextCount === undefined ? { recentContextCount: res.recentContextCount } : null),
+     }
+     : res;
+    applyConfig(nextCfg);
+   }
    else if (cfgEnabled) sync();
    return res;
   }

@@ -115,7 +115,8 @@ html[data-ag-cs-style][data-ag-cs-theme="light"][data-ag-cs-palette="warm"]:not(
   --ag-prism-rim-glow: 0 0 14px #c96a3a33;
 }
 
-html[data-ag-cs-style]:is([data-ag-cs-palette="host"], [data-astra-engine="on"]):not(#_) {
+html[data-ag-cs-style][data-ag-cs-palette="host"]:not(#_),
+html[data-ag-cs-style][data-astra-engine="on"][data-ag-cs-palette="host"]:not(#_) {
   --ag-prism-bg-canvas: var(--background, #0b0e14);
   --ag-prism-bg-elevated: var(--popover, var(--card, var(--background, #10141eeb)));
   --ag-prism-bg-card: var(--card, var(--background, #131824db));

@@ -354,8 +354,24 @@ function stripUnusedUpstreamMenuObserver(src) {
   });
 }
 
-function preprocessPartToUnits(partName, rawSource, rootDir = path.resolve(__dirname, '..', '..')) {
-  const glslCleaned = minifyEmbeddedGlslTemplates(rawSource);
+function stripBrowserRuntimeCjsWrappers(rawSource) {
+  if (typeof rawSource !== 'string' || !rawSource) return rawSource;
+  const lines = rawSource.split(/\r?\n/);
+  const n = lines.length;
+  const cleanOuter = (seg) => seg
+    .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*['"]object['"]\s*(?:&&\s*module\s*)?&&\s*(?:typeof\s+)?module\.exports(?:\s*===\s*['"]object['"])?\s*\)\s*(?:\{[^}]*\}|[^\n;]+;)\s*\r?\n?\s*else\b\s*/g, '')
+    .replace(/\belse\s+if\s*\(\s*typeof\s+module\s*===\s*['"]object['"]\s*&&\s*module\.exports\s*\)\s*(?:\{\s*module\.exports\s*=\s*[^;{}]+;\s*\}|module\.exports\s*=\s*[^;]+;?)/g, '')
+    .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*['"]object['"]\s*(?:&&\s*module\s*)?&&\s*(?:typeof\s+)?module\.exports(?:\s*===\s*['"]object['"])?\s*\)\s*(?:\{\s*module\.exports\s*=\s*[^;{}]+;\s*\}|module\.exports\s*=\s*[^;]+;?)/g, '')
+    .replace(/\btypeof\s+module\s*<\s*['"]u['"]\s*&&\s*\(\s*module\.exports\s*=\s*[^)]+\)\s*;?/g, '')
+    .replace(/\bif\s*\(\s*typeof\s+window\s*(?:!==\s*['"]undefined['"]|<\s*['"]u['"])\s*&&\s*window\s*(?:&&\s*window\s*)?!==\s*(?:root|r)\s*\)\s*(?:\{[^}]*\}|[^;\n]+;)/g, '')
+    .replace(/typeof\s+globalThis\s*(?:!==\s*['"]undefined['"]|<\s*['"]u['"])\s*\?\s*globalThis\s*:\s*(?:typeof\s+window\s*(?:!==\s*['"]undefined['"]|<\s*['"]u['"])\s*\?\s*window\s*:\s*(?:this|null)|window|this|null)/g, 'globalThis');
+  if (n <= 60) return cleanOuter(rawSource);
+  return `${cleanOuter(lines.slice(0, 30).join('\n'))}\n${lines.slice(30, n - 20).join('\n')}\n${cleanOuter(lines.slice(n - 20).join('\n'))}`;
+}
+
+function preprocessPartToUnits(partName, rawSource, rootDir = path.resolve(__dirname, '..', '..'), opts = {}) {
+  const baseSource = opts?.stripBrowserCjs ? stripBrowserRuntimeCjsWrappers(rawSource) : rawSource;
+  const glslCleaned = minifyEmbeddedGlslTemplates(baseSource);
   if (
     partName === 'pulse-vial-bridge.js' ||
     partName === 'settings-panel.js' ||
@@ -370,7 +386,8 @@ function preprocessPartToUnits(partName, rawSource, rootDir = path.resolve(__dir
   if (partName === 'vendor/effort-slider/slider-coexist.js') {
     const upstreamPath = path.join(rootDir, 'vendor', 'effort-slider', 'upstream-client.js');
     if (fs.existsSync(upstreamPath) && !glslCleaned.includes('AntigravityCodexEffortSlider = exportsObj')) {
-      const upstreamRaw = stripUnusedUpstreamMenuObserver(fs.readFileSync(upstreamPath, 'utf8'));
+      let upstreamRaw = stripUnusedUpstreamMenuObserver(fs.readFileSync(upstreamPath, 'utf8'));
+      if (opts?.stripBrowserCjs) upstreamRaw = stripBrowserRuntimeCjsWrappers(upstreamRaw);
       return [
         {
           key: 'vendor/effort-slider/upstream-client.js',
@@ -687,6 +704,7 @@ module.exports = {
   minifyEmbeddedGlslTemplates,
   stripJsFunctionsByName,
   stripUnusedUpstreamMenuObserver,
+  stripBrowserRuntimeCjsWrappers,
   preprocessPartToUnits,
   desugarInterpolatedTemplateTokens,
   foldStaticCssConstTokens,

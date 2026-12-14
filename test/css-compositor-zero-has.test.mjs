@@ -939,15 +939,15 @@ test('forked conversation scroll stage uses flex-column so .agy-scroll-bottom st
   );
 });
 
-test('Issue #373: conversation-view top 22px fade mask hides under palette="host" or data-astra-engine="on" with 0 :has()', () => {
+test('Issue #373: conversation-view top 22px fade mask hides under palette="host" or data-astra-engine="on" with palette="host" and 0 :has()', () => {
   const maskHideLine = styleCss.split('\n').find((l) => l.includes('[data-astra-engine="on"]')) || '';
   assert.ok(
-    maskHideLine.includes('&:is([data-ag-cs-palette="host"],[data-astra-engine="on"]) [data-testid="conversation-view"]::before{content:none!important;display:none!important}'),
-    'style.css must hide the 22px conversation-view::before gradient mask under palette="host" or data-astra-engine="on"'
+    maskHideLine.includes('&:is([data-ag-cs-palette="host"],[data-astra-engine="on"][data-ag-cs-palette="host"]) [data-testid="conversation-view"]::before{content:none!important;display:none!important}'),
+    'style.css must hide the 22px conversation-view::before gradient mask under palette="host" or data-astra-engine="on"[data-ag-cs-palette="host"]'
   );
   assert.equal(maskHideLine.includes(':has('), false, 'must use 0 :has()');
   assert.ok(
-    flatStyleCss.includes('html[data-ag-cs-style]:is([data-ag-cs-palette="host"],[data-astra-engine="on"]) [data-testid="conversation-view"]::before{content:none!important;display:none!important}'),
-    'flattened style.css must contain the top-mask hide rule for host palette and Ad Astra engine'
+    flatStyleCss.includes('html[data-ag-cs-style]:is([data-ag-cs-palette="host"],[data-astra-engine="on"][data-ag-cs-palette="host"]) [data-testid="conversation-view"]::before{content:none!important;display:none!important}'),
+    'flattened style.css must contain the top-mask hide rule for host palette and gated Ad Astra engine'
   );
 });

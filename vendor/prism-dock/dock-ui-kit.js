@@ -17,7 +17,7 @@ const mk=(x,tg,o={},ch=[])=>{
   if(p.type!==undefined){n.type=String(p.type);n.setAttribute?.('type',String(p.type));}
   for(const[k,v]of Object.entries(p)){
     if(SP.has(k)||v==null||v===false)continue;
-    if(k==='style'&&n.style){if(typeof v==='string')n.style.cssText=v;else if(isO(v))Object.assign(n.style,v);}
+    if(k==='style'&&n.style){if(typeof v==='string')n.style.cssText=v;else if(isO(v))for(const[sk,sv]of Object.entries(v)){if(sk.startsWith('--'))n.style.setProperty?.(sk,String(sv??''));else n.style[sk]=sv;}}
     else if(k.startsWith('on')&&isF(v))n.addEventListener?.(k.slice(2).toLowerCase(),v);
     else if(k==='value'||k==='checked'||k==='selected'){n[k]=v;if(v===true&&k!=='value')n.setAttribute?.(k,'');}
     else n.setAttribute?.(k,v===true?'':String(v));

@@ -18,7 +18,7 @@
   const {
     STORAGE_KEY, STYLE_ID, HIDE_STYLE_ID, ROOT_ATTR, MAX_VISIBLE_CONVS,
     PARTITIONS_CSS, I18N, safe, fmt, cssEsc, isFn, qs, ga, rectOf, resolveAnchorRect, on, stopEv, onClk, ap,
-    resolveLang, markOwned, el, makeIcon, makeIconBtn, formatRelativeTime, positionPopup, buildPopupMenu, openNameDialog, openConfirmDialog, buildProjectBranch,
+    resolveLang, markOwned, el, makeIcon, makeIconBtn, formatRelativeTime, positionPopup, buildPopupMenu, openNameDialog, openConfirmDialog, buildProjectBranch, syncProjectsHeaderPeer,
   } = UI;
   const { normalizeUriKey, parseTsMs, normalizePartitionsState, buildPartitionsRenderSig, createHostBridge } = HOST;
   const makeId = () => 'part-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
@@ -469,7 +469,7 @@
 
       const existingRoot = qs(listEl, '.ag-prism-partitions-root');
       if (!enabled || state.partitions.length === 0) {
-        lastSig = ''; rmNode(existingRoot); host.syncScrollMargin(null, null); syncHideStyleSheet(); return;
+        lastSig = ''; rmNode(existingRoot); syncProjectsHeaderPeer(doc, listEl, -1); host.syncScrollMargin(null, null); syncHideStyleSheet(); return;
       }
 
       const { projects } = host.readProjects();
@@ -480,7 +480,9 @@
 
       const lang = curLang(), labels = L(), convsByProject = host.readConversationsByProject(projects, labels.untitled), activeCid = host.getActiveCascadeId();
       const projectsByPart = new Map(state.partitions.map((p) => [p.id, []]));
-      for (const p of projects) { const partId = getPartId(p.id); if (partId && projectsByPart.has(partId)) projectsByPart.get(partId).push(p); }
+      let assignedCount = 0;
+      for (const p of projects) { const partId = getPartId(p.id); if (partId && projectsByPart.has(partId)) { projectsByPart.get(partId).push(p); assignedCount++; } }
+      syncProjectsHeaderPeer(doc, listEl, Math.max(0, projects.length - assignedCount));
       dnd?.s(projectsByPart);
 
       const renderSig = buildPartitionsRenderSig({ enabled, lang, nowLabel: labels.now, state, activeCid, projects, projectsByPart, convsByProject, showAllConvsFor, maxVisibleConvs: MAX_VISIBLE_CONVS, formatRelativeTime });
@@ -492,7 +494,9 @@
       const items = state.partitions.map((part, pi) => {
         const partProjects = projectsByPart.get(part.id) || [], collapsed = Boolean(part.collapsed);
         const toggleBtn = el(doc, 'button', 'ag-prism-part-sec-toggle', null, { 'aria-expanded': collapsed ? 'false' : 'true' }, [
+          el(doc, 'span', 'ag-prism-part-sec-icon', null, null, [makeIcon(doc, 'partition', 14)]),
           el(doc, 'span', 'ag-prism-part-sec-title', part.name),
+          el(doc, 'span', 'ag-prism-part-sec-count', String(partProjects.length)),
           el(doc, 'span', 'ag-prism-part-sec-chev', null, null, [makeIcon(doc, 'chevronRight', 13)]),
         ]);
         onClk(toggleBtn, () => togglePartitionCollapsed(part.id));
@@ -523,12 +527,9 @@
       if (isFn(rootEl.replaceChildren)) rootEl.replaceChildren(...items);
       else { while (rootEl.firstChild) rootEl.removeChild(rootEl.firstChild); ap(rootEl, ...items); }
       if (dnd) dnd.m(listEl, rootEl);
-      else {
-        const hdr = qs(listEl, '[data-testid="section-header"][data-section-id="main-section-header"]');
-        const pCol = Boolean(hdr && (ga(hdr, 'data-collapsed') === 'true' || qs(hdr, 'button[aria-expanded]')?.getAttribute?.('aria-expanded') === 'false'));
-        rootEl.hidden = pCol; if (rootEl.style) rootEl.style.display = pCol ? 'none' : '';
-        if (pCol) rootEl.setAttribute?.('data-ag-projects-collapsed', '1'); else rootEl.removeAttribute?.('data-ag-projects-collapsed');
-        if (!existingRoot) { if (listEl.firstChild && isFn(listEl.insertBefore)) listEl.insertBefore(rootEl, listEl.firstChild); else ap(listEl, rootEl); }
+      else if (!existingRoot) {
+        if (listEl.firstChild && isFn(listEl.insertBefore)) listEl.insertBefore(rootEl, listEl.firstChild);
+        else ap(listEl, rootEl);
       }
       lastSig = renderSig; host.syncScrollMargin(listEl, rootEl); syncHideStyleSheet();
     }
@@ -688,7 +689,8 @@
       while (cleanups.length) safe(cleanups.pop());
       safe(() => doc?.documentElement?.removeAttribute?.(ROOT_ATTR));
       for (const id of [STYLE_ID, HIDE_STYLE_ID]) rmNode(doc?.getElementById?.(id));
-      doc?.querySelectorAll?.('.ag-prism-partitions-root,.ag-prism-part-add-btn,.ag-prism-part-menu-item,.ag-prism-part-menu-sep,.ag-prism-part-popup,.ag-prism-part-dialog-backdrop,.ag-prism-part-toast').forEach((n) => rmNode(n));
+      doc?.querySelectorAll?.('[data-ag-pp-peer-header]').forEach((n) => n.removeAttribute?.('data-ag-pp-peer-header'));
+      doc?.querySelectorAll?.('.ag-prism-partitions-root,.ag-prism-part-add-btn,.ag-pp-nat-icon,.ag-pp-nat-count,.ag-prism-part-menu-item,.ag-prism-part-menu-sep,.ag-prism-part-popup,.ag-prism-part-dialog-backdrop,.ag-prism-part-toast').forEach((n) => rmNode(n));
     }
 
     init();

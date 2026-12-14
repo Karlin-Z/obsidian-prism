@@ -263,8 +263,8 @@ test('Fix 5 (PR #246 + L6 2.37.0): running indicator accent sync, custom win-con
     'L6 #4: permissions-sandbox-hint and tagged sandbox separator must stay hidden'
   );
   assert.ok(
-    rawCss.includes('& .xterm{background:var(--ag-cs-tonal-0)!important}&[data-ag-prism-wallpaper="on"] .xterm{background:#0B0B0ED9!important;color:#F2F2F5!important}'),
-    'L6 #5: .xterm must preserve tonal-0 base and readable contrast plate when wallpaper is on'
+    rawCss.includes('& .xterm{background:var(--ag-cs-tonal-0)!important}&:not([data-ag-cs-theme="light"])[data-ag-prism-wallpaper="on"] .xterm{background:#0B0B0ED9!important;color:#F2F2F5!important}&[data-ag-cs-theme="light"][data-ag-prism-wallpaper="on"] .xterm{background:#FAFBFDE0!important;color:#0F172A!important}'),
+    'L6 #5 + #321: .xterm must preserve tonal-0 base and readable dark/light contrast plates when wallpaper is on'
   );
   assert.ok(
     rawCss.includes('& [data-testid="step-plan-chip"]{border-radius:var(--ag-cs-r-sm)!important}'),

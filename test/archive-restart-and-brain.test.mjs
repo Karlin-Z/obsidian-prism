@@ -509,6 +509,7 @@ test('C# CdpClient.cs & Watcher Program.cs anti-dual-boot, <8s .daemon.pid grace
             `/out:${tmpOut}`,
             path.join(ROOT, 'installer/common/MiniJson.cs'),
             path.join(ROOT, 'installer/common/CdpClient.cs'),
+            path.join(ROOT, 'installer/common/WindowsShortcut.cs'),
             path.join(ROOT, 'installer/common/RuntimeChannels.cs'),
             path.join(ROOT, 'installer/watcher/Program.cs'),
             path.join(ROOT, 'installer/watcher/FilePicker.cs'),

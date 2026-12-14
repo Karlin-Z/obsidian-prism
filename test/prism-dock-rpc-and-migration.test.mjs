@@ -1961,3 +1961,89 @@ test('DLC 404/fetch failures map to dlc_download_failed with import-zip guide, W
   for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
   assert.equal(winDock.__agPrismDock, undefined, 'Stale DOMContentLoaded callback after PRISM_DOCK_REMOVE_EXPRESSION must abort cleanly');
 });
+
+test('Wave 3B-1: dock-i18n-pack RPC whitelist/merge & prompt-enhancer-prefs-save live AI broadcast sync', async () => {
+  const tmpDir = makeTempDir('ag-prism-w3b1-');
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({ ...cdp.DEFAULT_CONFIG, language: 'zh-CN' }, null, 2) + '\n', 'utf8');
+
+    // 1) dock-i18n-pack supports all 11 canonical locales (incl. vi/pt-BR) and rejects unsupported locales
+    for (const lang of ['zh-CN', 'vi', 'pt-BR', 'en']) {
+      const packRes = await executePrismDockAction('dock-i18n-pack', { lang }, { baseDir: ROOT, configDir: tmpDir });
+      assert.equal(packRes.ok, true, `dock-i18n-pack(${lang}) must succeed`);
+      assert.equal(packRes.lang, lang);
+      assert.ok(packRes.dict && typeof packRes.dict.tabAppearance === 'string' && packRes.dict.tabAppearance.length > 0);
+      assert.ok(typeof packRes.dict.appAstraTitle === 'string' && packRes.dict.appAstraTitle.length > 0);
+    }
+    const badRes = await executePrismDockAction('dock-i18n-pack', { lang: 'invalid_locale' }, { baseDir: ROOT, configDir: tmpDir });
+    assert.equal(badRes.ok, false);
+    assert.match(badRes.error, /unsupported dock locale/i);
+
+    // 2) prompt-enhancer-prefs-save is in AI_BROADCAST_MUTATIONS and refreshes caller + peer sessions
+    const callerEvals = [];
+    const peerEvals = [];
+    let reloadLlmCalls = 0;
+    const savedPatches = [];
+    const fakeEnhancerSvc = {
+      async handleAction(action, payload) {
+        if (action === 'get-config') return { config: { defaultPreset: 'concise', includeRecentContext: true, recentContextCount: 3 } };
+        if (action === 'save-config') {
+          savedPatches.push(payload);
+          return { ok: true, config: { defaultPreset: 'architecture', includeRecentContext: false, recentContextCount: 3 } };
+        }
+        return { ok: true };
+      },
+    };
+    const mkEntry = (evalList, docGen = 1) => ({
+      mainFrameId: 'MAIN-F1',
+      hasFrameTree: true,
+      sidebarHostVerified: true,
+      sidebarDocument: docGen,
+      sidebarVerifiedDocument: docGen,
+      sidebarHostContextId: 10,
+      contextFrames: new Map([[10, { frameId: 'MAIN-F1', isDefault: true, type: 'default', docGen }]]),
+      session: {
+        closed: false,
+        async send(method, params) {
+          if (method === 'Runtime.evaluate') evalList.push(params.expression);
+          return {};
+        },
+      },
+    });
+    const callerEntry = mkEntry(callerEvals);
+    const peerEntry = mkEntry(peerEvals);
+    const dispatcher = new RpcDispatcher({
+      getCdp: () => ({ ...cdp, readConfig: () => ({ ...cdp.DEFAULT_CONFIG }), invalidateConfigCache() {} }),
+      channelOrchestrator: {
+        _rootDir: tmpDir,
+        isRunning: () => true,
+        services: {
+          reloadLlmConfig() { reloadLlmCalls += 1; },
+          async ensurePromptEnhancerService() { return fakeEnhancerSvc; },
+        },
+        broadcastConfigRefresh: async () => {},
+      },
+      sessionRegistry: {
+        sessions: new Map([['s1', callerEntry], ['s2', peerEntry]]),
+      },
+    });
+
+    const saveRes = await dispatcher.handleBindingCall(callerEntry, {
+      name: PRISM_DOCK_BINDING,
+      payload: JSON.stringify({
+        id: 77,
+        action: 'prompt-enhancer-prefs-save',
+        payload: { defaultPreset: 'architecture', includeRecentContext: false },
+      }),
+      executionContextId: 10,
+    });
+    assert.equal(saveRes.ok, true);
+    assert.equal(savedPatches.length, 1);
+    assert.deepEqual(savedPatches[0], { defaultPreset: 'architecture', includeRecentContext: false });
+    assert.equal(reloadLlmCalls, 1, 'prompt-enhancer-prefs-save must trigger reloadLlmConfig');
+    assert.ok(callerEvals.some((e) => e.includes('__agPrismPromptEnhancer?.sync?.()')), 'Caller frame must receive REFRESH_LEGACY_AI');
+    assert.ok(peerEvals.some((e) => e.includes('__agPrismPromptEnhancer?.sync?.()') && e.includes("activeTab === 'ai'")), 'Peer frame must receive REFRESH_LEGACY_AI + REFRESH_DOCK_AI');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -16,7 +16,7 @@ const BUNDLE_CACHE_MAX_BOOTCFG_BYTES = 64 * 1024;
 const CHANNEL_CACHE_MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const CODE_HASH_RE = /^[0-9a-z]{1,16}$/;
-const BUNDLE_CACHE_ROOT_MEM_TTL_MS = 500;
+const BUNDLE_CACHE_ROOT_MEM_TTL_MS = 2000;
 
 // 通道附属分片槽位（如 Ch8 轻桩与 2D 标准分包），不污染 CHANNEL_CACHE_NAMES 唯一 16 通道清单
 const CHANNEL_SUB_SLOTS = Object.freeze({

@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { RENDERER_FORK_HELPERS_SRC } from './ephemeral-fork.mjs';
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ALLOWED_METHODS = new Set(['Probe', 'PeekContextState', 'CheckHostIdleState', 'GetUserStatus', 'GetAllCascadeTrajectories', 'GetCascadeTrajectory']);
+const ALLOWED_METHODS = new Set(['Probe', 'PeekContextState', 'CheckHostIdleState', 'GetUserStatus', 'GetAllCascadeTrajectories', 'GetCascadeTrajectory', 'GetCascadeTrajectoryGeneratorMetadata']);
 
 export {
   protoTimestampToIso,
@@ -31,7 +31,7 @@ function buildRendererRpcParams(method, body = {}) {
     throw new Error(`Unsupported renderer RPC method: ${String(method)}`);
   }
   const safeParams = { method };
-  if (method === 'GetCascadeTrajectory' || method === 'PeekContextState') {
+  if (method === 'GetCascadeTrajectory' || method === 'PeekContextState' || method === 'GetCascadeTrajectoryGeneratorMetadata') {
     const cid = typeof body?.cascadeId === 'string' ? body.cascadeId.trim() : '';
     if (!GUID_RE.test(cid)) throw new Error('Invalid cascadeId for renderer RPC');
     safeParams.cascadeId = cid;
@@ -40,9 +40,15 @@ function buildRendererRpcParams(method, body = {}) {
       const lsc = body?.lastStepCount !== undefined && body?.lastStepCount !== null ? Number(body.lastStepCount) : NaN;
       if (Number.isInteger(lsc) && lsc >= 0 && lsc <= 1000000) safeParams.lastStepCount = lsc;
       if (typeof body?.lastStepSig === 'string' && body.lastStepSig.length > 0 && body.lastStepSig.length <= 512) safeParams.lastStepSig = body.lastStepSig;
+    } else if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+      const off = body?.generatorMetadataOffset !== undefined && body?.generatorMetadataOffset !== null ? Number(body.generatorMetadataOffset) : 0;
+      safeParams.generatorMetadataOffset = Number.isInteger(off) && off >= 0 && off <= 1000000 ? off : 0;
+      safeParams.includeMessages = false;
     }
   } else if (method === 'GetUserStatus') {
+    // 手动强刷（forceRefresh）与严格被动开关（passiveQuotaOnly）都需要透传到渲染进程
     if (body?.forceRefresh === true) safeParams.forceRefresh = true;
+    safeParams.passiveQuotaOnly = body?.passiveQuotaOnly === true;
   } else if (method === 'GetAllCascadeTrajectories') {
     const rawMax = Number(body?.maxEntries);
     if (Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 4096) safeParams.maxEntries = rawMax;
@@ -887,7 +893,9 @@ const execWithLs = async (activeLs, retry = false) => {
       (minResetMs > 0 && activeAt > 0 && activeAt < minResetMs && now >= minResetMs);
     const isVisibleFg = !isRemoteWin && (typeof document === 'undefined' || document.visibilityState !== 'hidden');
     const lastAttempt = Math.max(activeAt, Number(lazy?.attemptAt || 0));
-    if (!forceQ && consumedOrReset && isVisibleFg && now - lastAttempt >= 300000) {
+    const passiveQuotaOnly = params?.passiveQuotaOnly === true;
+    // 手动强刷（forceQ）不受严格被动开关约束；其余路径 100% 走上游 passiveQuotaOnly 逻辑
+    if (!forceQ && !passiveQuotaOnly && consumedOrReset && isVisibleFg && now - lastAttempt >= 300000) {
       saveLazy({
         at: activeAt,
         attemptAt: now,
@@ -1058,6 +1066,47 @@ const execWithLs = async (activeLs, retry = false) => {
     }
     return { ok: false, error: 'renderer_summaries_unavailable' };
   }
+  const mapGm = (cm, si, forkBase = 0) => {
+    const u = cm.usage, csm = cm.chatStartMetadata, cw = csm && csm.contextWindowMetadata;
+    const cmMeta = cm.customMetadata && typeof cm.customMetadata === 'object' ? { used_claude: cm.customMetadata.used_claude, used_non_gemini_model: cm.customMetadata.used_non_gemini_model, ...(typeof cm.customMetadata.model_enum === 'string' && cm.customMetadata.model_enum ? { model_enum: cm.customMetadata.model_enum } : {}) } : undefined;
+    const rawStart = csm ? numVal(csm.startStepIndex) : undefined;
+    const startStepIndex = rawStart !== undefined ? (forkBase > 0 ? (rawStart >= forkBase ? rawStart - forkBase : 0) : rawStart) : undefined;
+    return {
+      stepIndices: si,
+      chatModel: {
+        model: numVal(cm.model), modelDisplayName: typeof cm.modelDisplayName === 'string' ? cm.modelDisplayName : undefined,
+        responseModel: typeof cm.responseModel === 'string' ? cm.responseModel : undefined, responseModelFull: typeof cm.responseModelFull === 'string' ? cm.responseModelFull : undefined,
+        customMetadata: cmMeta, timeToFirstToken: dur(cm.timeToFirstToken), streamingDuration: dur(cm.streamingDuration),
+        usage: { model: numVal(u.model), inputTokens: numStr(u.inputTokens), outputTokens: numStr(u.outputTokens), thinkingOutputTokens: numStr(u.thinkingOutputTokens), responseOutputTokens: numStr(u.responseOutputTokens), cacheWriteTokens: numStr(u.cacheWriteTokens), cacheReadTokens: numStr(u.cacheReadTokens), apiProvider: u.apiProvider, messageId: typeof u.messageId === 'string' ? u.messageId : undefined, responseId: typeof u.responseId === 'string' ? u.responseId : undefined },
+        retryInfos: Array.isArray(cm.retryInfos) ? cm.retryInfos.filter((ri) => ri && ri.usage).map((ri) => ({ usage: { outputTokens: numStr(ri.usage.outputTokens), responseOutputTokens: numStr(ri.usage.responseOutputTokens), thinkingOutputTokens: numStr(ri.usage.thinkingOutputTokens) } })) : [],
+        chatStartMetadata: csm ? { createdAt: ts(csm.createdAt), startStepIndex, checkpointIndex: numVal(csm.checkpointIndex), stepsCoveredByCheckpoint: numVal(csm.stepsCoveredByCheckpoint), contextWindowMetadata: cw ? { estimatedTokensUsed: numVal(cw.estimatedTokensUsed ?? (cw.tokenBreakdown && cw.tokenBreakdown.totalTokens)), maxContextTokens: numVal(cw.maxContextTokens) } : undefined } : undefined,
+      },
+    };
+  };
+  if (params.method === 'GetCascadeTrajectoryGeneratorMetadata') {
+    if (typeof activeLs.getCascadeTrajectoryGeneratorMetadata !== 'function') {
+      return { ok: false, error: 'renderer_gm_unavailable' };
+    }
+    const gmOffset = Number.isInteger(params.generatorMetadataOffset) && params.generatorMetadataOffset >= 0 ? params.generatorMetadataOffset : 0;
+    const page = await activeLs.getCascadeTrajectoryGeneratorMetadata({
+      cascadeId: params.cascadeId,
+      generatorMetadataOffset: gmOffset,
+      includeMessages: false,
+    });
+    const rawItems = (page && (Array.isArray(page.generatorMetadata) ? page.generatorMetadata : Array.isArray(page.generatorMetadatas) ? page.generatorMetadatas : [])) || [];
+    const gms = [];
+    for (let i = 0; i < rawItems.length; i += 1) {
+      const g = rawItems[i];
+      const cm = (g && g.chatModel) || (g && g.metadata && g.metadata.case === 'chatModel' ? g.metadata.value : null);
+      if (cm && cm.usage) gms.push(mapGm(cm, Array.isArray(g.stepIndices) ? g.stepIndices.map(Number) : [], 0));
+    }
+    const out = {
+      generatorMetadata: gms,
+      ...(numVal(page && page.numTotalGeneratorMetadata) !== undefined ? { numTotalGeneratorMetadata: numVal(page.numTotalGeneratorMetadata) } : {}),
+      ...(numVal(page && page.numTotalSteps) !== undefined ? { numTotalSteps: numVal(page.numTotalSteps) } : {}),
+    };
+    return gms.length >= 128 ? { ok: true, packed: JSON.stringify(out) } : { ok: true, data: out };
+  }
   if (params.method === 'GetCascadeTrajectory') {
     const lowerCid = String(params.cascadeId || '').toLowerCase();
     const preMap = getTrajPreCheckMap();
@@ -1191,26 +1240,9 @@ const execWithLs = async (activeLs, retry = false) => {
       }
       return item;
     });
-    const mapGm = (cm, si) => {
-      const u = cm.usage, csm = cm.chatStartMetadata, cw = csm && csm.contextWindowMetadata;
-      const cmMeta = cm.customMetadata && typeof cm.customMetadata === 'object' ? { used_claude: cm.customMetadata.used_claude, used_non_gemini_model: cm.customMetadata.used_non_gemini_model, ...(typeof cm.customMetadata.model_enum === 'string' && cm.customMetadata.model_enum ? { model_enum: cm.customMetadata.model_enum } : {}) } : undefined;
-      const rawStart = csm ? numVal(csm.startStepIndex) : undefined;
-      const startStepIndex = rawStart !== undefined ? (forkBase > 0 ? (rawStart >= forkBase ? rawStart - forkBase : 0) : rawStart) : undefined;
-      return {
-        stepIndices: si,
-        chatModel: {
-          model: numVal(cm.model), modelDisplayName: typeof cm.modelDisplayName === 'string' ? cm.modelDisplayName : undefined,
-          responseModel: typeof cm.responseModel === 'string' ? cm.responseModel : undefined, responseModelFull: typeof cm.responseModelFull === 'string' ? cm.responseModelFull : undefined,
-          customMetadata: cmMeta, timeToFirstToken: dur(cm.timeToFirstToken), streamingDuration: dur(cm.streamingDuration),
-          usage: { model: numVal(u.model), inputTokens: numStr(u.inputTokens), outputTokens: numStr(u.outputTokens), thinkingOutputTokens: numStr(u.thinkingOutputTokens), responseOutputTokens: numStr(u.responseOutputTokens), cacheWriteTokens: numStr(u.cacheWriteTokens), cacheReadTokens: numStr(u.cacheReadTokens), apiProvider: u.apiProvider, messageId: typeof u.messageId === 'string' ? u.messageId : undefined, responseId: typeof u.responseId === 'string' ? u.responseId : undefined },
-          retryInfos: Array.isArray(cm.retryInfos) ? cm.retryInfos.filter((ri) => ri && ri.usage).map((ri) => ({ usage: { outputTokens: numStr(ri.usage.outputTokens), responseOutputTokens: numStr(ri.usage.responseOutputTokens), thinkingOutputTokens: numStr(ri.usage.thinkingOutputTokens) } })) : [],
-          chatStartMetadata: csm ? { createdAt: ts(csm.createdAt), startStepIndex, checkpointIndex: numVal(csm.checkpointIndex), stepsCoveredByCheckpoint: numVal(csm.stepsCoveredByCheckpoint), contextWindowMetadata: cw ? { estimatedTokensUsed: numVal(cw.estimatedTokensUsed ?? (cw.tokenBreakdown && cw.tokenBreakdown.totalTokens)), maxContextTokens: numVal(cw.maxContextTokens) } : undefined } : undefined,
-        },
-      };
-    };
     const gms = [];
-    if (forkBase > 0) for (let i = 0; i < postGms.length; i += 1) gms.push(mapGm(postGms[i].cm, postGms[i].si));
-    else for (let i = 0; i < rawGms.length; i += 1) { const g = rawGms[i], cm = getCm(g); if (cm && cm.usage) gms.push(mapGm(cm, Array.isArray(g.stepIndices) ? g.stepIndices.map(Number) : [])); }
+    if (forkBase > 0) for (let i = 0; i < postGms.length; i += 1) gms.push(mapGm(postGms[i].cm, postGms[i].si, forkBase));
+    else for (let i = 0; i < rawGms.length; i += 1) { const g = rawGms[i], cm = getCm(g); if (cm && cm.usage) gms.push(mapGm(cm, Array.isArray(g.stepIndices) ? g.stepIndices.map(Number) : [], 0)); }
     const trajMeta = projectTrajMeta(rawTm), parentReferences = projectParentRefs(rawRefs);
     const dataObj = {
       status: rawStatus,
