@@ -29,7 +29,8 @@
     '.ag-cs-home-models-wrap[data-has-focus="1"] .ag-cs-home-model[data-focus="active"]{opacity:1;background:color-mix(in srgb,var(--ag-cs-accent) 12%,transparent);box-shadow:inset 2px 0 0 var(--ag-cs-accent)}.ag-cs-home-models-wrap[data-has-focus="1"] .ag-cs-home-chart-dot[data-focus="active"]{opacity:1}' +
     '.ag-cs-home-focus-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;border-radius:6px;background:var(--_k1);border:1px solid var(--_kb);font-size:11px;color:var(--foreground)}.ag-cs-home-focus-info{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ag-cs-home-focus-hint{font-size:11px;color:var(--muted-foreground);opacity:.86}' +
     '.ag-cs-home-focus-swatch{flex:none;width:8px;height:8px;border-radius:2px}' +
-    '.ag-cs-home-focus-reset{appearance:none;flex:none;height:22px;padding:0 8px;border-radius:5px;border:1px solid var(--_kb);background:var(--_tb);color:var(--_a);font-family:inherit;font-size:11px;font-weight:500;cursor:pointer}.ag-cs-home-focus-reset:hover{background:var(--ag-cs-hover-wash)}';
+    '.ag-cs-home-focus-reset{appearance:none;flex:none;height:22px;padding:0 8px;border-radius:5px;border:1px solid var(--_kb);background:var(--_tb);color:var(--_a);font-family:inherit;font-size:11px;font-weight:500;cursor:pointer}.ag-cs-home-focus-reset:hover{background:var(--ag-cs-hover-wash)}' +
+    '.ag-cs-home-metrics{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:var(--_k1);border:1px solid var(--_kb);box-shadow:var(--_kw)}.ag-cs-home-metric{appearance:none;margin:0;padding:2px 8px;border:1px solid transparent;border-radius:999px;background:0 0;color:var(--muted-foreground);font-family:inherit;font-size:11.5px;line-height:18px;white-space:nowrap;cursor:pointer;transition:var(--_t2),box-shadow .12s}.ag-cs-home-metric:hover:not([data-active]){background:var(--ag-cs-hover-wash);color:var(--foreground)}.ag-cs-home-metric[data-active]{background:var(--_k2);border-color:var(--_td);box-shadow:var(--_ks2);color:var(--foreground);font-weight:600}.ag-cs-home-metric:focus-visible{outline:2px solid var(--_a);outline-offset:1px}';
 
   const MODELS_CHART_I18N = Object.freeze({
     'zh-CN': { focusLabel: '聚焦模型', resetAll: '恢复全览' },
@@ -202,6 +203,7 @@
     const wrap = dv(HC + 'models-wrap', {
       'data-has-focus': activeFocus ? '1' : '0',
       'data-focused-model': activeFocus,
+      'data-metric-mode': data.metricMode === 'billable' ? 'billable' : 'all',
     });
     const interactiveTargets = [];
     let trendAreaEl = null;
@@ -378,7 +380,7 @@
     const listEl = dv(mC + 's');
     for (const m of shown) {
       const row = dv(mC, { 'data-model-id': m.id });
-      const inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
+      const inp = data.metricMode === 'billable' ? (m.input || 0) + (m.cacheWrite || 0) : (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
       row.title = `${m.id} · ${m.sessions} ${ui.sessionsUnit || 'sessions'}${m.tokens > 0 && m.subagentTokens > 0 ? ` · ${ui.swarmBadge || fb[2]} ${Math.round((m.subagentTokens / m.tokens) * 100)}%` : ''}`;
       ap(
         listEl,

@@ -229,6 +229,7 @@ export class UpdateStorageSubsystem {
       new UpdateService({
         currentVersion: cdp?.PLUGIN_VERSION || PKG_VERSION,
         channel: initialUpdateChannel,
+        targetDir: this.rootDir,
       });
     if (_testUpdateService && typeof _testUpdateService.setChannel === 'function') {
       try {

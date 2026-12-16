@@ -85,6 +85,7 @@
     kpiSessions: "Sessões",
     kpiCalls: "Mensagens",
     kpiTokens: "Total de tokens",
+    kpiBillableTokens: "Tokens cobráveis",
     kpiDays: "Dias ativos",
     kpiFavModel: "Modelo favorito",
     noModelUsage: "Ainda não há dados de uso de modelos",

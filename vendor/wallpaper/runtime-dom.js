@@ -7,7 +7,7 @@
   const isFn = (x) => typeof x === 'function';
   const pick = (k, r, opt) => G[k] || (typeof window !== 'undefined' && window[k]) || (req ? (opt ? (() => { try { return req(r); } catch { return null; } })() : req(r)) : null);
   const cMod = pick('__agPrismWpOpticsColor', './optics-color.js'), dMod = pick('__agPrismWpOpticsDna', './optics-dna.js', true), vMod = pick('__agPrismWpOpticsVision', './optics-vision.js', true), tMod = pick('__agPrismWpOpticsTokens', './optics-tokens.js');
-  const C = pick('__agPrismWpOpticsCss', './optics-css.js'), lMod = pick('__agPrismWpLivingStage', './living-stage.js');
+  const C = pick('__agPrismWpOpticsCss', './optics-css.js'), lMod = pick('__agPrismWpLivingStage', './living-stage.js'), layMod = pick('__agPrismWpOpticsLayout', './optics-layout.js', true);
   const curMod = pick('__agPrismWpRuntimeCurator', './runtime-curator.js'), varsMod = pick('__agPrismWpOpticsVarsApplier', './optics-vars-applier.js', true);
   const { clampNum: cl, rgbTuple } = cMod, { markNoTrOwned: mkOwn } = C;
   const VARS_ID = C.WALLPAPER_VARS_STYLE_ID || 'ag-prism-wp-vars-css', DOCK_ATTR = C.WALLPAPER_DOCK_OPEN_ATTR || 'data-ag-dock-open';
@@ -25,7 +25,10 @@
   const rm = (n) => { try { n?.remove?.(); } catch {} };
 
   function createRuntimeDomHelpers(ctx) {
-    const { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive: isHole, shouldPauseDynamic: isPaused } = ctx;
+    const { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive: isHole, isAnyHole: isRawHoleFn, shouldPauseDynamic: isPaused } = ctx;
+    const isRawHole = isFn(isRawHoleFn) ? isRawHoleFn : isHole;
+    const holeTracker = layMod?.createHoleCutoutTracker ? layMod.createHoleCutoutTracker({ win, doc, rt, isRawHole, onResync: () => { const prev = rt.holeMode; syncHoleAvoidance(); if (rt.holeMode !== prev) ctx.onHoleModeChange?.(); } }) : null;
+    const stopHoleTracking = () => { holeTracker?.stop?.(); };
     let sCache = new WeakMap(); const aCache = new Map();
     const resetDomCaches = () => { sCache = new WeakMap(); aCache.clear(); rt.lastBrandSig = ''; };
     const setSD = (el, pairs, pfx = '') => {
@@ -243,21 +246,31 @@
     }
     function syncHoleAvoidance() {
       if (rt.destroyed) return false;
-      const hole = isHole(), h = doc.documentElement;
-      if (!rt.state.enabled) { h?.removeAttribute?.(C.WALLPAPER_HOLE_ATTR); syncWpLiveAttr(); return hole; }
-      if (h) { setAD(h, C.WALLPAPER_HOLE_ATTR, hole ? '1' : null); if (hole && rt.peekActive) { rt.peekActive = false; h.removeAttribute?.(C.WALLPAPER_PEEK_ATTR); } }
+      const rawHole = isRawHole(), h = doc.documentElement;
+      if (!rt.state.enabled) { stopHoleTracking(); rt.holeMode = 'none'; holeTracker?.applyClip?.(''); h?.removeAttribute?.(C.WALLPAPER_HOLE_ATTR); syncWpLiveAttr(); return rawHole; }
+      const info = holeTracker ? holeTracker.measure() : { mode: rawHole ? 'full' : 'none', nodes: [], clipPath: '', sig: '' };
+      const mode = info.mode, isFull = mode === 'full';
+      const prevMode = rt.holeMode || (rt.lastHoleState ? 'full' : 'none');
+      rt.holeMode = mode;
+      if (h) {
+        setAD(h, C.WALLPAPER_HOLE_ATTR, isFull ? '1' : mode === 'cutout' ? 'cutout' : null);
+        if (rawHole && rt.peekActive) { rt.peekActive = false; h.removeAttribute?.(C.WALLPAPER_PEEK_ATTR); }
+      }
       syncWpLiveAttr();
       if (rt.rootEl) {
-        rt.rootEl.hidden = hole;
-        if (hole) { rt.rootEl.setAttribute('data-hole-hidden', '1'); if (rt.rootEl.style) rt.rootEl.style.display = 'none'; }
-        else { rt.rootEl.removeAttribute('data-hole-hidden'); if (rt.rootEl.style) rt.rootEl.style.display = ''; }
+        rt.rootEl.hidden = isFull;
+        if (isFull) { rt.rootEl.setAttribute('data-hole-hidden', '1'); if (rt.rootEl.style) rt.rootEl.style.display = 'none'; holeTracker?.applyClip?.(''); }
+        else { rt.rootEl.removeAttribute('data-hole-hidden'); if (rt.rootEl.style) rt.rootEl.style.display = ''; holeTracker?.applyClip?.(mode === 'cutout' ? info.clipPath : '', info.sig, info.nodes); }
       }
-      if (rt.splitCurtainEl) rt.splitCurtainEl.hidden = hole || !rt.splitActive;
-      rt.homePlaque.syncVisibilityOnly(hole);
-      const prev = rt.lastHoleState; rt.lastHoleState = hole;
-      if (hole) { syncBrandPriorityVars(false, null); rt.livingStage.stopAmbilight(false); rt.procEngine?.pause?.(true); rt.stageBridge?.syncLifecycle?.(true); }
-      else if (rt.state.enabled && (prev === true || (!rt.brandApplied && rt.curator.getActiveSlot()?.advanced?.brandResonance !== false))) applyCssVars();
-      return hole;
+      if (rt.splitCurtainEl) rt.splitCurtainEl.hidden = rawHole || !rt.splitActive;
+      rt.homePlaque.syncVisibilityOnly(rawHole);
+      const drawer = doc.body?.getAttribute?.('data-has-drawer-browser-hole') === 'true';
+      if (rawHole && !drawer && holeTracker) { holeTracker.observe(info.nodes); if (isFull) holeTracker.scheduleFollowup(); else holeTracker.clearFollowup(); }
+      else stopHoleTracking();
+      rt.lastHoleState = isFull;
+      if (isFull) { syncBrandPriorityVars(false, null); rt.livingStage.stopAmbilight(false); rt.procEngine?.pause?.(true); rt.stageBridge?.syncLifecycle?.(true); }
+      else if (rt.state.enabled && (prevMode === 'full' || (!rt.brandApplied && rt.curator.getActiveSlot()?.advanced?.brandResonance !== false))) applyCssVars();
+      return isFull;
     }
     function syncVideoPlayback() {
       if (rt.destroyed) return;
@@ -273,7 +286,7 @@
     function unmountSplitCurtain() { rt.stopSplitDrag?.(); rt.stopSplitDrag = null; rt.splitActive = false; doc.documentElement?.removeAttribute?.(C.WALLPAPER_SPLIT_ATTR); rm(rt.rawMirrorEl); rt.rawMirrorEl = null; rm(rt.splitCurtainEl); rt.splitCurtainEl = null; }
 
     function ensureSplitCurtain() {
-      if (rt.destroyed || !doc.body || !rt.state.enabled || isHole()) return;
+      if (rt.destroyed || !doc.body || !rt.state.enabled || isRawHole()) return;
       const h = doc.documentElement; h?.setAttribute?.(C.WALLPAPER_SPLIT_ATTR, '1');
       if (!rt.splitCurtainEl) {
         const cur = mkOwn(doc.createElement('div')); cur.id = C.WALLPAPER_SPLIT_ID; cur.setAttribute('data-prism-ignore', '1');
@@ -311,7 +324,7 @@
     function setSplit(active, pct) {
       if (rt.destroyed) return false;
       if (Number.isFinite(Number(pct))) rt.splitPct = cl(pct, 10, 90, 50);
-      rt.splitActive = Boolean(active) && rt.state.enabled && !isHole();
+      rt.splitActive = Boolean(active) && rt.state.enabled && !isRawHole();
       if (rt.splitActive) { applyCssVars(); ensureSplitCurtain(); } else unmountSplitCurtain();
       rt.livingStage.syncMicaLoop?.();
       notify(); return rt.splitActive;
@@ -335,6 +348,7 @@
       rm(rt.rawMirrorEl); rt.rawMirrorEl = rt.mediaEl = null; rt.mediaTag = rt.activeSrc = ''; revokeActiveObjectUrl();
     }
     function unmountRootLayer(removeStyle) {
+      stopHoleTracking(); rt.holeMode = 'none'; rt.lastHoleClipSig = '';
       resetStageTransform(); unmountSplitCurtain();
       rt.stageBridge?.teardownAll?.(); rt.livingStage.teardownAll(Boolean(removeStyle)); rt.homePlaque.unmount();
       rt.peekActive = false; rt.highlightRolloff = 0; unmountMediaNode(); rm(rt.rootEl);
@@ -354,7 +368,7 @@
       if (uri) grain.style.backgroundImage = `url("${uri}")`;
       el.appendChild(stage); el.appendChild(amb); el.appendChild(dim); el.appendChild(grain);
       if (doc.body.firstChild && isFn(doc.body.insertBefore)) doc.body.insertBefore(el, doc.body.firstChild); else doc.body.appendChild(el);
-      rt.rootEl = el; rt.stageEl = stage; rt.ambientEl = amb; rt.dimEl = dim; rt.grainEl = grain; return el;
+      rt.rootEl = el; rt.stageEl = stage; rt.ambientEl = amb; rt.dimEl = dim; rt.grainEl = grain; rt.lastHoleClipSig = ''; return el;
     }
     function attachFxAndProcedural(bgCanvas) {
       if (rt.destroyed || !rt.rootEl) return;
@@ -468,7 +482,7 @@
     }
 
     return {
-      syncBrandPriorityVars, syncDockOpenAttr, syncWpLiveAttr, applyCssVars, cancelCssBatchRaf, clearCssVarsAndAttrs, ensureStyleTag, syncHoleAvoidance,
+      syncBrandPriorityVars, syncDockOpenAttr, syncWpLiveAttr, applyCssVars, cancelCssBatchRaf, clearCssVarsAndAttrs, ensureStyleTag, syncHoleAvoidance, stopHoleTracking,
       ensureRootLayer, unmountRootLayer, unmountMediaNode, attachFxAndProcedural, releaseFxCanvas,
       syncProceduralState, ensureSplitCurtain, unmountSplitCurtain, setSplit, syncVideoPlayback,
       clearVideoTimers, revokeActiveObjectUrl, activateBuiltinFallback, tryImageBlobFallback, cancelParallaxRaf, resetStageTransform, mountLiveScene,

@@ -2380,6 +2380,7 @@ test('Adversarial follow-up fixes: langProbe auto/html[lang] precedence, collaps
             path.join(ROOT, 'installer/common/WindowsShortcut.cs'),
             path.join(ROOT, 'installer/common/RuntimeChannels.cs'),
             path.join(ROOT, 'installer/watcher/Program.cs'),
+            path.join(ROOT, 'installer/watcher/OneShotRelaunch.cs'),
             path.join(ROOT, 'installer/watcher/FilePicker.cs'),
           ],
           { windowsHide: true, stdio: 'pipe' }
@@ -3182,6 +3183,7 @@ test('Wave 5 P0: Watcher handoff (.archive-task-pending.json) escapes Job Object
             path.join(ROOT, 'installer/common/WindowsShortcut.cs'),
             path.join(ROOT, 'installer/common/RuntimeChannels.cs'),
             path.join(ROOT, 'installer/watcher/Program.cs'),
+            path.join(ROOT, 'installer/watcher/OneShotRelaunch.cs'),
             path.join(ROOT, 'installer/watcher/FilePicker.cs'),
           ],
           { windowsHide: true, stdio: 'pipe' }

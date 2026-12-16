@@ -261,12 +261,13 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
     'ag-prism-wp-hitl-rim',
     'ag-prism-wp-ripple-ring',
     'ag-prism-wp-split-curtain',
+    'ag-prism-wp-hole-css',
   ].forEach((id) => {
     try { document.getElementById?.(id)?.remove?.(); } catch {}
   });
   try {
-    document.querySelectorAll?.('[data-ag-prism-wp-hidden]')?.forEach?.((el) => {
-      el.removeAttribute?.('data-ag-prism-wp-hidden');
+    ['data-ag-prism-wp-hidden', 'data-ag-wp-cutout-clear', 'data-ag-wp-cutout-bar'].forEach((a) => {
+      document.querySelectorAll?.('[' + a + ']')?.forEach?.((el) => { el.removeAttribute?.(a); });
     });
   } catch {}
   try {

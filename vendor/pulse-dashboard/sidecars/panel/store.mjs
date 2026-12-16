@@ -103,7 +103,7 @@ export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
       winKey = /week|7d|7_days/i.test(qi.window) ? 'weekly' : '5h';
     } else if (resetTime) {
       const resetMs = Date.parse(resetTime);
-      if (Number.isFinite(resetMs) && resetMs - now > 12 * 3600 * 1000) {
+      if (Number.isFinite(resetMs) && resetMs - now > 6 * 3600 * 1000) {
         winKey = 'weekly';
       }
     }
@@ -149,19 +149,15 @@ export class MetricsStore {
     if (cdpPort && typeof client.setCdpPort === 'function') client.setCdpPort(cdpPort);
 
     const history = opts.history || new SessionHistory(join(resolvedDataDir, 'history-v1'));
-    const onTrajectory = opts.onTrajectory || null;
-    const onBackgroundResult = opts.onBackgroundResult || null;
-    const background = opts.background;
-    const transcripts = opts.transcripts;
-    const owns = opts.owns || (() => true);
-
+    const background = opts.background, owns = opts.owns || (() => true);
     this.dataDir = resolvedDataDir;
     this.client = client;
     this.quotaScopeKey = opts.quotaScopeKey;
     this.history = history;
-    this.onTrajectory = onTrajectory;
-    this.onBackgroundResult = onBackgroundResult;
-    this.transcripts = transcripts;
+    this.onTrajectory = opts.onTrajectory || null;
+    this.onBackgroundResult = opts.onBackgroundResult || null;
+    this.onLiveUsageSnapshot = typeof opts.onLiveUsageSnapshot === 'function' ? opts.onLiveUsageSnapshot : null;
+    this.transcripts = opts.transcripts;
     this.owns = owns;
     this.background =
       background === undefined
@@ -179,9 +175,11 @@ export class MetricsStore {
       maxAgents: 24,
       refreshMs: 30000,
       onSource: async (scope, id, raw, options = {}) => {
-        if (this.owned() && scope === this.storageScope() && this.onTrajectory && (!options.isCurrent || options.isCurrent() === true)) {
-          await this.onTrajectory(scope, id, raw, options);
-        }
+        if (!this.owned() || scope !== this.storageScope() || (options.isCurrent && options.isCurrent() !== true)) return;
+        if (this.onTrajectory) await this.onTrajectory(scope, id, raw, options);
+        const parentId = options?.guardKey?.id, baseSum = this._findSummary(id);
+        const summary = parentId && parentId !== id ? { ...(baseSum || {}), parentConversationId: baseSum?.parentConversationId || parentId, subagent: true } : baseSum;
+        this._emitLiveUsage(scope, id, raw, null, summary);
       },
       onUpdate: async (scope, id, taskUsage, delegatedConversations) => {
         const entry = this.sessions.get(id);
@@ -199,10 +197,14 @@ export class MetricsStore {
     });
   }
 
-  setCdpPort(port) {
-    if (this.client && typeof this.client.setCdpPort === 'function') {
-      this.client.setCdpPort(port);
-    }
+  setCdpPort(port) { if (this.client && typeof this.client.setCdpPort === 'function') this.client.setCdpPort(port); }
+  _findSummary(id) {
+    const low = String(id || '').toLowerCase(), map = this.client?.reader?.summaries;
+    return this.summaries.find((s) => s?.id?.toLowerCase?.() === low) || map?.[id] || map?.[low] || null;
+  }
+  _emitLiveUsage(scope, conversationId, raw, fresh = null, summary = null) {
+    if (!this.onLiveUsageSnapshot || !raw || raw.unchanged === true) return;
+    try { const r = this.onLiveUsageSnapshot({ scope, conversationId, raw, fresh, summary }); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch {}
   }
 
   storageScope(identity = this.identity) { return identity || LOCAL_SCOPE; }
@@ -676,6 +678,7 @@ export class MetricsStore {
         if (current()) this.persistenceError = '统计暂时无法保存到本地';
       }
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
+      this._emitLiveUsage(scope, id, raw, fresh, this._findSummary(id));
       return entry.data;
     })()
       .catch(error => {

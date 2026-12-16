@@ -641,6 +641,7 @@ test('P1 #2: atomic compatSeeded guard in channel-orchestrator, main-UI anchor +
     delayMs: 5,
   }), true);
   await new Promise((r) => setTimeout(r, 60));
+  guard.cancelCompatSeedProbe();
   assert.equal(noAnchorApplies, 0);
   assert.equal(noAnchorEnv.win.__agPrismCompatSeededDone, undefined);
 
@@ -665,9 +666,12 @@ test('P1 #2: atomic compatSeeded guard in channel-orchestrator, main-UI anchor +
   const convAnchor = retryEnv.doc.createElement('div');
   convAnchor.setAttribute('data-testid', 'conversation-view');
   retryEnv.doc.body.appendChild(convAnchor);
-  await new Promise((r) => setTimeout(r, 65));
+  for (let w = 0; w < 20 && retryEnv.win.__agPrismCompatSeededDone !== true; w++) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
   assert.equal(retryCalls, 2);
   assert.equal(retryEnv.win.__agPrismCompatSeededDone, true);
+  guard.cancelCompatSeedProbe();
 
   // Cancel while onApply promise is pending must abort without setting __agPrismCompatSeededDone
   const cancelEnv = createCompatEnv();
@@ -683,7 +687,9 @@ test('P1 #2: atomic compatSeeded guard in channel-orchestrator, main-UI anchor +
     onApply: () => new Promise((r) => { resolvePendingAck = r; }),
     delayMs: 5,
   }), true);
-  await new Promise((r) => setTimeout(r, 25));
+  for (let w = 0; w < 20 && typeof resolvePendingAck !== 'function'; w++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
   assert.equal(typeof resolvePendingAck, 'function');
   guard.cancelCompatSeedProbe();
   resolvePendingAck(true);

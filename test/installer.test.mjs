@@ -539,7 +539,7 @@ test(
       assert.equal(installResult.ok, true);
       assert.equal(installResult.nativePluginDeployed, true);
       assert.equal(installResult.preservedExistingConfig, false);
-      assert.deepEqual(installResult.injectedPages, ['Antigravity']);
+      assert.equal(fs.existsSync(path.join(installDir, '.watch.pid')), false, 'installer.exe must NOT leave a resident watcher running');
       const hostRegistryAfterInstall = JSON.parse(fs.readFileSync(sandboxHostCfgPath, 'utf8'));
       assert.deepEqual(hostRegistryAfterInstall.plugins['obsidian-prism'], { enabled: true });
       assert.ok(fs.existsSync(path.join(installDir, 'obsidian-prism-watcher.exe')));
@@ -553,7 +553,16 @@ test(
       for (const chId of ['telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu']) {
         assert.ok(fs.existsSync(path.join(installDir, 'runtime-channels', `${chId}.js`)), `installer.exe must deploy runtime-channels/${chId}.js`);
       }
-      assert.ok(fs.existsSync(path.join(installDir, '.watch.pid')));
+
+      // Explicitly launch legacy --watch mode to exercise watcher CDP injection, hot-reload & yield contracts
+      const watcherExe = path.join(installDir, 'obsidian-prism-watcher.exe');
+      const standaloneWatcher = spawn(
+        watcherExe,
+        ['--watch', '--dir', installDir, '--plugin-dir', nativePluginDir, '--cdp-port', String(port), '--no-native-daemon'],
+        { stdio: 'ignore', windowsHide: true }
+      );
+      standaloneWatcher.unref();
+      await waitFor(() => (fs.existsSync(path.join(installDir, '.watch.pid')) && mockCdp.getLastInjectedExpr() ? true : null), 10000, 100);
 
       // Verify full 5-channel native Sidecar plugin directory deployed cleanly
       assert.ok(fs.existsSync(path.join(nativePluginDir, 'plugin.json')));
@@ -606,7 +615,6 @@ test(
       assert.ok(injectedExpr.includes(`"lightPreset":"${expectedCfgObj.lightPreset}"`));
 
       // Verify watcher --once CLI mode works standalone against CDP
-      const watcherExe = path.join(installDir, 'obsidian-prism-watcher.exe');
       const onceOut = path.join(workDir, 'once.json');
       await runExe(
         watcherExe,
@@ -947,6 +955,10 @@ test(
       );
       const statusObj = JSON.parse(fs.readFileSync(outStatus, 'utf8'));
       assert.equal(statusObj.nativeDaemonAlive, true);
+      assert.equal(typeof statusObj.startupShortcut, 'boolean');
+      assert.equal(statusObj.watcherResident, false);
+      assert.equal(statusObj.watcherMode, 'on-demand');
+      assert.equal(fs.existsSync(path.join(installDir, '.watch.pid')), false, 'installer.exe must NOT spawn resident watcher');
 
       // Wait for all 6 privileged 5-channel bindings to be registered by sidecars/daemon/main.mjs
       const requiredBindings = [
@@ -983,6 +995,15 @@ test(
       }
       assert.equal(mockCdp.getInjectedTargetIds().includes('BARE_UNTITLED_1'), false, 'Bare Untitled window must never be injected');
       assert.equal(mockCdp.getConnectedTargetIds().includes('BARE_UNTITLED_1'), false, 'Bare Untitled window must not even be connected');
+
+      // Explicitly launch legacy --watch watcher to verify #433 single-sovereignty lock while sidecar.json exists vs removed
+      const watchProc433 = spawn(
+        path.join(installDir, 'obsidian-prism-watcher.exe'),
+        ['--watch', '--dir', installDir, '--plugin-dir', nativePluginDir, '--cdp-port', String(port)],
+        { stdio: 'ignore', windowsHide: true, env: bareEnv }
+      );
+      watchProc433.unref();
+      await waitFor(() => (fs.existsSync(path.join(installDir, '.watch.pid')) ? true : null), 8000, 100);
 
       // Kill the native daemon: #433 single-sovereignty yields while sidecar.json exists, then auto-respawns once sidecar.json is removed
       const pidFile = path.join(nativePluginDir, '.daemon.pid');
@@ -1167,7 +1188,14 @@ test(
       );
       assert.ok(Array.isArray(patchedRecord.patchedPaths) && patchedRecord.patchedPaths.length === 1);
 
-      // Verify background Watcher writes shared .relaunch-prompt-state.json deduplication lock once
+      // Verify installer.exe did not start a resident watcher; launch legacy --watch to test .relaunch-prompt-state.json deduplication lock
+      assert.equal(fs.existsSync(path.join(installDir, '.watch.pid')), false);
+      const bareWatcher = spawn(
+        path.join(installDir, 'obsidian-prism-watcher.exe'),
+        ['--watch', '--dir', installDir, '--plugin-dir', nativePluginDir, '--no-native-daemon'],
+        { stdio: 'ignore', windowsHide: true, env: testEnv }
+      );
+      bareWatcher.unref();
       const promptStatePath = path.join(nativePluginDir, '.relaunch-prompt-state.json');
       const stateObj = await waitFor(() => {
         if (!fs.existsSync(promptStatePath)) return null;
@@ -1880,8 +1908,8 @@ test('Windows C# installer & watcher bilingual i18n coverage: InstallerI18n cont
   ]) {
     assert.ok(setupCs.includes(`"${phrase}"`), `setup/Program.cs must include English UI phrase: ${phrase}`);
   }
-  assert.ok(cdpCs.includes('"Obsidian Prism · Restore UI Connection"'));
-  assert.ok(cdpCs.includes('Reopen Antigravity now to restore the Obsidian Prism interface?'));
+  assert.ok(cdpCs.includes('"Enable Obsidian Prism Connection"'));
+  assert.ok(cdpCs.includes('Repair and reopen the window now?'));
 
   // 4. Static audit: every non-comment CJK string literal in the 3 C# files must be inside InstallerI18n.Tr/TrFormat
   // (except explicit CJK keyword matching in IndexOf), and every Tr/TrFormat call must have a clean non-CJK English second arg.
@@ -2105,6 +2133,8 @@ test(
           '    res["textZh"] = CdpHelper.GetCdpRelaunchPromptText();',
           '    Thread.CurrentThread.CurrentUICulture = new CultureInfo("zh-TW");',
           '    res["cultureZhTw"] = InstallerI18n.EffectiveLang;',
+          '    res["captionZhTw"] = CdpHelper.GetCdpRelaunchPromptCaption();',
+          '    res["textZhTw"] = CdpHelper.GetCdpRelaunchPromptText();',
           '    Environment.SetEnvironmentVariable("AG_PRISM_LANG", "en");',
           '    res["envEnOverZh"] = InstallerI18n.EffectiveLang;',
           '    Thread.CurrentThread.CurrentUICulture = new CultureInfo("en-US");',
@@ -2170,13 +2200,15 @@ test(
       assert.equal(out.parsePairOk, true);
       assert.equal(out.parseEqOk, true);
 
-      assert.equal(out.captionEn, 'Obsidian Prism · Restore UI Connection');
+      assert.equal(out.captionEn, 'Enable Obsidian Prism Connection');
       assert.equal(/[\u4e00-\u9fa5]/.test(out.captionEn), false);
       assert.equal(/[\u4e00-\u9fa5]/.test(out.textEn), false);
-      assert.ok(out.textEn.includes('--remote-debugging-port=0'));
+      assert.equal(out.textEn.includes('--remote-debugging-port=0'), false, 'English relaunch prompt must avoid CLI jargon');
       assert.ok(out.textEn.includes('Obsidian Prism'));
-      assert.ok(out.captionZh.includes('恢复界面连接'));
-      assert.ok(out.textZh.includes('--remote-debugging-port=0'));
+      assert.ok(out.captionZh.includes('启用 Obsidian Prism 连接'));
+      assert.equal(out.textZh.includes('--remote-debugging-port=0'), false, 'Chinese relaunch prompt must avoid CLI jargon');
+      assert.ok(out.captionZhTw.includes('啟用 Obsidian Prism 連線'));
+      assert.ok(out.textZhTw.includes('24 小時內不再提示'));
 
       // Verify English WinForms button labels fit comfortably inside 96-DPI button widths with >= 12px horizontal padding
       assert.ok(out.widths.uninstallEn <= 136 - 12, `Uninstall & Reset width ${out.widths.uninstallEn}px exceeds safe fit in 136px`);
@@ -2271,10 +2303,18 @@ test(
 
       const installEnRes = JSON.parse(fs.readFileSync(outInstallEn, 'utf8'));
       assert.equal(installEnRes.ok, true);
-      assert.deepEqual(installEnRes.injectedPages, ['Antigravity']);
+      assert.equal(fs.existsSync(path.join(installDir, '.watch.pid')), false, 'installer.exe must NOT spawn resident watcher');
       assert.equal(/[\u4e00-\u9fa5]/.test(installEnRes.headline), false, `English headline had CJK: ${installEnRes.headline}`);
       assert.equal(/[\u4e00-\u9fa5]/.test(installEnRes.detail), false, `English detail had CJK: ${installEnRes.detail}`);
       assert.ok(installEnRes.headline.includes('Installed!'));
+
+      const watcherExe = path.join(installDir, 'obsidian-prism-watcher.exe');
+      const enWatcher = spawn(
+        watcherExe,
+        ['--watch', '--lang=en', '--dir', installDir, '--plugin-dir', nativePluginDir, '--cdp-port', String(port), '--no-native-daemon'],
+        { stdio: 'ignore', windowsHide: true, env: { ...process.env, AG_PRISM_LANG: 'zh' } }
+      );
+      enWatcher.unref();
 
       const watchLogPath = path.join(installDir, 'watch.log');
       const watchLogEn = await waitFor(() => {
@@ -2287,11 +2327,12 @@ test(
       assert.equal(/[\u4e00-\u9fa5]/.test(watchLogEn), false, `English watch.log must not contain CJK: ${watchLogEn}`);
 
       // 4. Watcher --help --lang en
-      const watcherExe = path.join(installDir, 'obsidian-prism-watcher.exe');
       await runExe(watcherExe, ['--help', '--lang', 'en', '--out', outWatcherHelpEn], 10000, { ...process.env, AG_PRISM_LANG: 'zh' });
       const watcherHelpEn = fs.readFileSync(outWatcherHelpEn, 'utf8');
       assert.equal(/[\u4e00-\u9fa5]/.test(watcherHelpEn), false);
       assert.ok(watcherHelpEn.includes('Obsidian Prism Background Watcher'));
+      assert.ok(watcherHelpEn.includes('--once-archive'));
+      assert.ok(watcherHelpEn.includes('--once-relaunch'));
 
       // 5. Silent uninstall in English mode via AG_PRISM_LANG=en
       await runExe(
@@ -3240,3 +3281,149 @@ test('#433 Watcher single-sovereignty lock: ShouldSuppressNativeDaemonRespawn su
   assert.ok(fnMatch[0].includes('"sidecars", "daemon", "sidecar.json"'), 'ShouldSuppressNativeDaemonRespawn must check sidecars/daemon/sidecar.json');
   assert.ok(fnMatch[0].includes('hasSc ||'), 'ShouldSuppressNativeDaemonRespawn must return true immediately when native sidecar.json exists');
 });
+
+test(
+  'Windows watcher.exe de-residency: setup removes startup shortcut & resident --watch; --once-archive and --once-relaunch escape 0x2000 Job Object safely',
+  { skip: process.platform !== 'win32' ? 'Windows-only de-residency E2E test' : false },
+  async () => {
+    const setupCs = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'setup', 'Program.cs'), 'utf8');
+    const watcherCs = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'watcher', 'Program.cs'), 'utf8');
+    const oneShotCs = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'watcher', 'OneShotRelaunch.cs'), 'utf8');
+    assert.equal(setupCs.includes('CreateStartupShortcut('), false, 'setup must NOT call or define CreateStartupShortcut');
+    assert.ok(setupCs.includes('RemoveLegacyStartupShortcut('), 'setup must clean legacy Startup shortcut');
+    assert.equal(setupCs.includes('--watch --dir '), false, 'setup must NOT launch resident --watch on install');
+    assert.ok(setupCs.includes('st["watcherResident"]'), 'setup --status must report watcherResident');
+    assert.ok(setupCs.includes('st["watcherMode"] = "on-demand"'), 'setup --status must report on-demand mode');
+    assert.ok(watcherCs.includes('9BA05972-F6A8-11CF-A442-00A0C90A8F39'), 'watcher must use Explorer IShellWindows COM CLSID');
+    assert.ok(watcherCs.includes('--once-archive') && watcherCs.includes('--once-relaunch') && watcherCs.includes('--once-relaunch-prompt'), 'watcher must implement all one-shot modes');
+    assert.ok(watcherCs.includes('NeedsJobEscape()') && watcherCs.includes('CreateProcessW(') && watcherCs.includes('ErrorAccessDenied'), 'watcher must use Level 1 CreateProcessW + Level 2 Explorer COM escape on err=5');
+    assert.ok(watcherCs.includes('EnforceChildEscapedJobGuard(') && oneShotCs.includes('EnforceChildEscapedJobGuard('), 'watcher must enforce bidirectional fail-closed job escape');
+    assert.ok(watcherCs.includes('OneShotWatchdogMs = 210000') && watcherCs.includes('180000, out ec'), 'watcher must allow up to 180s archive + 210s watchdog');
+    assert.ok(watcherCs.includes('string.IsNullOrEmpty(_logFile)'), 'watcher Log() must record --once-* diagnostics when _logFile is set');
+
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-prism-oneshot-'));
+    const watcherExe = path.join(workDir, 'obsidian-prism-watcher.exe');
+    const archDir = path.join(workDir, 'archive');
+    const pluginDir = path.join(workDir, 'plugin');
+    const scDir = path.join(pluginDir, 'sidecars', 'daemon');
+    fs.mkdirSync(archDir, { recursive: true });
+    fs.mkdirSync(scDir, { recursive: true });
+    let cdpSrv = null;
+    try {
+      buildInstaller({ watcherOnly: true, outputPath: watcherExe });
+
+      // 1) --once-archive claims pending task, runs script, exits 0, leaves zero .watch.pid
+      const archMarker = path.join(workDir, 'arch-marker.txt');
+      fs.writeFileSync(
+        path.join(scDir, 'conversation-archive.mjs'),
+        `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(archMarker)}, process.argv.slice(2).join('|'), 'utf8');\n`,
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(archDir, '.archive-task-pending.json'),
+        JSON.stringify({ id: 'oneshot-1', action: 'archive-and-restart', requestedAt: new Date().toISOString() }),
+        'utf8'
+      );
+      const archOut = path.join(workDir, 'arch-out.json');
+      await runExe(watcherExe, ['--once-archive', '--dir', workDir, '--archive-dir', archDir, '--plugin-dir', pluginDir, '--out', archOut], 15000);
+      await waitFor(() => (fs.existsSync(archMarker) && fs.existsSync(archOut) ? true : null), 8000, 100);
+      assert.ok(fs.readFileSync(archMarker, 'utf8').startsWith('--run-task='));
+      assert.equal(fs.existsSync(path.join(archDir, '.archive-task-pending.json')), false);
+      assert.equal(fs.existsSync(path.join(workDir, '.watch.pid')), false);
+      assert.ok(fs.existsSync(path.join(workDir, 'watch.log')), '--once-archive must persist watch.log diagnostics');
+
+      // 1b) --once-relaunch-prompt exits cleanly (0) when suppressed and logs nothing invasive
+      const promptOut = path.join(workDir, 'prompt-out.json');
+      await runExe(watcherExe, ['--once-relaunch-prompt', '--dir', workDir, '--plugin-dir', pluginDir, '--out', promptOut, '--no-relaunch-prompt'], 10000);
+      assert.equal(JSON.parse(fs.readFileSync(promptOut, 'utf8')).ok, true);
+
+      // 2) --once-relaunch refuses non-Antigravity exePath & unsafe args and deletes task file
+      const badTask = path.join(workDir, '.relaunch-task-bad.json');
+      const badOut = path.join(workDir, 'bad-out.json');
+      fs.writeFileSync(badTask, JSON.stringify({ hostPid: 999999, exePath: process.execPath, args: ['--remote-debugging-port=0'] }), 'utf8');
+      await assert.rejects(() => runExe(watcherExe, ['--once-relaunch', '--task-file', badTask, '--escaped', '--out', badOut], 10000));
+      assert.equal(fs.existsSync(badTask), false, 'Rejected task file must be cleaned up');
+      assert.equal(JSON.parse(fs.readFileSync(badOut, 'utf8')).ok, false);
+
+      const badArgTask = path.join(workDir, '.relaunch-task-badarg.json');
+      const stubDir = path.join(workDir, 'stub');
+      fs.mkdirSync(stubDir, { recursive: true });
+      const stubExe = path.join(stubDir, 'Antigravity.exe');
+      const relaunchMarker = path.join(workDir, 'relaunch-marker.txt');
+      const stubCs = path.join(workDir, 'stub.cs');
+      fs.writeFileSync(
+        stubCs,
+        `using System; using System.IO; class S { static void Main(string[] a) { File.WriteAllText(${JSON.stringify(relaunchMarker)}, string.Join("|", a) + "|ENV=" + (Environment.GetEnvironmentVariable("ELECTRON_RUN_AS_NODE") ?? "")); } }`,
+        'utf8'
+      );
+      const csc = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+      execFileSync(csc, ['/nologo', `/out:${stubExe}`, stubCs]);
+
+      fs.writeFileSync(badArgTask, JSON.stringify({ hostPid: 999999, exePath: stubExe, args: ['not-a-flag'] }), 'utf8');
+      await assert.rejects(() => runExe(watcherExe, ['--once-relaunch', '--task-file', badArgTask, '--escaped'], 10000));
+      assert.equal(fs.existsSync(badArgTask), false);
+
+      // 3) --once-relaunch valid stub Antigravity.exe + app_storage.json suspend/restore + loopback CDP Browser.close
+      let browserCloseHit = false;
+      const appStoragePath = path.join(workDir, 'app_storage.json');
+      fs.writeFileSync(appStoragePath, JSON.stringify({ runInBackground: 'true', keep: 1 }), 'utf8');
+      cdpSrv = http.createServer((req, res) => {
+        const p = cdpSrv.address().port;
+        if (req.url === '/json/version') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ Browser: 'Electron/35', webSocketDebuggerUrl: `ws://127.0.0.1:${p}/devtools/browser/test` }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      cdpSrv.on('upgrade', (req, socket) => {
+        socket.on('error', () => {});
+        const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+        socket.on('data', (chunk) => {
+          if (chunk.length < 6) return;
+          const masked = (chunk[1] & 0x80) !== 0;
+          const len = chunk[1] & 0x7f;
+          const off = masked ? 6 : 2;
+          const raw = chunk.subarray(off, off + len);
+          const text = (masked ? Buffer.from(raw.map((b, i) => b ^ chunk[2 + (i & 3)])) : raw).toString('utf8');
+          if (text.includes('Browser.close')) {
+            browserCloseHit = true;
+            const resp = Buffer.from('{"id":1,"result":{}}', 'utf8');
+            socket.write(Buffer.concat([Buffer.from([0x81, resp.length]), resp]));
+            socket.end();
+          }
+        });
+      });
+      await new Promise((r) => cdpSrv.listen(0, '127.0.0.1', r));
+      const goodTask = path.join(workDir, '.relaunch-task-good.json');
+      const goodOut = path.join(workDir, 'good-out.json');
+      fs.writeFileSync(
+        goodTask,
+        JSON.stringify({
+          schema: 1,
+          hostPid: 999999,
+          exePath: stubExe,
+          args: ['--remote-debugging-port=0'],
+          cdpPort: cdpSrv.address().port,
+          appStoragePath,
+          maxWaitMs: 3000,
+          pollMs: 50,
+          settleMs: 50,
+        }),
+        'utf8'
+      );
+      await runExe(watcherExe, ['--once-relaunch', '--task-file', goodTask, '--escaped', '--out', goodOut], 15000, { ...process.env, ELECTRON_RUN_AS_NODE: '1' });
+      assert.equal(browserCloseHit, true, 'must send CDP Browser.close');
+      assert.equal(fs.existsSync(goodTask), false, 'must clean up task file');
+      assert.equal(JSON.parse(fs.readFileSync(appStoragePath, 'utf8')).runInBackground, 'true', 'must restore runInBackground');
+      await waitFor(() => (fs.existsSync(relaunchMarker) ? true : null), 5000, 50);
+      assert.equal(fs.readFileSync(relaunchMarker, 'utf8'), '--remote-debugging-port=0|ENV=', 'must relaunch without ELECTRON_RUN_AS_NODE');
+      assert.equal(JSON.parse(fs.readFileSync(goodOut, 'utf8')).ok, true);
+    } finally {
+      if (cdpSrv) await new Promise((r) => cdpSrv.close(r)).catch(() => {});
+      try { fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 }); } catch {}
+    }
+  }
+);

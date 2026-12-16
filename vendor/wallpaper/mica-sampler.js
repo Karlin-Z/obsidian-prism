@@ -97,7 +97,7 @@
     let micaNodeCache = [null, null, null, null, null];
     let lastMicaRgbs = [null, null, null, null, null];
     let lastMicaNodes = [null, null, null, null, null];
-    let activeStaticUrls = [], staticResizeTimer = null, staticResizeBound = false;
+    let activeStaticUrls = [], staticResizeTimer = null, staticResizeBound = false, pendingStaticOpts = null;
     let lastStaticContentSig = '', lastStaticGeomSig = '', lastStaticSrc = '', staticBakeGen = 0, activeStaticBake = null, sceneEpoch = 0;
     const micaApplied = new Set();
 
@@ -205,23 +205,27 @@
       zeroCanvas(micaCanvas2); micaCanvas2 = micaCtx2 = null;
       revokeStaticUrls();
     };
-    const onStaticResize = () => {
-      if (isDestroyed() || !canEnableMica() || getMediaTag() !== 'IMG') { staticResizeTimer = clrT(staticResizeTimer); return; }
+    const clearStaticResize = () => { staticResizeTimer = clrT(staticResizeTimer); pendingStaticOpts = null; };
+    const onStaticResize = (opts) => {
+      if (isDestroyed() || !canEnableMica() || getMediaTag() !== 'IMG') { clearStaticResize(); return; }
+      if (opts && typeof opts === 'object' && !('type' in opts)) pendingStaticOpts = opts;
       staticResizeTimer = clrT(staticResizeTimer);
       staticResizeTimer = setTimeout(() => {
-        staticResizeTimer = null;
-        if (!isDestroyed() && canEnableMica() && getMediaTag() === 'IMG') bakeStaticImgMica(true);
+        const nextOpts = pendingStaticOpts;
+        staticResizeTimer = null; pendingStaticOpts = null;
+        if (!isDestroyed() && canEnableMica() && getMediaTag() === 'IMG') bakeStaticImgMica(true, nextOpts || undefined);
       }, IMG_RESIZE_DEBOUNCE_MS);
     };
+    const onWinStaticResize = () => onStaticResize(null);
     const syncStaticResizeListener = (bind) => {
       if (bind === staticResizeBound) return;
       staticResizeBound = bind;
-      try { if (bind) win?.addEventListener?.('resize', onStaticResize, { passive: true }); else win?.removeEventListener?.('resize', onStaticResize); } catch {}
+      try { if (bind) win?.addEventListener?.('resize', onWinStaticResize, { passive: true }); else win?.removeEventListener?.('resize', onWinStaticResize); } catch {}
     };
 
     function clearMicaDom() {
       cancelActiveStaticBake();
-      staticResizeTimer = clrT(staticResizeTimer);
+      clearStaticResize();
       syncStaticResizeListener(false);
       revokeStaticUrls();
       lastMicaVars = {};
@@ -242,7 +246,7 @@
     }
 
     function stopMica(clearVars) {
-      micaTimer = clrT(micaTimer); staticResizeTimer = clrT(staticResizeTimer); cancelActiveStaticBake(); micaMode = 'off';
+      micaTimer = clrT(micaTimer); clearStaticResize(); cancelActiveStaticBake(); micaMode = 'off';
       if (!(isFn(isAmbilightActive) && isAmbilightActive())) cancelRvfcLoop?.();
       if (clearVars) {
         micaActive = micaSampledOnce = false; micaEma = lastMicaVideoEl = null; lastMicaRvfcMs = 0;
@@ -255,7 +259,7 @@
       const n = Number(nextEpoch);
       sceneEpoch = (Number.isFinite(n) && n > sceneEpoch) ? n : (sceneEpoch + 1);
       cancelActiveStaticBake();
-      staticResizeTimer = clrT(staticResizeTimer);
+      clearStaticResize();
       micaTimer = clrT(micaTimer);
       micaSampledOnce = false;
       micaEma = null;
@@ -530,15 +534,29 @@
           if (bake.pending === 0) {
             zeroCanvas(bake.bakeCv);
             for (let k = 0; k < bake.zoneCanvases.length; k++) zeroCanvas(bake.zoneCanvases[k]);
-            if (activeStaticBake === bake) activeStaticBake = null;
-            if (isBakeStale()) {
-              const staleUrls = bake.tempUrls.splice(0);
-              revokeUrlList(staleUrls);
-              return;
-            }
-            const readyUrls = bake.tempUrls.splice(0);
-            if (bake.nextUrls.some(Boolean)) commitStaticVals(bake.vals, bake.nextUrls.filter(Boolean));
-            else if (readyUrls.length > 0) revokeUrlList(readyUrls);
+            const dropBake = () => {
+              if (activeStaticBake === bake) activeStaticBake = null;
+              revokeUrlList(bake.tempUrls.splice(0));
+            };
+            const validUrls = isBakeStale() ? [] : bake.nextUrls.filter(Boolean);
+            if (!validUrls.length) { dropBake(); return; }
+            const commitReady = () => {
+              if (activeStaticBake === bake) activeStaticBake = null;
+              if (isBakeStale()) { revokeUrlList(bake.tempUrls.splice(0)); return; }
+              bake.tempUrls.length = 0;
+              commitStaticVals(bake.vals, validUrls);
+            };
+            const ImgCtor = win && isFn(win.Image) ? win.Image : null;
+            if (!ImgCtor) { commitReady(); return; }
+            Promise.all(validUrls.map((u) => new Promise((res) => {
+              try {
+                const im = new ImgCtor();
+                im.decoding = 'async';
+                im.onload = im.onerror = () => res();
+                im.src = u;
+                if (isFn(im.decode)) im.decode().then(res, res);
+              } catch { res(); }
+            }))).then(commitReady);
           }
         };
         for (let i = 0; i < MICA_VARS.length; i++) {
@@ -647,7 +665,7 @@
       const imgSrc = tag === 'IMG' ? String(mediaEl?.currentSrc || mediaEl?.src || '') : '';
       const mediaChanged = mediaEl !== lastMicaVideoEl || (tag === 'IMG' && imgSrc !== lastStaticSrc);
       if (mediaChanged) {
-        cancelActiveStaticBake(); staticResizeTimer = clrT(staticResizeTimer);
+        cancelActiveStaticBake(); clearStaticResize();
         revokeStaticUrls();
         lastMicaVideoEl = mediaEl; lastStaticSrc = imgSrc; lastStaticContentSig = lastStaticGeomSig = '';
         micaSampledOnce = false; micaEma = null; lastMicaRvfcMs = 0; lastMicaRgbs = [null, null, null, null, null]; lastMicaVars = {};
@@ -663,19 +681,18 @@
         const light = isDocLight(), warm = light && isDocWarmLight();
         const nextContentSig = `${light ? (warm ? 'lw' : 'lc') : 'd'}|${imgSrc}|${comp.fx.toFixed(3)},${comp.fy.toFixed(3)},${comp.fit},${comp.blurPx},${comp.micaBlurPx}`;
         const nextGeomSig = readGeomSig(vw, vh);
-        if (!micaSampledOnce || opts?.layoutChanged || nextContentSig !== lastStaticContentSig) {
-          staticResizeTimer = clrT(staticResizeTimer);
+        if (!micaSampledOnce || nextContentSig !== lastStaticContentSig) {
+          clearStaticResize();
           bakeStaticImgMica(true, opts);
-        } else if (nextGeomSig !== lastStaticGeomSig) {
-          onStaticResize();
         } else {
           if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
           reapplyCachedMicaNodes();
+          if (opts?.layoutChanged || nextGeomSig !== lastStaticGeomSig) onStaticResize(opts);
         }
         micaMode = 'static';
         return;
       }
-      syncStaticResizeListener(false); staticResizeTimer = clrT(staticResizeTimer);
+      syncStaticResizeListener(false); clearStaticResize();
       if (tag === 'LIVE_SCENE' && isFn(isLiveSceneWorkerMica) && isLiveSceneWorkerMica()) {
         micaTimer = clrT(micaTimer);
         if (!(isFn(isAmbilightActive) && isAmbilightActive())) cancelRvfcLoop?.();

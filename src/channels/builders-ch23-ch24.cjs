@@ -112,6 +112,7 @@ const CONTEXT_GUARD_CLEANUP_SNIPPET = `
         '__agPrismContextGuard',
         '__agPrismContextGuardFactory',
         '__agPrismContextGuardShield',
+        '__agPrismContextGuardUi',
         '__agPrismContextGuardI18n',
         '__agPrismContextGuardPending',
       ]) {

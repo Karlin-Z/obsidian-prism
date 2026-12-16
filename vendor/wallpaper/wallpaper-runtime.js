@@ -35,14 +35,15 @@
       htmlObserver:null,bodyObserver:null,auraObserver:null,dockObserver:null,resizeObserver:null,observedResizeNodes:new Set(),
       listenersBound:false,parallaxBound:false,lastLayoutChanged:true,pointerIdleTimer:null,layoutThrottleTimer:null,sceneFollowupTimer:null,
       postTransitionTimer:null,postTransitionIdleId:0,parallaxRafId:0,cssBatchRafId:0,pendingParallax:null,currentParallaxScale:1,
-      lastHoleState:null,lastTelemetrySig:'',peekActive:false,admireActive:false,admireEnteredAt:0,admireKeyDownAt:0,admireKeyHeld:false,
+      lastHoleState:null,holeMode:'none',lastTelemetrySig:'',peekActive:false,admireActive:false,admireEnteredAt:0,admireKeyDownAt:0,admireKeyHeld:false,
       splitActive:false,splitPct:50,varsCssText:'',lastSeatEl:null,lastShellEl:null,paletteData:null,dnaData:null,focalPoint:{fx:0.5,fy:0.42},
       smartComposition:null,polarityPressure:null,apcaDiagnostics:null,currentApcaLc:0,currentContrast:14.0,lowContrastWarning:false,
       activeRimRgb:[91,137,214],activeMediaKey:'',lastCuratedMediaKey:'',pendingCuratorResetKey:'',highlightRolloff:0,
       procEngine:null,liveSceneCtl:null,dnaCanvas:null,dnaCtx:null,lastVpW:0,lastVpH:0,layoutMetrics:createDefaultLayoutMetrics(),
       brandApplied:false,savedInlineBrand:null,curator:null,dom:null,livingStage:null,homePlaque:null,stageBridge:null,
     };
-    const isBrowserHoleActive=()=>{const b=doc.body;return!!(b?.getAttribute&&(b.getAttribute('data-has-browser-hole')==='true'||b.getAttribute('data-has-drawer-browser-hole')==='true'));};
+    const isAnyHole=()=>{const b=doc.body;return!!(b?.getAttribute&&(b.getAttribute('data-has-browser-hole')==='true'||b.getAttribute('data-has-drawer-browser-hole')==='true'));};
+    const isBrowserHoleActive=()=>rt.holeMode==='cutout'?false:(rt.holeMode==='full'||isAnyHole());
     const isActiveSidecarIframe=()=>{
       const ae=doc?.activeElement;if(!ae||String(ae.tagName||'').toUpperCase()!=='IFRAME')return false;
       const tid=String(ae.getAttribute?.('data-testid')||'');
@@ -85,7 +86,7 @@
       rt.layoutMetrics=next;
       const seat=doc.querySelector?.('[data-ag-cs-conv-seat="1"]')||null,shell=doc.querySelector?.('.agy-shell')||null;
       rt.lastLayoutChanged=seat!==rt.lastSeatEl||shell!==rt.lastShellEl||(haveLayoutMetricsChanged?haveLayoutMetricsChanged(prev,next):(!prev||!next||prev.scene!==next.scene));
-      rt.lastSeatEl=seat;rt.lastShellEl=shell;rt.liveSceneCtl?.invalidateGeometry?.();return next;
+      rt.lastSeatEl=seat;rt.lastShellEl=shell;rt.liveSceneCtl?.invalidateGeometry?.();if(isAnyHole())rt.dom?.syncHoleAvoidance?.();return next;
     };
     const scheduleLayoutRefresh=(delayMs,onlyIfChanged)=>{
       if(!alive()||rt.layoutThrottleTimer)return;
@@ -94,17 +95,17 @@
     };
     const setPeek=(active)=>{
       if(rt.destroyed)return false;
-      const want=!!active&&rt.state.enabled&&!isBrowserHoleActive();if(rt.peekActive===want)return rt.peekActive;
+      const want=!!active&&rt.state.enabled&&!isAnyHole();if(rt.peekActive===want)return rt.peekActive;
       rt.peekActive=want;const h=doc.documentElement;
       if(h)want?h.setAttribute(C.WALLPAPER_PEEK_ATTR,'1'):h.removeAttribute(C.WALLPAPER_PEEK_ATTR);
       rt.dom?.syncWpLiveAttr?.();rt.livingStage?.syncMicaLoop?.();notify();return rt.peekActive;
     };
     const admireCtl = admireMod?.createAdmireController
-      ? admireMod.createAdmireController({ win, doc, rt, alive, notify: () => { rt.livingStage?.syncMicaLoop?.(); notify(); }, isBrowserHoleActive, isEditableTarget, admireAttr: C.WALLPAPER_ADMIRE_ATTR || 'data-ag-wp-admire' })
+      ? admireMod.createAdmireController({ win, doc, rt, alive, notify: () => { rt.livingStage?.syncMicaLoop?.(); notify(); }, isBrowserHoleActive: isAnyHole, isEditableTarget, admireAttr: C.WALLPAPER_ADMIRE_ATTR || 'data-ag-wp-admire' })
       : NOOP_ADMIRE;
     const { setAdmire } = admireCtl;
 
-    const helperCtx = { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive, shouldPauseDynamic, isReducedMotionActive, refreshLayout, syncParallaxListener, styleId: C.WALLPAPER_STYLE_ID };
+    const helperCtx = { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive, isAnyHole, onHoleModeChange: () => syncPlayback(), shouldPauseDynamic, isReducedMotionActive, refreshLayout, syncParallaxListener, styleId: C.WALLPAPER_STYLE_ID };
     const curator = createCuratorHelpers(helperCtx); rt.curator = curator;
     const syncCurator = (f) => (isInThemeTransition() ? (schedulePostTransitionSync(400), 0) : curator.broadcastCuratorSync(f));
     const sharedCtrl = { win, doc, markNoTrOwned, isBrowserHoleActive, isDestroyed: () => rt.destroyed, isEnabled: () => !!rt.state.enabled, getActiveSlot: curator.getActiveSlot, getLayoutMetrics: () => rt.layoutMetrics };
@@ -119,7 +120,7 @@
     });
     rt.livingStage = livingStage;
     const homePlaque = createHomePlaqueController({
-      ...sharedCtrl, getStateRef: () => rt.state, getActiveSlotKey: curator.getActiveSlotKey, getThemeProfile: curator.getThemeProfile, getDnaData: () => rt.dnaData,
+      ...sharedCtrl, isBrowserHoleActive: isAnyHole, getStateRef: () => rt.state, getActiveSlotKey: curator.getActiveSlotKey, getThemeProfile: curator.getThemeProfile, getDnaData: () => rt.dnaData,
       onSelectSwatch: (i, p) => curator.selectSwatch(i, p), onSetPeek: setPeek,
       onDismissPersist: (sk) => { rt.stageBridge?.clearDepthSandwich?.(false, 'plaque-dismissed'); syncCurator(); notify(); if (bridge.isOnline()) void bridge.saveConfig({ slot: sk, advanced: { homePlaque: false } }).catch?.(() => {}); },
     });
@@ -172,7 +173,7 @@
     const onVisibilityChange = () => { if (!rt.destroyed) { if (doc.hidden) pauseStage(); syncPlayback(); } };
     const onWindowBlur = () => { if (rt.destroyed) return; if (isActiveSidecarIframe()) { rt.winBlurred = false; admireCtl.handleWindowBlur?.(); } else { rt.winBlurred = true; pauseStage(); } syncPlayback(); };
     const onWindowFocus = () => { if (!rt.destroyed) { rt.winBlurred = false; syncPlayback(); scheduleLayoutRefresh(40); } };
-    const onWindowResize = () => { if (alive()) { scheduleLayoutRefresh(48); rt.stageBridge?.resize?.(); dom.syncProceduralState(true); syncSceneViewport(); } };
+    const onWindowResize = () => { if (alive()) { if (isAnyHole()) dom.syncHoleAvoidance(); scheduleLayoutRefresh(48); rt.stageBridge?.resize?.(); dom.syncProceduralState(true); syncSceneViewport(); } };
     const onRouteChange = () => { if (alive()) scheduleLayoutRefresh(60); };
     const onComposerGeomDirty = () => { if (alive()) scheduleLayoutRefresh(32, true); };
     const onWindowMessage = (ev) => { if (!rt.destroyed && ev?.data?.type === 'wallpaper-studio-ready') curator.broadcastCuratorSync(true); };
@@ -272,7 +273,7 @@
     }
 
     function unbindObserversAndListeners(){
-      dom.cancelParallaxRaf();dom.cancelCssBatchRaf?.();livingStage.teardownAll(false);clearPostIdle();
+      dom.stopHoleTracking?.();dom.cancelParallaxRaf();dom.cancelCssBatchRaf?.();livingStage.teardownAll(false);clearPostIdle();
       for(const k of'pointerIdle layoutThrottle sceneFollowup postTransition coldReveal'.split(' '))clearT(`${k}Timer`);
       admireCtl.cleanup();
       for(const o of[rt.htmlObserver,rt.bodyObserver,rt.auraObserver,rt.dockObserver,rt.resizeObserver])try{o?.disconnect?.();}catch{}

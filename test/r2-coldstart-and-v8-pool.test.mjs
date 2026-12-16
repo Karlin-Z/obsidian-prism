@@ -678,8 +678,8 @@ test('R2 Task 6: C#/Swift Watchers lazy-load fallback scripts, wait 1.5s when sp
   const csSrc = fs.readFileSync(path.join(ROOT, 'installer', 'watcher', 'Program.cs'), 'utf8');
   const swiftSrc = fs.readFileSync(path.join(ROOT, 'installer', 'macos', 'Watcher', 'main.swift'), 'utf8');
 
-  assert.ok(csSrc.includes('bool fallbackScriptsLoaded = false;'), 'Program.cs must lazy-load fallback scripts');
-  assert.ok(csSrc.includes('ensureFallbackScriptsLoaded'), 'Program.cs must expose ensureFallbackScriptsLoaded helper');
+  assert.ok(csSrc.includes('public bool FallbackScriptsLoaded;'), 'Program.cs must lazy-load fallback scripts');
+  assert.ok(csSrc.includes('EnsureFallbackScriptsLoaded'), 'Program.cs must expose EnsureFallbackScriptsLoaded helper');
   assert.ok(csSrc.includes('exitEvent.Wait(150)'), 'Program.cs must provide 1.5s yield window when spawning native daemon');
   assert.ok(csSrc.includes('skipStandbyReload'), 'Program.cs FileSystemWatcher must skip reload while in standby');
 

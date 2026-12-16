@@ -686,6 +686,7 @@
     kpiSessions: ['会话数', '工作階段數', 'Sessions', 'セッション', '세션', 'Sesiones', 'Sessions', 'Sitzungen'],
     kpiCalls: ['消息数', '訊息數', 'Messages', 'メッセージ', '메시지', 'Mensajes', 'Messages', 'Nachrichten'],
     kpiTokens: ['Token 总量', 'Token 總量', 'Total tokens', '総トークン', '총 토큰', 'Tokens totales', 'Jetons totaux', 'Tokens gesamt'],
+    kpiBillableTokens: ['计费 Token', '計費 Token', 'Billable tokens', '課金トークン', '과금 토큰', 'Tokens facturables', 'Jetons facturés', 'Berechnete Token'],
     kpiDays: ['活跃天数', '活躍天數', 'Active days', 'アクティブ日数', '활동 일수', 'Días activos', 'Jours actifs', 'Aktive Tage'],
     kpiFavModel: ['最常用模型', '最常用模型', 'Favorite model', 'よく使うモデル', '주 사용 모델', 'Modelo favorito', 'Modèle favori', 'Bevorzugtes Modell'],
     noModelUsage: [
@@ -1707,6 +1708,7 @@
     'kpiSessions',
     'kpiCalls',
     'kpiTokens',
+    'kpiBillableTokens',
     'kpiDays',
     'kpiCacheHit',
     'kpiFavModel',

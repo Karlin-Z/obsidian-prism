@@ -1442,6 +1442,39 @@ test('DaemonLoop: reuses live non-0 CDP port without kill/overwrite and emits de
       };
       await daemon.daemonLoop.tick();
       assert.equal(promptCount, 1, 'Observable bare host must still trigger relaunch prompt');
+
+      // Windows on-demand --once-relaunch-prompt dispatch when commandLineObservable=false
+      const watcherSpawns = [];
+      const mockWatcherDir = path.join(tmpDir, 'watcher-bin');
+      daemon.relaunchGuard._relaunchHooks = {
+        ...daemon.relaunchGuard._relaunchHooks,
+        platform: 'win32',
+        watcherExePath: path.join(mockWatcherDir, 'obsidian-prism-watcher.exe'),
+        spawnWatcherPrompt: (exe, args, opts) => {
+          watcherSpawns.push({ exe, args, opts });
+          return { pid: 6161, on: () => {}, unref: () => {} };
+        },
+      };
+      detectedHost = {
+        pid: 7794,
+        startMs: Date.now() - 60000,
+        commandLine: '"C:\\Programs\\antigravity\\Antigravity.exe"',
+        commandLineObservable: false,
+        hasDebugPortSwitch: false,
+        debugPort: null,
+        hasDebugPipeSwitch: false,
+      };
+      await daemon.daemonLoop.tick();
+      await daemon.daemonLoop.tick();
+      assert.equal(promptCount, 1, 'JS promptFn must stay skipped when commandLineObservable=false');
+      assert.equal(watcherSpawns.length, 1, 'Windows RelaunchGuard must dispatch watcher --once-relaunch-prompt once per PID');
+      assert.deepEqual(watcherSpawns[0].args, [
+        '--once-relaunch-prompt',
+        '--dir',
+        mockWatcherDir,
+        '--plugin-dir',
+        path.resolve(tmpDir),
+      ]);
     } finally {
       daemon.relaunchGuard._hasLoopTimer = prevHasLoopTimer;
       daemon.relaunchGuard.setRootDir(prevGuardRootDir);

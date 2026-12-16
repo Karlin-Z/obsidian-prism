@@ -47,7 +47,7 @@ const rSt=(x,o)=>{
   return st&&k?{dv,md:!!st.isModified(k,o.slotKey)}:{dv,md:false};
 };
 function resetButton(x,ko,da,oa){
-  const o=isO(ko)?ko:{key:String(ko||''),defaultValue:da,onReset:oa},k=String(o.key||''),{dv,md}=rSt(x,o),lb=o.label||tx(x,'btnResetDefault','恢复默认'),onR=isF(o.onReset)?o.onReset:null;
+  const o=isO(ko)?ko:{key:String(ko||''),defaultValue:da,onReset:oa},k=String(o.key||''),{dv,md}=rSt(x,o),isTw=/^zh[-_](?:tw|hk|mo|hant)/i.test(String(x?.state?.config?.language||'')),lb=o.label||tx(x,'btnResetDefault',isTw?'恢復預設':'恢复默认'),onR=isF(o.onReset)?o.onReset:null;
   return mk(x,'button',{type:'button',class:'dock-reset-btn dock-reset-dot reset-dot-btn'+(md?' is-modified':''),text:'\u21ba',hidden:!md,title:o.title||lb,attrs:{'aria-label':k?`${lb} ${k}`:lb,'data-reset-key':k||null,'data-testid':k?`prism-dock-reset-${k}`:null},on:{click(ev){ev?.stopPropagation?.();if(onR){onR(dv,k);return;}const st=gS(x);if(k==='themeOverride'){if(isF(x?.setThemeMode))return x.setThemeMode(dv);if(isF(st?.setThemeMode))return st.setThemeMode(dv,x);}if(isF(x?.patchConfig)&&k&&!k.startsWith('wp.'))return x.patchConfig({[k]:dv});if(st&&k)st.setConfigKey(k,dv,x);}}});
 }
 const lblBlk=(x,o)=>{

@@ -86,7 +86,7 @@
     `${WP_4} ${SB1} :is(aside,.bg-sidebar,.bg-background,.bg-ide-sidebar-background,[data-testid="section-header"],[data-testid="coordinator-section-header"]):not([data-testid="title-menu-bar"],[data-sidebar-section-drop-id],[class*="sticky"],[style*="sticky"]){background:${TI};background-color:${TI};${BF_NONE}}`,
     `${WP_2}{& .ag-cs-brand-glow{display:none !important;visibility:hidden!important;opacity:0!important}&[data-ag-prism-wp-scene="conv"] [data-testid="aux-pane-split"]>div:first-child,& [data-testid="subagent-tab-conversation"] div.pointer-events-none[class*="bottom-0"]{background:${TI}}& ${AUX}{border-left:1px solid var(--ag-wp-glass-border,#8088981f)!important;border-top:0!important;border-right:0!important;border-bottom:0!important;overflow:hidden!important;box-shadow:inset 1px 0 0 ${RIM_D}!important}& ${AUX} :is([data-side-panel-strip],[data-side-panel-focus-scope="true"],[data-testid="subagent-tab-content"],[data-testid="subagent-tab-sidebar"],[data-testid="subagent-tab-composer"],aside,.bg-sidebar,:is(.bg-background,.bg-card):not(.surface-composer-card),[class*="shell-canvas"],div.flex-grow.basis-0.overflow-hidden:not([data-has-browser-hole="true"])){background:${TI};${BF_NONE}}& ${TLP}::after,& ${TLP} :is(.bg-background:not(.surface-composer-card),[class*="shell-canvas"]){background:${TI};${BF_NONE}}}`,
     // Home Theater Mode + Center Conversation Clear Full-Bleed Canvas
-    `${WP_HOME_D} [data-testid="aux-pane-split"]>div:first-child{background:linear-gradient(180deg,rgba(${RGB_D},.22) 0,rgba(${RGB_D},.12) 40px,rgba(${RGB_D},.04) 70px,#0000 96px)!important}`,
+    `${WP_9}[data-ag-prism-wp-scene="home"]{& ${TOP_ROW_CORE}{background:${TI};background-image:none!important;${BF_NONE}}& ${HDR}::before{opacity:0!important;${BF_NONE}}& [data-testid="aux-pane-split"]>div:first-child{background:linear-gradient(180deg,rgba(${RGB_D},.12) 0,rgba(${RGB_D},.05) 36px,#0000 78px)!important}}`,
     `:where(html[data-ag-wp-live][data-ag-prism-wp-scene="conv"] ${SEAT}>*){position:relative;z-index:1}`,
     `${WP_CONV} ${SEAT}{position:relative!important;isolation:auto!important;box-sizing:border-box!important;padding:0!important;background:${TI};overflow:hidden!important}`,
     `${WP_CONV_D1} ${SEAT}::before{background:transparent;background-image:var(--ag-prism-wp-melt-bg,radial-gradient(66% 58% at 48% 46%,rgba(${RGB_D},var(--ag-wp-glass-read-a,.36)) 0%,rgba(${RGB_D},.14) 56%,transparent 100%)),var(--ag-prism-wp-local-cloud,none);${BF_NONE}}`,
@@ -129,15 +129,15 @@
     `${WPR} .ag-prism-wp-ambient{position:absolute;inset:0;z-index:1;pointer-events:none;transition:opacity .7s,background-image .9s}`,
 
     // Living Stage 4: Home Minimalist Gallery Plaque (nested child rules; keeps blur in Mica)
-    `${PLQ}{display:none;flex-direction:column;gap:7px;min-width:196px;max-width:296px;padding:10px 12px;border-radius:12px;background:rgba(${RGB_D},.72);backdrop-filter:${BLUR_D};border:1px solid ${BD_D};box-shadow:inset 0 1px 0 ${RIM_D},0 10px 26px -12px #0007;color:#f4f5f8eb;font-family:system-ui,sans-serif;font-size:11.5px;line-height:1.35;` +
+    `${PLQ}{display:none;flex-direction:column;gap:7px;min-width:196px;max-width:296px;padding:10px 12px;border-radius:12px;background:rgba(${RGB_D},.72);backdrop-filter:${BLUR_D};border:1px solid ${BD_D};box-shadow:inset 0 1px 0 ${RIM_D},0 10px 26px -12px #0007;color:#f4f5f8eb;font:11.5px/1.35 system-ui,sans-serif;` +
       `& .ag-wp-plq-head,& .ag-wp-plq-row{display:flex;align-items:center;justify-content:space-between;gap:8px}` +
       `& .ag-wp-plq-title{font-weight:600;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}` +
       `& .ag-wp-plq-badge{font-size:10.5px;opacity:.74;white-space:nowrap;flex-shrink:0}` +
       `& .ag-wp-plq-swatches{display:flex;align-items:center;gap:6px}` +
-      `& .ag-wp-plq-dot{width:14px;height:14px;padding:0;border-radius:999px;border:1.5px solid #fff5;cursor:pointer;transition:transform .14s,box-shadow .14s;appearance:none;&:hover{transform:scale(1.14)}&[aria-pressed="true"]{box-shadow:0 0 0 2px #fffe,0 0 0 3.5px #0006;transform:scale(1.1)}}` +
-      `& .ag-wp-plq-actions{display:flex;align-items:center;gap:5px;max-height:0;opacity:0;overflow:hidden;transition:max-height .18s,opacity .18s,margin-top .18s;margin-top:0}` +
+      `& .ag-wp-plq-dot{width:14px;height:14px;padding:0;border-radius:999px;border:1.5px solid #fff5;cursor:pointer;transition:.14s;appearance:none;&:hover{transform:scale(1.14)}&[aria-pressed="true"]{box-shadow:0 0 0 2px #fffe,0 0 0 3.5px #0006;transform:scale(1.1)}}` +
+      `& .ag-wp-plq-actions{display:flex;align-items:center;gap:5px;max-height:0;opacity:0;overflow:hidden;transition:.18s;margin-top:0}` +
       `&:is(:hover,:focus-within) .ag-wp-plq-actions{max-height:28px;opacity:1;margin-top:2px}` +
-      `& .ag-wp-plq-btn{appearance:none;border:1px solid ${BD_D};background:#fff1;color:inherit;font-size:10.5px;line-height:1;padding:4px 8px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:background .14s,border-color .14s;&:hover{background:rgba(${BRAND_RGB},.24);border-color:rgba(${BRAND_RGB},.5)}}}`,
+      `& .ag-wp-plq-btn{appearance:none;border:1px solid ${BD_D};background:#fff1;color:inherit;font-size:10.5px;line-height:1;padding:4px 8px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:.14s;&:hover{background:rgba(${BRAND_RGB},.24);border-color:rgba(${BRAND_RGB},.5)}}}`,
     `html[data-ag-cs-sidebar-collapsed="1"] ${PLQ}{left:var(--ag-prism-wp-plaque-left,68px)}`,
     `${WP_1}[data-ag-prism-wp-scene="home"] ${PLQ}{display:flex}`,
 
@@ -151,7 +151,7 @@
     `${WP_L4}{& ${PLQ}{color:var(--foreground,#0f172a);box-shadow:inset 0 1px 0 ${RIM_D},0 10px 26px -12px #0f172a24}& :is(${AUX},${TLP}){background:rgba(${RGB_D},var(--ag-wp-glass-aux-a,.72))!important;${BF_LIGHT_SIDE_D}border-color:${BD_D}!important}& [data-side-panel-body]{background:${TI};${BF_NONE}}}`,
 
     `${WP_ON}[data-ag-cs-motion="off"]{& :is(.agy-shell,.agy-inset-shell,${SEAT},${SB1},${WPR} .ag-prism-wp-media,${PLQ}),& ${SEAT}::before,& ${SEAT}::after,& ${SB1}::before,& ${SB1}::after{transition:none!important;animation:none!important}}`,
-    `:is(body[data-has-browser-hole="true"],body[data-has-drawer-browser-hole="true"],html[data-ag-prism-wallpaper-hole="1"]) :is(${WPR},#ag-prism-wp-split-curtain,${PLQ}){display:none!important;visibility:hidden!important;opacity:0!important}`,
+    `:is(body[data-has-drawer-browser-hole="true"],html[data-ag-prism-wallpaper-hole="1"]) :is(${WPR},#ag-prism-wp-split-curtain,${PLQ}),body[data-has-browser-hole="true"] :is(#ag-prism-wp-split-curtain,${PLQ}){display:none!important;visibility:hidden!important;opacity:0!important}`,
   ];
 
   const exported = { STAGE_CSS_RULES };

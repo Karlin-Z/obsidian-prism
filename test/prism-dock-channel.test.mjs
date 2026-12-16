@@ -1400,7 +1400,10 @@ test('10. Ch20 v3 11-locale dictionary parity, normalizeDockLocale/nLang vi & pt
   vm.runInContext(latinV3Src, v3Ctx, { filename: latinV3Path });
   const v3Packs = v3Box.__agPrismDockI18n?.packs || {};
   const v3Keys = Object.keys(v3Packs.en || {}).sort();
-  assert.equal(v3Keys.length, 43, 'v3 packs must expose 43 keys');
+  assert.equal(v3Keys.length, 52, 'v3 packs must expose 52 keys');
+  for (const extraKey of ['er.upd.w', 'er.upa.w', 'dock.sys.updateManual', 'dock.sys.autoPromptRelaunch', 'dock.sys.autoPromptRelaunchDesc']) {
+    assert.ok(v3Keys.includes(extraKey), `v3 packs missing new key: ${extraKey}`);
+  }
   for (const swKey of [
     'swSecCoreApp', 'swSecOpticsFine', 'swSecType', 'swSpecimenTag', 'swTypeSample',
     'swSecCoreWp', 'swSecWpAdv', 'swStatModRun', 'swStatAiReady', 'swStatAiIdle',

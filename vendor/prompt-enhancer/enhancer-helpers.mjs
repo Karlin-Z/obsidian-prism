@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import zlib from 'node:zlib';
-import { cleanProfileInput, maskApiKey, redactProfileSecrets } from '../../src/daemon/llm-profiles-ops.mjs';
+import { applyProviderCompatHeaders, cleanProfileInput, maskApiKey, redactProfileSecrets } from '../../src/daemon/llm-profiles-ops.mjs';
 import { assertNoSymlink } from '../../src/security/net-guard.mjs';
 import { redactProxySecrets } from '../../sidecars/daemon/proxy-fetch.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
@@ -361,7 +361,7 @@ export function detectOutputIssue(original, enhanced, meta = {}) {
 }
 
 export function buildModelsReq(p) {
-  const b = normUrl(p.baseUrl), proto = inferProto(p.protocol, b), h = { Accept: 'application/json' };
+  const b = normUrl(p.baseUrl), proto = inferProto(p.protocol, b), h = applyProviderCompatHeaders({ Accept: 'application/json' }, b);
   if (proto === 'gemini') { if (p.apiKey) h['x-goog-api-key'] = p.apiKey; return { protocol: proto, headers: h, url: /\/models$/i.test(b) ? b : /\/v\d+(?:alpha|beta)?$/i.test(b) ? `${b}/models` : `${b}/v1beta/models` }; }
   if (proto === 'anthropic') { h['anthropic-version'] = '2023-06-01'; if (p.apiKey) h['x-api-key'] = p.apiKey; return { protocol: proto, headers: h, url: /\/models$/i.test(b) ? b : /\/v\d+(?:alpha|beta)?$/i.test(b) ? `${b}/models` : `${b}/v1/models` }; }
   if (p.apiKey) h.Authorization = `Bearer ${p.apiKey}`;
@@ -437,7 +437,7 @@ export function stripRejectedParams(body, baseUrl, model) {
 }
 
 export function buildChatReq({ baseUrl, apiKey = '', protocol = 'openai-compat', model, systemPrompt = '', messages = [], temperature = 0.3, topP, maxTokens = 2048, extraBody = null }) {
-  const b = normUrl(baseUrl), proto = inferProto(protocol, b), reason = isReasoningModel(model), h = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  const b = normUrl(baseUrl), proto = inferProto(protocol, b), reason = isReasoningModel(model), h = applyProviderCompatHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }, b);
   const msgs = (Array.isArray(messages) ? messages : []).filter((m) => m && typeof m.content === 'string' && m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
   if (proto === 'anthropic') {
     h['anthropic-version'] = '2023-06-01'; if (apiKey) h['x-api-key'] = apiKey;

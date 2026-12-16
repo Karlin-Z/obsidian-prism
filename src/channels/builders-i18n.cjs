@@ -31,6 +31,9 @@ function createI18nChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, 
     if (locale === 'pt' || locale.startsWith('pt-') || locale === 'portuguese' || locale === 'português' || locale === 'portugues') {
       return 'pt-BR';
     }
+    if (/^zh-(?:tw|hk|mo|hant)(?:-|$)/.test(locale)) {
+      return 'zh-TW';
+    }
     if (
       locale === 'zh' ||
       locale === 'yue' ||
@@ -68,6 +71,7 @@ function createI18nChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, 
     if (effective === 'tr') return path.join(rootDir, 'vendor', 'host-i18n', 'tr.json');
     if (effective === 'vi') return path.join(rootDir, 'vendor', 'host-i18n', 'vi.json');
     if (effective === 'pt-BR') return path.join(rootDir, 'vendor', 'host-i18n', 'pt-BR.json');
+    if (effective === 'zh-TW') return path.join(rootDir, 'vendor', 'host-i18n', 'zh-TW.json');
     if (effective === 'zh-CN') return path.join(rootDir, 'vendor', 'host-i18n', 'zh-CN.json');
     if ((cfg.hostLocalization || 'auto') === 'off') return path.join(rootDir, 'vendor', 'host-i18n', 'zh-CN.json');
     return '';
@@ -79,6 +83,7 @@ function createI18nChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, 
     if (effective === 'tr') return path.join(rootDir, 'vendor', 'host-i18n', 'swarm-tr.json');
     if (effective === 'vi') return path.join(rootDir, 'vendor', 'host-i18n', 'swarm-vi.json');
     if (effective === 'pt-BR') return path.join(rootDir, 'vendor', 'host-i18n', 'swarm-pt-BR.json');
+    if (effective === 'zh-TW') return path.join(rootDir, 'vendor', 'host-i18n', 'swarm-zh-TW.json');
     if (effective === 'zh-CN') return path.join(rootDir, 'vendor', 'host-i18n', 'swarm-zh-CN.json');
     return '';
   }
@@ -94,6 +99,9 @@ function createI18nChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, 
     }
     // off 模式挂载第四通道进入反向英文还原（温和压制外部运行时 DOM 汉化，零 app.asar 修改）
     if (mode === 'off') return true;
+    if (effective === 'zh-TW') {
+      return fs.existsSync(path.join(rootDir, 'vendor', 'host-i18n', 'zh-TW.json'));
+    }
     if (effective === 'zh-CN') return true;
     return false;
   }
@@ -147,7 +155,7 @@ function createI18nChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, 
         const parsedDict = JSON.parse(fs.readFileSync(dictPath, 'utf8'));
         const plainJson = JSON.stringify(parsedDict).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
         const dictRaw =
-          effectiveLang === 'tr' || effectiveLang === 'vi' || effectiveLang === 'pt-BR' || Buffer.byteLength(plainJson, 'utf8') > DICT_COMPRESS_THRESHOLD_BYTES
+          effectiveLang === 'tr' || effectiveLang === 'vi' || effectiveLang === 'pt-BR' || effectiveLang === 'zh-TW' || Buffer.byteLength(plainJson, 'utf8') > DICT_COMPRESS_THRESHOLD_BYTES
             ? `JSON.parse(${packTextJsExpr(plainJson, 5600)})`
             : plainJson;
         const codeHash = computeHash(`${minRuntime}:${dictRaw}`);
@@ -197,7 +205,7 @@ function createI18nChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, 
     }
     const modeJson = serializeJsonForEval(mode);
     const localeOption =
-      effectiveHostLang === 'tr' || effectiveHostLang === 'vi' || effectiveHostLang === 'pt-BR'
+      effectiveHostLang === 'tr' || effectiveHostLang === 'vi' || effectiveHostLang === 'pt-BR' || effectiveHostLang === 'zh-TW'
         ? `locale: "${effectiveHostLang}",`
         : '';
     const effectiveLangJson = serializeJsonForEval(effectiveHostLang);
@@ -237,6 +245,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           } else if (${effectiveLangJson} === 'pt-BR') {
             const invalidExplicit = liveLang && liveLang !== 'pt-BR' && liveLang !== 'auto';
             const invalidAuto = (!liveLang || liveLang === 'auto') && navLang && navLang !== 'pt' && !navLang.startsWith('pt-');
+            if (invalidExplicit || invalidAuto) {
+              try { window.__agPrismHostI18n?.destroy?.(); document.documentElement?.removeAttribute?.('data-ag-prism-host-i18n'); } catch {}
+              return { ok: true, status: 'off', skippedByLiveCfg: true };
+            }
+          } else if (${effectiveLangJson} === 'zh-TW') {
+            const liveNorm = String(liveLang || '').trim().toLowerCase().replace(/_/g, '-');
+            const invalidExplicit = liveNorm && liveNorm !== 'auto' && !/^zh-(?:tw|hk|mo|hant)(?:-|$)/.test(liveNorm);
+            const invalidAuto = (!liveNorm || liveNorm === 'auto') && navLang && !/^zh-(?:tw|hk|mo|hant)(?:-|$)/.test(navLang);
             if (invalidExplicit || invalidAuto) {
               try { window.__agPrismHostI18n?.destroy?.(); document.documentElement?.removeAttribute?.('data-ag-prism-host-i18n'); } catch {}
               return { ok: true, status: 'off', skippedByLiveCfg: true };

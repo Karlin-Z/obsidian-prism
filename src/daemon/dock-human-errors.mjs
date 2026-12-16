@@ -17,7 +17,9 @@ const CORE_ACTION_IDS = Object.freeze({
   "ai_reenter_key_for_new_url": "review-key",
   "open_archive_dir_failed": "copy-archive-path",
   "ffmpeg_not_found": "retry",
-  "we_not_found": "retry"
+  "we_not_found": "retry",
+  "update_integrity_failed": "retry",
+  "update_archive_unsafe": "retry"
 });
 
 const ACTION_IDS = Object.freeze({ ...CORE_ACTION_IDS, ...DLC_ACTION_IDS, ...ARCHIVE_ACTION_IDS });
@@ -43,6 +45,8 @@ const CORE_COPY = {
     ["Could not open archive folder.","The system file manager failed to launch for the archive directory.","Copy the archive path and open it manually."],
     ["FFmpeg executable is missing.","Local FFmpeg is required to render or capture Steam scene wallpapers.","Install FFmpeg (e.g. winget install Gyan.FFmpeg) and click Recheck."],
     ["Wallpaper Engine is missing.","Steam Wallpaper Engine is required to launch or bake scene wallpapers.","Install Wallpaper Engine from Steam, launch it once, and click Recheck."],
+    ["Update checksum verification failed.","The downloaded release package could not verify its SHA-256 signature or checksum.","Retry checking for updates, or download and verify the package manually from GitHub Releases."],
+    ["Update archive failed safety validation.","The release archive exceeded extraction limits or contained an unsafe entry path.","Do not install unverified archives; download the official release package directly from GitHub Releases."],
   ],
   "zh-CN": [
     ["认证失败。","API 密钥无效或权限不足。","检查密钥和权限。"],
@@ -61,6 +65,8 @@ const CORE_COPY = {
     ["无法打开归档目录。","系统文件管理器未能打开该目录。","请复制归档路径后手动打开。"],
     ["未检测到 FFmpeg。","渲染或采集 Steam 动态场景壁纸需要本机安装 FFmpeg。","请先安装 FFmpeg（如 winget install Gyan.FFmpeg）后点击重新检测。"],
     ["未检测到 Wallpaper Engine。","启动或烘焙 Steam 动态场景壁纸需要本机安装 Wallpaper Engine。","请先在 Steam 安装并至少启动一次 Wallpaper Engine，再点击重新检测。"],
+    ["更新包校验和验证失败。","下载的更新包未能通过 SHA-256 完整性校验，或未找到可用校验文件。","请稍后重试检查更新，或前往 GitHub Releases 手动下载核验安装包。"],
+    ["更新归档未通过安全校验。","更新压缩包超出安全解压上限，或包含受禁止的符号链接/越界路径/缺失安装入口。","请勿安装异常压缩包，建议直接从 GitHub Releases 下载官方安装包。"],
   ],
   "zh-TW": [
     ["驗證失敗。","API 金鑰無效或權限不足。","檢查金鑰與權限。"],
@@ -79,6 +85,8 @@ const CORE_COPY = {
     ["無法開啟封存目錄。","系統檔案管理員無法開啟該目錄。","請複製封存路徑後手動開啟。"],
     ["未偵測到 FFmpeg。","算繪或擷取 Steam 動態場景桌布需要本機安裝 FFmpeg。","請先安裝 FFmpeg（例如 winget install Gyan.FFmpeg）後點選重新偵測。"],
     ["未偵測到 Wallpaper Engine。","啟動或烘焙 Steam 動態場景桌布需要本機安裝 Wallpaper Engine。","請先在 Steam 安裝並至少啟動一次 Wallpaper Engine，再點選重新偵測。"],
+    ["更新檔雜湊值驗證失敗。","下載的更新套件未通過 SHA-256 完整性驗證，或缺少可用雜湊清單。","請稍後重試檢查更新，或前往 GitHub Releases 手動下載並驗證套件。"],
+    ["更新封存檔未通過安全驗證。","更新壓縮檔超出安全解壓縮上限，或包含受禁止的符號連結、越界路徑或缺少安裝入口。","請勿安裝異常壓縮檔，建議直接從 GitHub Releases 下載官方套件。"],
   ],
   "ja": [
     ["認証に失敗しました。","API キーが無効か、権限が不足しています。","キーと権限を確認してください。"],
@@ -97,6 +105,8 @@ const CORE_COPY = {
     ["アーカイブフォルダーを開けませんでした。","システムのファイルマネージャーを起動できませんでした。","アーカイブのパスをコピーして手動で開いてください。"],
     ["FFmpeg が見つかりません。","Steam シーン壁紙の描画やキャプチャにはローカルの FFmpeg が必要です。","FFmpeg をインストール（例: winget install Gyan.FFmpeg）してから再確認してください。"],
     ["Wallpaper Engine が見つかりません。","Steam シーン壁紙の起動やベイクには Wallpaper Engine が必要です。","Steam から Wallpaper Engine をインストールして一度起動したあと再確認してください。"],
+    ["更新パッケージの整合性検証に失敗しました。","ダウンロードした更新パッケージの SHA-256 検証に失敗したか、チェックサムが見つかりませんでした。","時間をおいて再試行するか、GitHub Releases から手動でダウンロードして検証してください。"],
+    ["更新アーカイブが安全性検証に失敗しました。","アーカイブが展開上限を超えたか、不正なパス・リンクまたは欠落エントリが含まれています。","未検証のアーカイブは使用せず、GitHub Releases から公式パッケージを直接入手してください。"],
   ],
   "ko": [
     ["인증에 실패했습니다.","API 키가 잘못되었거나 권한이 부족합니다.","키와 권한을 확인하세요."],
@@ -115,6 +125,8 @@ const CORE_COPY = {
     ["아카이브 폴더를 열지 못했습니다.","시스템 파일 탐색기를 실행하지 못했습니다.","아카이브 경로를 복사해 직접 열어 주세요."],
     ["FFmpeg를 찾을 수 없습니다.","Steam 씬 배경화면을 렌더링하거나 캡처하려면 로컬 FFmpeg가 필요합니다.","FFmpeg를 설치(예: winget install Gyan.FFmpeg)한 뒤 다시 확인하세요."],
     ["Wallpaper Engine을 찾을 수 없습니다.","Steam 씬 배경화면을 실행하거나 베이크하려면 Wallpaper Engine이 필요합니다.","Steam에서 Wallpaper Engine을 설치하고 최소 한 번 실행한 뒤 다시 확인하세요."],
+    ["업데이트 무결성 검증에 실패했습니다.","다운로드한 업데이트 패키지의 SHA-256 해시가 일치하지 않거나 검증 정보를 찾을 수 없습니다.","잠시 후 다시 시도하거나 GitHub Releases에서 공식 패키지를 수동으로 내려받아 확인하세요."],
+    ["업데이트 아카이브가 안전성 검사를 통과하지 못했습니다.","압축 해제 한도를 초과했거나 안전하지 않은 경로·심볼릭 링크·누락된 설치 항목이 포함되어 있습니다.","검증되지 않은 파일은 설치하지 말고 GitHub Releases에서 공식 패키지를 직접 내려받으세요."],
   ],
   "es": [
     ["Credenciales rechazadas.","La clave de API no es válida o le faltan permisos.","Revisa la clave y sus permisos."],
@@ -133,6 +145,8 @@ const CORE_COPY = {
     ["No se pudo abrir la carpeta de archivo.","El gestor de archivos del sistema no pudo abrir la ruta.","Copia la ruta de archivo y ábrela manualmente."],
     ["No se encontró FFmpeg.","Se necesita FFmpeg local para renderizar o capturar escenas de Steam.","Instala FFmpeg (p. ej., winget install Gyan.FFmpeg) y pulsa Comprobar de nuevo."],
     ["No se encontró Wallpaper Engine.","Se necesita Wallpaper Engine de Steam para iniciar o generar escenas.","Instala Wallpaper Engine desde Steam, ábrelo una vez y pulsa Comprobar de nuevo."],
+    ["Error al verificar la integridad de la actualización.","No se pudo comprobar el SHA-256 del paquete descargado o falta la suma de verificación.","Vuelve a intentarlo o descarga y verifica el paquete desde GitHub Releases."],
+    ["El archivo de actualización no superó la validación de seguridad.","El archivo superó los límites de extracción o contiene una ruta o enlace no seguro.","No instales archivos sin verificar; descarga el paquete oficial desde GitHub Releases."],
   ],
   "fr": [
     ["Identifiants refusés.","La clé API est invalide ou les autorisations sont insuffisantes.","Vérifiez la clé et ses autorisations."],
@@ -151,6 +165,8 @@ const CORE_COPY = {
     ["Impossible d’ouvrir le dossier d’archives.","Le gestionnaire de fichiers n’a pas pu s’ouvrir.","Copiez le chemin des archives et ouvrez-le manuellement."],
     ["FFmpeg introuvable.","FFmpeg local est requis pour le rendu ou la capture des scènes Steam.","Installez FFmpeg (ex. : winget install Gyan.FFmpeg) puis cliquez sur Revérifier."],
     ["Wallpaper Engine introuvable.","Wallpaper Engine de Steam est requis pour lancer ou précalculer les scènes.","Installez Wallpaper Engine via Steam, lancez-le une fois puis cliquez sur Revérifier."],
+    ["Échec de vérification de la mise à jour.","La somme SHA-256 de l’archive téléchargée est invalide ou introuvable.","Réessayez ou téléchargez et vérifiez le paquet manuellement depuis GitHub Releases."],
+    ["L’archive de mise à jour a échoué au contrôle de sécurité.","L’archive dépasse les limites d’extraction ou contient une entrée ou un chemin non sûr.","N’installez pas d’archive non vérifiée ; téléchargez la version officielle sur GitHub Releases."],
   ],
   "de": [
     ["Anmeldedaten abgelehnt.","Der API-Schlüssel ist ungültig oder hat zu wenige Berechtigungen.","Prüfen Sie den Schlüssel und seine Berechtigungen."],
@@ -169,6 +185,8 @@ const CORE_COPY = {
     ["Archivordner konnte nicht geöffnet werden.","Der Dateimanager des Systems ließ sich nicht starten.","Kopieren Sie den Archivpfad und öffnen Sie ihn manuell."],
     ["FFmpeg nicht gefunden.","Für das Rendern oder Aufnehmen von Steam-Szenen ist lokales FFmpeg erforderlich.","Installieren Sie FFmpeg (z. B. winget install Gyan.FFmpeg) und klicken Sie auf Erneut prüfen."],
     ["Wallpaper Engine nicht gefunden.","Steam Wallpaper Engine wird zum Starten oder Backen von Szenen benötigt.","Installieren Sie Wallpaper Engine über Steam, starten Sie es einmal und klicken Sie auf Erneut prüfen."],
+    ["Prüfsummenprüfung des Updates fehlgeschlagen.","Die SHA-256-Prüfsumme des Update-Pakets stimmt nicht überein oder fehlt.","Versuchen Sie es erneut oder laden Sie das Paket manuell von GitHub Releases herunter."],
+    ["Update-Archiv hat die Sicherheitsprüfung nicht bestanden.","Das Archiv überschreitet Entpacklimits oder enthält unsichere Pfade bzw. fehlende Einträge.","Installieren Sie keine ungeprüften Archive; nutzen Sie die offizielle GitHub-Releases-Seite."],
   ],
   "tr": [
     ["Kimlik bilgileri reddedildi.","API anahtarı geçersiz veya izinleri yetersiz.","Anahtarı ve izinlerini kontrol edin."],
@@ -187,6 +205,8 @@ const CORE_COPY = {
     ["Arşiv klasörü açılamadı.","Sistem dosya yöneticisi arşiv dizinini açamadı.","Arşiv yolunu kopyalayıp el ile açın."],
     ["FFmpeg bulunamadı.","Steam sahne duvar kağıtlarını işlemek veya yakalamak için yerel FFmpeg gerekir.","FFmpeg kurun (örn. winget install Gyan.FFmpeg) ve Yeniden Kontrol Et düğmesine tıklayın."],
     ["Wallpaper Engine bulunamadı.","Sahne duvar kağıtlarını başlatmak veya hazırlamak için Steam Wallpaper Engine gerekir.","Steam'den Wallpaper Engine'i kurup bir kez çalıştırın ve Yeniden Kontrol Et'e tıklayın."],
+    ["Güncelleme bütünlük doğrulaması başarısız oldu.","İndirilen güncelleme paketinin SHA-256 doğrulaması başarısız oldu veya sağlama bulunamadı.","Tekrar deneyin ya da paketi GitHub Releases üzerinden el ile indirip doğrulayın."],
+    ["Güncelleme arşivi güvenlik doğrulamasından geçemedi.","Arşiv açma sınırlarını aştı veya güvenli olmayan bir yol, bağlantı ya da eksik giriş içeriyor.","Doğrulanmamış arşivleri kurmayın; resmi sürümü doğrudan GitHub Releases'tan indirin."],
   ],
   "vi": [
     ["Thông tin xác thực bị từ chối.","API key không hợp lệ hoặc thiếu quyền truy cập.","Kiểm tra lại API key và quyền của khóa."],
@@ -205,6 +225,8 @@ const CORE_COPY = {
     ["Không thể mở thư mục lưu trữ.","Trình quản lý tệp hệ thống không mở được thư mục lưu trữ.","Sao chép đường dẫn lưu trữ và mở thủ công."],
     ["Chưa tìm thấy FFmpeg.","Cần cài FFmpeg trên máy để kết xuất hoặc ghi hình cảnh Steam.","Hãy cài đặt FFmpeg (ví dụ: winget install Gyan.FFmpeg) rồi nhấn Kiểm tra lại."],
     ["Chưa tìm thấy Wallpaper Engine.","Cần có Wallpaper Engine trên Steam để chạy hoặc dựng hình nền cảnh.","Hãy cài đặt và mở Wallpaper Engine ít nhất một lần trên Steam rồi nhấn Kiểm tra lại."],
+    ["Xác minh tính toàn vẹn bản cập nhật thất bại.","Gói cập nhật tải về không khớp SHA-256 hoặc không tìm thấy tệp kiểm tra băm.","Hãy thử lại hoặc tải và xác minh gói trực tiếp từ GitHub Releases."],
+    ["Tệp lưu trữ cập nhật không đạt kiểm tra an toàn.","Tệp nén vượt giới hạn giải nén, thiếu mục cài đặt hoặc chứa liên kết/đường dẫn không an toàn.","Không cài tệp chưa được xác minh; hãy tải bản phát hành chính thức từ GitHub Releases."],
   ],
   "pt-BR": [
     ["Credenciais rejeitadas.","A chave de API é inválida ou não tem permissão.","Verifique a chave de API e suas permissões."],
@@ -223,6 +245,8 @@ const CORE_COPY = {
     ["Não foi possível abrir a pasta de arquivos.","O gerenciador de arquivos do sistema não abriu o diretório.","Copie o caminho do arquivo e abra manualmente."],
     ["FFmpeg não encontrado.","O FFmpeg local é necessário para renderizar ou capturar cenas do Steam.","Instale o FFmpeg (ex.: winget install Gyan.FFmpeg) e clique em Verificar novamente."],
     ["Wallpaper Engine não encontrado.","O Wallpaper Engine da Steam é necessário para iniciar ou renderizar cenas.","Instale o Wallpaper Engine pela Steam, abra-o uma vez e clique em Verificar novamente."],
+    ["Falha na verificação de integridade da atualização.","O pacote baixado falhou na conferência SHA-256 ou o hash não estava disponível.","Tente novamente ou baixe e valide o pacote manualmente no GitHub Releases."],
+    ["O arquivo da atualização falhou na validação de segurança.","O arquivo excedeu os limites de extração ou contém entrada, link ou caminho inseguro.","Não instale arquivos não verificados; baixe a versão oficial no GitHub Releases."],
   ],
 };
 
@@ -234,6 +258,8 @@ export function formatDockHumanError(code, ctx = {}, locale = 'en') {
   const status = Number(ctx?.status ?? code);
   const requested = typeof code === 'string' ? code.toLowerCase() : '';
   let normalized = Object.hasOwn(ACTION_IDS, requested) && requested !== 'unknown_error' ? requested : '';
+  if (!normalized && (requested === 'sha256_mismatch' || requested === 'sha256_unavailable')) normalized = 'update_integrity_failed';
+  if (!normalized && /^(?:tar_extract_limit|tar_metadata_limit|refused_tar_|unsafe_tar_path|tar_path_escape|linux_installer_entry_missing|invalid_tar_entry_size|installer_asset_not_found)/.test(requested)) normalized = 'update_archive_unsafe';
   if (!normalized && (requested === 'manifest_http_429' || requested === 'pack_http_429')) normalized = 'dlc_http_429';
   if (!normalized && /^(?:manifest_http_\d+|pack_http_\d+|manifest_fetch_failed|pack_fetch_failed)$/.test(requested)) normalized = 'dlc_download_failed';
   if (!normalized && (status === 401 || status === 403)) normalized = 'auth_invalid';

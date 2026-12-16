@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,7 @@ import { PrismDaemon } from '../sidecars/daemon/main.mjs';
 import { isCoreDaemonReloadPath } from '../src/daemon/repo-update-coordinator.mjs';
 import { computeCoreEsmSignature } from '../src/daemon/update-storage-subsystem.mjs';
 import { collectNativePluginEntries } from '../scripts/build-common.mjs';
+import { buildTarBuffer } from '../scripts/build-linux.mjs';
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
@@ -549,11 +551,15 @@ test('UpdateService enforces TTL cache, force refresh, single-flight lock, draft
 test('PrismDaemon honors autoUpdate=off/on, exposes update-status/check-update/apply-update RPCs, detects hard reload files, and packaging includes update-service.mjs', async () => {
   const workDir = makeTempDir('prism-daemon-upd-');
   try {
-    // 1. Verify packaging manifest includes sidecars/daemon/update-service.mjs
+    // 1. Verify packaging manifest includes sidecars/daemon/update-service.mjs and src/daemon/linux-release-updater.mjs
     const entries = collectNativePluginEntries(null);
     assert.ok(
       entries.some((e) => e.name === 'native-plugin/sidecars/daemon/update-service.mjs'),
       'Installer payload must include native-plugin/sidecars/daemon/update-service.mjs'
+    );
+    assert.ok(
+      entries.some((e) => e.name === 'native-plugin/src/daemon/linux-release-updater.mjs'),
+      'Installer payload must include native-plugin/src/daemon/linux-release-updater.mjs'
     );
 
     // 2. Standalone daemon with autoUpdate='off' (default) vs 'on'
@@ -970,8 +976,17 @@ test('dual update channels (stable / beta): prerelease selection, automatic stab
   assert.ok(wfYml.includes('index(trimmed, "## [" ver "]") == 1'), 'release.yml must extract exact hyphenated version headers from CHANGELOG.md');
 });
 
-test('UpdateService on linux selects obsidian-prism-linux-portable.tar.gz (with fallback /linux.*\\.tar\\.gz$/i), preserves manual mode, and resolves SHA256SUMS.txt', async () => {
-  const linuxDigest = 'f38d1932efb64ce0c8cde81291a8402efdf917b4dc0fb529b5790053ab0f7573';
+test('UpdateService on linux selects obsidian-prism-linux-portable.tar.gz (with fallback /linux.*\\.tar\\.gz$/i), enables silent installer mode, and resolves SHA256SUMS.txt', async () => {
+  const linuxTarGz = zlib.gzipSync(
+    buildTarBuffer([
+      {
+        name: 'obsidian-prism-linux/native-plugin/tools/install-plugin.cjs',
+        data: Buffer.from('// stub linux installer\n', 'utf8'),
+        mode: 0o644,
+      },
+    ])
+  );
+  const linuxDigest = crypto.createHash('sha256').update(linuxTarGz).digest('hex');
   const fallbackDigest = '1111111111111111111111111111111111111111111111111111111111111111';
   const shaUrl = 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.8-beta.1/SHA256SUMS.txt';
   const linuxExactUrl =
@@ -1024,57 +1039,84 @@ test('UpdateService on linux selects obsidian-prism-linux-portable.tar.gz (with 
         arrayBuffer: async () => Buffer.from(shaSumsText, 'utf8'),
       };
     }
+    if (url === linuxExactUrl) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { 'content-length': String(linuxTarGz.length) },
+        arrayBuffer: async () => linuxTarGz,
+      };
+    }
     return { ok: false, status: 404, json: async () => ({}) };
   };
 
-  const svcLinux = new UpdateService({
-    platform: 'linux',
-    currentVersion: '1.0.7',
-    channel: 'beta',
-    fetchFn: mockFetch,
-  });
+  const tmpRoot = makeTempDir('prism-linux-upd-');
+  const spawnCalls = [];
+  try {
+    const svcLinux = new UpdateService({
+      platform: 'linux',
+      currentVersion: '1.0.7',
+      channel: 'beta',
+      tmpRoot,
+      fetchFn: mockFetch,
+      spawnFn: (cmd, args, opts) => {
+        spawnCalls.push({ cmd, args, opts });
+        return { on() {}, unref() {} };
+      },
+    });
 
-  // 1) Prefers exact obsidian-prism-linux-portable.tar.gz even when another linux*.tar.gz appears earlier
-  const st = await svcLinux.checkForUpdates({ force: true });
-  assert.equal(st.ok, true);
-  assert.equal(st.hasUpdate, true);
-  assert.equal(st.mode, 'manual');
-  assert.equal(st.manualRequired, true);
-  assert.equal(st.hotReloadCapable, false);
-  assert.equal(st.assetName, 'obsidian-prism-linux-portable.tar.gz');
-  assert.equal(st.downloadUrl, linuxExactUrl);
-  assert.equal(st.expectedSha256, linuxDigest);
+    // 1) Prefers exact obsidian-prism-linux-portable.tar.gz even when another linux*.tar.gz appears earlier
+    const st = await svcLinux.checkForUpdates({ force: true });
+    assert.equal(st.ok, true);
+    assert.equal(st.hasUpdate, true);
+    assert.equal(st.mode, 'installer');
+    assert.equal(st.manualRequired, false);
+    assert.equal(st.hotReloadCapable, true);
+    assert.equal(st.assetName, 'obsidian-prism-linux-portable.tar.gz');
+    assert.equal(st.downloadUrl, linuxExactUrl);
+    assert.equal(st.expectedSha256, linuxDigest);
 
-  // 2) applyReleaseUpdate keeps manual mode and points directly to the Linux tarball URL
-  const applyRes = await svcLinux.applyReleaseUpdate({ confirm: true, auto: false });
-  assert.equal(applyRes.ok, true);
-  assert.equal(applyRes.applied, false);
-  assert.equal(applyRes.manualRequired, true);
-  assert.equal(applyRes.mode, 'manual');
-  assert.equal(applyRes.downloadUrl, linuxExactUrl);
+    // 2) applyReleaseUpdate verifies SHA-256, extracts tar.gz safely, and spawns install-plugin.cjs --install detached with ELECTRON_RUN_AS_NODE=1
+    const applyRes = await svcLinux.applyReleaseUpdate({ confirm: true, auto: false });
+    assert.equal(applyRes.ok, true);
+    assert.equal(applyRes.applied, true);
+    assert.equal(applyRes.scheduled, true);
+    assert.equal(applyRes.mode, 'installer');
+    assert.equal(applyRes.sha256, linuxDigest);
+    assert.equal(applyRes.sha256Verified, true);
+    assert.equal(spawnCalls.length, 1);
+    assert.equal(spawnCalls[0].cmd, process.execPath);
+    assert.equal(spawnCalls[0].args[1], '--install');
+    assert.ok(spawnCalls[0].args[0].endsWith(path.join('obsidian-prism-linux', 'native-plugin', 'tools', 'install-plugin.cjs')));
+    assert.equal(spawnCalls[0].opts.detached, true);
+    assert.equal(spawnCalls[0].opts.stdio, 'ignore');
+    assert.equal(spawnCalls[0].opts.env?.ELECTRON_RUN_AS_NODE, '1');
 
-  // 3) When GitHub asset omits inline digest, _resolveExpectedSha256 falls back to SHA256SUMS.txt for linux tarball
-  const relNoDigest = {
-    ...activeRelease,
-    assets: activeRelease.assets.map((a) =>
-      a.name === 'obsidian-prism-linux-portable.tar.gz' ? { name: a.name, browser_download_url: a.browser_download_url } : a
-    ),
-  };
-  const selNoDigest = svcLinux._selectReleaseAssets(relNoDigest);
-  assert.equal(selNoDigest.targetAsset?.name, 'obsidian-prism-linux-portable.tar.gz');
-  assert.equal(selNoDigest.assetDigestSha256, null);
-  const resolvedSha = await svcLinux._resolveExpectedSha256(selNoDigest);
-  assert.equal(resolvedSha, linuxDigest);
+    // 3) When GitHub asset omits inline digest, _resolveExpectedSha256 falls back to SHA256SUMS.txt for linux tarball
+    const relNoDigest = {
+      ...activeRelease,
+      assets: activeRelease.assets.map((a) =>
+        a.name === 'obsidian-prism-linux-portable.tar.gz' ? { name: a.name, browser_download_url: a.browser_download_url } : a
+      ),
+    };
+    const selNoDigest = svcLinux._selectReleaseAssets(relNoDigest);
+    assert.equal(selNoDigest.targetAsset?.name, 'obsidian-prism-linux-portable.tar.gz');
+    assert.equal(selNoDigest.assetDigestSha256, null);
+    const resolvedSha = await svcLinux._resolveExpectedSha256(selNoDigest);
+    assert.equal(resolvedSha, linuxDigest);
 
-  // 4) Fallback regex /linux.*\.tar\.gz$/i when exact portable filename is absent
-  activeRelease = {
-    ...activeRelease,
-    assets: activeRelease.assets.filter((a) => a.name !== 'obsidian-prism-linux-portable.tar.gz'),
-  };
-  const stFallback = await svcLinux.checkForUpdates({ force: true });
-  assert.equal(stFallback.assetName, 'obsidian-prism-linux-x64.tar.gz');
-  assert.equal(stFallback.downloadUrl, linuxFallbackUrl);
-  assert.equal(stFallback.expectedSha256, fallbackDigest);
+    // 4) Fallback regex /linux.*\.tar\.gz$/i when exact portable filename is absent
+    activeRelease = {
+      ...activeRelease,
+      assets: activeRelease.assets.filter((a) => a.name !== 'obsidian-prism-linux-portable.tar.gz'),
+    };
+    const stFallback = await svcLinux.checkForUpdates({ force: true });
+    assert.equal(stFallback.assetName, 'obsidian-prism-linux-x64.tar.gz');
+    assert.equal(stFallback.downloadUrl, linuxFallbackUrl);
+    assert.equal(stFallback.expectedSha256, fallbackDigest);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 test('isCoreDaemonReloadPath matches daemon/src/vendor sidecar ESM paths and skips pure frontend files', () => {

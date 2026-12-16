@@ -56,7 +56,7 @@ var CHAT_PROSE_ATTRS = 'data-markdown-root|data-message-content|data-message-id'
 var CHAT_PROSE_TESTIDS = { 'user-message': 1, 'assistant-message': 1, 'user-message-bubble': 1, 'user-message-content': 1, 'user-input-step': 1, 'planner-response-text': 1, 'artifact-view': 1, 'side-question-panel': 1, 'side-question-conversation': 1, 'subagent-tab-conversation': 1, 'terminal-output': 1, 'background-task-command': 1, 'entity-pill': 1, 'attached-context-pill': 1, 'user-message-document-chip': 1, 'artifact-card': 1, 'bubble-artifact-card': 1 };
 var INTERACTIVE_CHAT_TESTIDS = toLookupMap('permissions-selector-trigger|plan-command-fyi-alert|changed-files-card-header|worked-for-collapsible|tool-group-collapsible|step-plan-chip|thinking-collapsible-trigger');
 var USER_CONTENT_BOUNDARY = {
-testids: toLookupMap('conversation-list-sidebar|conversation-row-sidebar|project-header|workspace-switcher|home-greeting|conversation-navigator|editor-tabs|file-tabs|file-tab|editor-tab|commentable-content'),
+testids: toLookupMap('conversation-list-sidebar|conversation-row-sidebar|project-header|workspace-switcher|home-greeting|conversation-navigator|editor-tabs|file-tabs|file-tab|editor-tab|commentable-content|menu-option-label'),
 classes: 'tabs-container|tab-label|monaco-icon-label|editor-tabs|file-tabs'.split('|'),
 attrs: 'data-resource-name|data-uri|data-file-path|data-file-href|data-omni-path'.split('|'),
 };
@@ -213,7 +213,7 @@ return false;
 }
 var STEP_ARG_CLASS_MAP = toLookupMap('font-mono|monospace|file-path|file-name|cmd-arg|command-text');
 var STEP_ARG_ATTRS = 'data-path|data-filename|data-command|data-symbol|data-arg'.split('|');
-var STEP_VERB_SET = toLookupMap('Read|Edited|Analyzed|Searched|Ran|Running|Viewed|Explored|Created|Updated|Deleted|Listed|Checked|Posted|Killed|Spawned|Spawning|已读取|已编辑|已分析|已搜索|已运行|正在运行|已查看|已探索|已创建|创建于|已更新|更新于|已删除|已列出|已检查|已发布|已终止|已派生|正在派生|Okundu|Düzenlendi|Analiz edildi|Arandı|Çalıştırıldı|Çalışıyor|Görüntülendi|Keşfedildi|Oluşturuldu|Güncellendi|Silindi|Listelendi|Kontrol edildi|Gönderildi|Sonlandırıldı|İncelendi|Đọc|Đã đọc|Đã sửa|Đã phân tích|Đã tìm kiếm|Đã chạy|Đang chạy|Đã xem|Đã khám phá|Đã tạo|Đã cập nhật|Đã xóa|Đã liệt kê|Đã kiểm tra|Đã đăng|Đã dừng|Lido|Editado|Analisado|Pesquisado|Executou|Em execução|Visualizado|Explorado|Criado|Atualizado|Excluído|Listado|Verificado|Publicado|Encerrado');
+var STEP_VERB_SET = toLookupMap('Read|Edited|Analyzed|Searched|Ran|Running|Viewed|Explored|Created|Updated|Deleted|Listed|Checked|Posted|Killed|Spawned|Spawning|已读取|已编辑|已分析|已搜索|已运行|正在运行|已查看|已探索|已创建|创建于|已更新|更新于|已删除|已列出|已检查|已发布|已终止|已派生|正在派生|已讀取|已編輯|已搜尋|已執行|正在執行|已檢視|已建立|建立於|已刪除|已檢查|已發佈|已發布|已終止|已衍生|正在衍生|Okundu|Düzenlendi|Analiz edildi|Arandı|Çalıştırıldı|Çalışıyor|Görüntülendi|Keşfedildi|Oluşturuldu|Güncellendi|Silindi|Listelendi|Kontrol edildi|Gönderildi|Sonlandırıldı|İncelendi|Đọc|Đã đọc|Đã sửa|Đã phân tích|Đã tìm kiếm|Đã chạy|Đang chạy|Đã xem|Đã khám phá|Đã tạo|Đã cập nhật|Đã xóa|Đã liệt kê|Đã kiểm tra|Đã đăng|Đã dừng|Lido|Editado|Analisado|Pesquisado|Executou|Em execução|Visualizado|Explorado|Criado|Atualizado|Excluído|Listado|Verificado|Publicado|Encerrado');
 function isStepPathSegChar(c) {
 return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95 || c === 46 || c === 45;
 }
@@ -243,7 +243,7 @@ return true;
 }
 return false;
 }
-var STEP_SAFE_SUFFIX_RE = /^(?:Task Log|任务日志|Görev günlüğü|Nhật ký tác vụ|Log da tarefa|finished|Finished)$|(?:^|\s)finished$|(?:^|\s|·\s*)Exited\s+with\s+code\s+-?\d+$|:\s*Notification\s+timeout\s+reached$|^Notification\s+timeout\s+reached$/;
+var STEP_SAFE_SUFFIX_RE = /^(?:Task Log|任务日志|任務日誌|Görev günlüğü|Nhật ký tác vụ|Log da tarefa|finished|Finished)$|(?:^|\s)finished$|(?:^|\s|·\s*)Exited\s+with\s+code\s+-?\d+$|:\s*Notification\s+timeout\s+reached$|^Notification\s+timeout\s+reached$/;
 var STEP_PLAIN_TEXT_PREFIX_RE = /^(?:(?:Thought|Worked)\s+for\b|Thinking(?:\.\.\.|…)?$|Thought\s+process$|Asking(?:\s|$)|Waiting(?:\s|$)|Explored(?:\s|,|$)|Ran(?:\s|$)|Running(?:\s|$)|Edited(?:\s|$)|Read(?:\s|$)|Analyzed(?:\s|$)|Searched(?:\s|$)|Viewed(?:\s|$)|Listed(?:\s|$)|Checked(?:\s|$)|Deleted(?:\s|$)|Posted(?:\s|$)|Killed(?:\s|$)|Spawned(?:\s|$)|Spawning(?:\s|$)|Worked$|Timed\s+\d+|Timer\s+has\s+expired$|\d+(?:\s*\/\s*\d+)?\s+steps?$|\d+\s+tasks?\s+running$|(?:Outside|Inside)\s+of\s+Project$|Task\s+Logs?$|Agent\s+finished|Process\s+exited|Exited\s+with\s+code\s+-?\d+$|Notification\s+timeout\s+reached$|finished$|Finished$)/;
 var STEP_TAIL_EXITED_RE = /^\s*Exited\s+with\s+code\s+-?\d+$/;
 var STEP_TAIL_TIMEOUT_RE = /^\s*Notification\s+timeout\s+reached$/;
@@ -286,7 +286,7 @@ var role = getAttr(el, 'role');
 if (tag !== 'BUTTON' && tag !== 'SPAN' && role !== 'button') return false;
 if (getChildElementCount(el) > 2) return false;
 var txt = String(el.textContent || '').trim();
-return txt === 'Task Log' || txt === '任务日志' || txt === 'Görev günlüğü' || txt === 'Nhật ký tác vụ' || txt === 'Log da tarefa';
+return txt === 'Task Log' || txt === '任务日志' || txt === '任務日誌' || txt === 'Görev günlüğü' || txt === 'Nhật ký tác vụ' || txt === 'Log da tarefa';
 }
 function _iucs(el, preTokens, preTid) {
 if (!el || el.nodeType !== 1) return false;
@@ -455,17 +455,27 @@ if (isChatProseSelf(el, tokens, tid)) return true;
 if (_iucs(el, tokens, tid)) return true;
 return _icdc(el, tokens, tid);
 }
+var SLASH_CMD_TOKEN_RE = /^(?:\/[A-Za-z][A-Za-z0-9_.:-]*|@[A-Za-z0-9_.-]+)$/;
+var SLASH_POPUP_SEL = '[role="listbox"], [role="menu"], [role="dialog"], [data-floating-ui-portal], [data-base-ui-portal], [data-radix-popper-content-wrapper], .popover, .context-view';
+function isSlashPopupRole(el) {
+if (!el || el.nodeType !== 1) return false;
+var r = getAttr(el, 'role');
+return r === 'listbox' || r === 'option';
+}
 function measureSafeBoundaryDepth(el) {
 if (!el) return { blocked: false, canDescendConv: false, state: 0, remDepth: _MSBD, inStep: false, inStepControl: false };
 var startEl = el.nodeType === 3 ? el.parentElement || el.parentNode : el;
 if (!startEl || startEl.nodeType !== 1) return { blocked: false, canDescendConv: false, state: 0, remDepth: _MSBD, inStep: false, inStepControl: false };
-var cur = startEl, sawInteractiveChrome = false, sawConvStream = false, blockedByConvStream = false, sawPanel = false, sawPopup = false, inStep = false, inStepControl = false, stepChecked = false, depth = 0;
+var cur = startEl, sawInteractiveChrome = false, sawConvStream = false, blockedByConvStream = false, sawPanel = false, sawPopup = false, sawSlashPopupRole = false, sawAutoscrollViewport = false, sawAgentInputBox = false, inStep = false, inStepControl = false, stepChecked = false, depth = 0;
 while (cur && depth < _MSBD) {
 if (cur.nodeType === 1) {
 var tid = getTid(cur);
+if (tid === 'autoscroll-viewport') sawAutoscrollViewport = true;
+if (tid === 'agent-input-box') sawAgentInputBox = true;
 if (_idi(cur, tid)) return { blocked: true, canDescendConv: false, state: -1, remDepth: -1, inStep: inStep, inStepControl: inStepControl };
 if (isModelPanelPopupSelf(cur) && !sawPanel) sawPopup = true;
 if (_imss(cur, tid)) sawPanel = true;
+if (isSlashPopupRole(cur)) sawSlashPopupRole = true;
 var isCtl = _istc(cur), isStp = _istb(cur);
 if (isCtl) { sawInteractiveChrome = true; if (!inStep) inStepControl = true; }
 if (isStp) {
@@ -480,7 +490,7 @@ if (sn.nodeType === 1 && _ista(sn)) return { blocked: true, canDescendConv: fals
 }
 if (_ics(cur)) {
 sawConvStream = true;
-if (!sawInteractiveChrome) blockedByConvStream = true;
+if (!sawInteractiveChrome && !(sawSlashPopupRole && !sawAutoscrollViewport && sawAgentInputBox)) blockedByConvStream = true;
 }
 }
 cur = cur.parentElement || cur.parentNode;
@@ -600,7 +610,7 @@ var win = opts.root || (typeof window !== 'undefined' ? window : typeof globalTh
 var doc = opts.doc || (win && win.document) || (typeof document !== 'undefined' ? document : null);
 try { if (win && win.__agPrismHostI18n && isFn(win.__agPrismHostI18n.destroy)) win.__agPrismHostI18n.destroy(); } catch (e) {}
 var mode = opts.mode === 'on' || opts.mode === 'off' ? opts.mode : 'auto';
-var locale = opts.locale === 'tr' || opts.locale === 'vi' || opts.locale === 'pt-BR' ? opts.locale : 'zh-CN';
+var locale = opts.locale === 'tr' || opts.locale === 'vi' || opts.locale === 'pt-BR' || opts.locale === 'zh-TW' ? opts.locale : 'zh-CN';
 var initialHtmlLang = doc && doc.documentElement ? getAttr(doc.documentElement, 'lang') : null;
 var nowFn = isFn(opts.nowFn) ? opts.nowFn : function () { return Date.now(); };
 var perfNowFn = isFn(opts.perfNowFn) ? opts.perfNowFn : isFn(opts.nowFn) ? nowFn : (typeof performance !== 'undefined' && isFn(performance.now) ? function () { return performance.now(); } : nowFn);
@@ -637,8 +647,8 @@ var tier1State = null, offRetryTimers = new Set(), inOffRetryPass = false;
 var observer = null, observing = false, dirtyObserver = null, _dpa = false, winBlurObserver = null;
 var _pffs = false, _psrs = false, _pcvr = false;
 var _pns = [], _pnSet = new Set(), _phcn = [];
-var rafId = null, hoverScanTimer = null, hoverRafId = null, hoverCardTimer = null, focusWakeTimer = null, layer2bTimers = [];
-var domReadyHandler = null, hoverHandler = null, visibilityHandler = null, blurHandler = null, focusHandler = null, cvRevealHandler = null;
+var rafId = null, hoverScanTimer = null, hoverRafId = null, hoverCardTimer = null, focusWakeTimer = null, slashPopupScanTimer = null, slashPopupOpenHint = false, layer2bTimers = [];
+var domReadyHandler = null, hoverHandler = null, visibilityHandler = null, blurHandler = null, focusHandler = null, cvRevealHandler = null, inputPopupHandler = null;
 var observedCvEls = new WeakSet(), cvUnsubs = [];
 var bootAt = nowFn(), _den = new Set(), _gcr = [], lastHoverTime = 0;
 var domMutSeq = 0, lastFloatSeq = -1, lastFloatLen = -1, lastFloatTail = [null, null, null, null], lHE = null, lHEAt = 0, hPT = null, hPB = null;
@@ -802,6 +812,8 @@ if (hoverRafId !== null) { try { cancelRafFn(hoverRafId); } catch (e) {} hoverRa
 hPT = hPB = null;
 if (hoverScanTimer !== null) { try { clearTimeoutFn(hoverScanTimer); } catch (e) {} hoverScanTimer = null; }
 if (hoverCardTimer !== null) { try { clearTimeoutFn(hoverCardTimer); } catch (e) {} hoverCardTimer = null; }
+if (slashPopupScanTimer !== null) { try { clearTimeoutFn(slashPopupScanTimer); } catch (e) {} slashPopupScanTimer = null; }
+slashPopupOpenHint = false;
 _phcn.length = 0;
 if (focusWakeTimer !== null) { try { clearTimeoutFn(focusWakeTimer); } catch (e) {} focusWakeTimer = null; }
 }
@@ -818,6 +830,10 @@ doc.removeEventListener('click', hoverHandler, { capture: true });
 }
 if (visibilityHandler) doc.removeEventListener('visibilitychange', visibilityHandler);
 if (cvRevealHandler) doc.removeEventListener('contentvisibilityautostatechange', cvRevealHandler, { capture: true });
+if (inputPopupHandler) {
+doc.removeEventListener('input', inputPopupHandler, { capture: true });
+doc.removeEventListener('keydown', inputPopupHandler, { capture: true });
+}
 }
 while (cvUnsubs.length > 0) { try { cvUnsubs.pop()(); } catch (e) {} }
 observedCvEls = new WeakSet();
@@ -825,7 +841,7 @@ if (win && isFn(win.removeEventListener)) {
 if (blurHandler) win.removeEventListener('blur', blurHandler);
 if (focusHandler) win.removeEventListener('focus', focusHandler);
 }
-domReadyHandler = hoverHandler = visibilityHandler = blurHandler = focusHandler = cvRevealHandler = null;
+domReadyHandler = hoverHandler = visibilityHandler = blurHandler = focusHandler = cvRevealHandler = inputPopupHandler = null;
 }
 function _rbas() {
 _dObs(true);
@@ -921,7 +937,7 @@ function exemptDirectTextChildren(el) {
 for (var ch = el.firstChild; ch; ch = ch.nextSibling) if (ch.nodeType === 3) { exemptNodes.add(ch); _mTx.delete(ch); textSnapshots.delete(ch); }
 }
 function isExternalConflictText(currentText, expectedText, el) {
-if (locale !== 'zh-CN' || !currentText || !ZH_CHAR_RE.test(currentText) || currentText === expectedText) return false;
+if ((locale !== 'zh-CN' && locale !== 'zh-TW') || !currentText || !ZH_CHAR_RE.test(currentText) || currentText === expectedText) return false;
 if (state.mode !== 'off') return true;
 if (!activeEngine) return false;
 var tr = isFn(activeEngine.translateText) ? activeEngine.translateText(currentText) : translateSingleUnit(currentText);
@@ -1189,7 +1205,7 @@ snap = null;
 }
 if (!snap && textUntranslatedCache.get(node) === original) return;
 var trimmed = original.trim();
-if (!trimmed) { textUntranslatedCache.set(node, original); return; }
+if (!trimmed || (state.mode !== 'off' && SLASH_CMD_TOKEN_RE.test(trimmed))) { textUntranslatedCache.set(node, original); return; }
 var isScopedChrome = Boolean(nodeCtx && nodeCtx.state === 3);
 if (isScopedChrome && !isSafeModelPanelChromeText(trimmed)) { textUntranslatedCache.set(node, original); return; }
 var mpr = isScopedChrome ? getModelPanelRules() : null;
@@ -1206,7 +1222,7 @@ _wrTx(node, original, revEdges.leading + restored + revEdges.trailing);
 return;
 }
 if (nodeCtx && nodeCtx.inStep && !nodeCtx.inStepControl && !isStepPlainTextAllowed(trimmed)) { textUntranslatedCache.set(node, original); return; }
-if (locale === 'zh-CN' && trimmed === '.' && node.previousSibling && ZH_CHAR_RE.test(node.previousSibling.textContent || '')) { _wrTx(node, original, original.replace('.', '。')); return; }
+if ((locale === 'zh-CN' || locale === 'zh-TW') && trimmed === '.' && node.previousSibling && ZH_CHAR_RE.test(node.previousSibling.textContent || '')) { _wrTx(node, original, original.replace('.', '。')); return; }
 var translated = mpr && mpr.resolveUnit ? mpr.resolveUnit(trimmed, true, false, activeEngine, translateSingleUnit) : translateSingleUnit(trimmed);
 if (translated !== null && translated !== trimmed) {
 var edges = sliceEdgeWhitespace(original);
@@ -1383,7 +1399,7 @@ var alertSpan = el.querySelector('span');
 if (alertSpan && !processedAlerts.has(alertSpan)) {
 for (var alertChild = alertSpan.firstChild; alertChild; alertChild = alertChild.nextSibling) {
 if (alertChild.nodeType === 3 && alertChild.nodeValue && alertChild.nodeValue.trim() === 'Type') {
-var typeRep = state.locale === 'tr' ? 'Yazın' : state.locale === 'vi' ? 'Nhập' : state.locale === 'pt-BR' ? 'Digite' : state.locale === 'zh-CN' ? '输入' : '';
+var typeRep = state.locale === 'tr' ? 'Yazın' : state.locale === 'vi' ? 'Nhập' : state.locale === 'pt-BR' ? 'Digite' : state.locale === 'zh-TW' ? '輸入' : state.locale === 'zh-CN' ? '输入' : '';
 if (typeRep) _wrTx(alertChild, alertChild.nodeValue, alertChild.nodeValue.replace('Type', typeRep));
 }
 }
@@ -1391,9 +1407,9 @@ processedAlerts.add(alertSpan);
 }
 }
 _trAt(el, ctx);
-var fwdSw = state.locale === 'zh-CN' && !isScopedChrome ? matchSandwich(el.firstChild, function (t) { return t === 'Also includes'; }, function (t) { return t === 'when working in this project.'; }) : null;
+var fwdSw = (state.locale === 'zh-CN' || state.locale === 'zh-TW') && !isScopedChrome ? matchSandwich(el.firstChild, function (t) { return t === 'Also includes'; }, function (t) { return t === 'when working in this project.'; }) : null;
 if (fwdSw) {
-_wrTx(fwdSw.lead, fwdSw.lead.nodeValue, '在此项目中工作时，也包含');
+_wrTx(fwdSw.lead, fwdSw.lead.nodeValue, state.locale === 'zh-TW' ? '在此專案中工作時，也包含' : '在此项目中工作时，也包含');
 for (var bw = fwdSw.lead.nextSibling; bw && bw !== fwdSw.tail; bw = bw.nextSibling) {
 if (bw.nodeType === 3 && !(bw.nodeValue || '').trim()) _wrTx(bw, bw.nodeValue, '');
 }
@@ -1908,7 +1924,7 @@ return res;
 function _fel(raw, pat) {
 if (!raw || raw.length > 160 || !activeEngine || !activeEngine.exactDict) return null;
 var t = raw.trim(), tr;
-if (!t) return null;
+if (!t || (state.mode !== 'off' && SLASH_CMD_TOKEN_RE.test(t))) return null;
 if (t in activeEngine.exactDict) tr = activeEngine.exactDict[t];
 else if (activeEngine.unitCache && activeEngine.unitCache.has(t)) tr = activeEngine.unitCache.get(t);
 else if (pat && t.length <= 48 && /\d/.test(t)) tr = translateSingleUnit(t);
@@ -2093,6 +2109,8 @@ if (!pausedNow && targetBound.state !== -1 && targetBound.state !== 3 && (!targe
 continue;
 }
 if (exemptElements.has(addedNode) || isChatProseSelf(addedNode) || _idi(addedNode) || isFocusGuard(addedNode)) continue;
+var addedRole = getAttr(addedNode, 'role');
+if (addedRole === 'dialog' || addedRole === 'listbox' || addedRole === 'menu' || isFloatingElement(addedNode, doc)) slashPopupOpenHint = true;
 if (_ihcp(addedNode)) {
 realMut = true;
 if (!pausedNow) _shcn(addedNode);
@@ -2415,10 +2433,66 @@ if (convViews.length > 0) _sf();
 }
 }, delay);
 };
+function hasActiveBodyTailPopup() {
+var b = doc && doc.body;
+if (!b) return false;
+for (var tail = b.lastElementChild, step = 0; tail && step < 4; tail = tail.previousElementSibling, step++) {
+var tr = getAttr(tail, 'role');
+if (tr === 'dialog' || tr === 'listbox' || tr === 'menu' || isFloatingElement(tail, doc)) return true;
+}
+return false;
+}
+function isSafePopupRoot(el) {
+if (!el || el.nodeType !== 1 || el.isConnected === false || exemptElements.has(el)) return false;
+if (_idi(el) || isPrismOwnedElement(el) || isExternalOwnedElement(el) || isUserContentBoundary(el)) return false;
+return !hasMatchingAncestor(el, function (c) {
+return getTid(c) === 'autoscroll-viewport' || isChatProseSelf(c) || _idi(c);
+}, 48);
+}
+function _scanActivePopups() {
+if (!state.active || state.destroyed || isPaused() || state.mode === 'off' || !doc || !isFn(doc.querySelectorAll)) return;
+var popups = null;
+try { popups = doc.querySelectorAll(SLASH_POPUP_SEL); } catch (e) { return; }
+if (!popups || popups.length === 0) { slashPopupOpenHint = false; return; }
+slashPopupOpenHint = true;
+var visitedSet = new WeakSet();
+_dObs();
+try {
+for (var pi = 0; pi < popups.length; pi++) {
+if (!state.active || state.destroyed) break;
+var pEl = popups[pi];
+if (isSafePopupRoot(pEl)) _trEl(pEl, visitedSet, null, null);
+}
+} catch (e) {}
+_rObs();
+}
+inputPopupHandler = function (e) {
+if (!state.active || state.destroyed || isPaused() || state.mode === 'off') return;
+var eType = e && e.type;
+var eKey = e && typeof e.key === 'string' ? e.key : '';
+var eData = e && typeof e.data === 'string' ? e.data : '';
+var hasTrigger = eKey === '/' || eKey === '@' || eData.indexOf('/') !== -1 || eData.indexOf('@') !== -1;
+if (!hasTrigger && eType === 'input' && e.target && e.target.nodeType === 1) {
+var tEl = e.target, tTag = tagOf(tEl);
+var rawVal = (tTag === 'INPUT' || tTag === 'TEXTAREA') ? (typeof tEl.value === 'string' ? tEl.value : '') : (isEdEl(tEl) ? (typeof tEl.textContent === 'string' ? tEl.textContent : '') : '');
+if (rawVal) {
+var tailVal = rawVal.length > 64 ? rawVal.slice(-64) : rawVal;
+if (/(?:^|\s)[/@][^\s]*$/.test(tailVal)) hasTrigger = true;
+}
+}
+if (!hasTrigger && !slashPopupOpenHint && !hasActiveBodyTailPopup()) return;
+if (slashPopupScanTimer !== null) { try { clearTimeoutFn(slashPopupScanTimer); } catch (e) {} }
+slashPopupScanTimer = setTimeoutFn(function () {
+slashPopupScanTimer = null;
+_scanActivePopups();
+}, 50);
+};
 if (isFn(doc.addEventListener)) {
 doc.addEventListener('pointerenter', hoverHandler, { capture: true, passive: true });
 doc.addEventListener('contextmenu', hoverHandler, { capture: true, passive: true });
 doc.addEventListener('click', hoverHandler, { capture: true, passive: true });
+doc.addEventListener('input', inputPopupHandler, { capture: true, passive: true });
+doc.addEventListener('keydown', inputPopupHandler, { capture: true, passive: true });
 visibilityHandler = function () { if (!state.active || state.destroyed) return; if (isPaused()) _eHib(); else _wHib(); };
 doc.addEventListener('visibilitychange', visibilityHandler);
 }

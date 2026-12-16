@@ -399,14 +399,15 @@ function createTestEnv(initialTime = 1000) {
   };
 }
 
-test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4891 exact + 472 patterns, zero private terms, compact JSON, and safe regexes', () => {
+test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4902 exact + 472 patterns, zero private terms, compact JSON, and safe regexes', () => {
   const dictPath = path.join(ROOT, 'vendor', 'host-i18n', 'zh-CN.json');
   const raw = fs.readFileSync(dictPath, 'utf8');
   assert.equal(raw.includes('\n  '), false, 'zh-CN.json must be compact JSON without pretty-print indentation');
 
   const dict = JSON.parse(raw);
   const exactKeys = Object.keys(dict.exact || {});
-  assert.equal(exactKeys.length, 4891);
+  assert.equal(exactKeys.length, 4902);
+  assert.equal(dict.exact['Instructions and tools'], '指令与工具');
   assert.equal((dict.patterns || []).length, 472);
   assert.equal(dict.exact.Auto, undefined, 'Effort tier "Auto" must stay excluded from host-i18n exact dictionary');
   assert.equal(dict.exact.Uninstall, '卸载');
@@ -920,22 +921,26 @@ test('Channel 4 isolation: main bundle < 690 KiB without dict, shouldEnableHostI
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'off', language: 'zh-CN' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'off', language: 'en' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'en' }), false);
-  for (const nonSupportedLang of ['en', 'ja', 'ko', 'zh-TW', 'es', 'fr', 'de']) {
+  for (const nonSupportedLang of ['en', 'ja', 'ko', 'es', 'fr', 'de']) {
     assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: nonSupportedLang }), false, `${nonSupportedLang} must not enable zh-CN host i18n even when hostLocalization=on`);
     assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: nonSupportedLang }), false);
     assert.equal(cdp.getHostI18nDictionaryPath({ hostLocalization: 'on', language: nonSupportedLang }), '');
     assert.equal(cdp.buildHostI18nExpression({ hostLocalization: 'on', language: nonSupportedLang }), '');
   }
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'zh-CN' }), true);
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'zh-TW' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'tr' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'zh-CN' }), true);
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'zh-TW' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'tr' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'auto' }, 'tr-TR'), true);
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'auto' }, 'zh-TW'), true);
   assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ language: 'tr' })), 'tr.json');
   assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ language: 'zh-CN' })), 'zh-CN.json');
+  assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ language: 'zh-TW' })), 'zh-TW.json');
   assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ language: 'auto' }, 'tr-TR')), 'tr.json');
+  assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ language: 'auto' }, 'zh-HK')), 'zh-TW.json');
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'en' }), false);
-  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'zh-TW' }), false);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'auto' }, 'zh-CN'), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'auto' }, 'en-US'), false);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'auto' }, 'en-US'), true);
@@ -947,7 +952,9 @@ test('Channel 4 isolation: main bundle < 690 KiB without dict, shouldEnableHostI
   assert.ok(Buffer.byteLength(offExpr, 'utf8') > 100000, 'off mode must mount Channel 4 for reverse English restore');
   assert.doesNotThrow(() => new vm.Script(offExpr));
   assert.equal(cdp.buildHostI18nExpression({ hostLocalization: 'auto', language: 'en' }), '');
-  assert.equal(cdp.buildHostI18nExpression({ hostLocalization: 'auto', language: 'zh-TW' }), '');
+  const twExpr = cdp.buildHostI18nExpression({ hostLocalization: 'auto', language: 'zh-TW' });
+  assert.ok(Buffer.byteLength(twExpr, 'utf8') > 100000 && Buffer.byteLength(twExpr, 'utf8') <= 560 * 1024, 'zh-TW Channel 4 payload must be non-empty and within 560 KiB');
+  assert.doesNotThrow(() => new vm.Script(twExpr));
   assert.equal(cdp.buildHostI18nExpression({ hostLocalization: 'auto', language: 'auto' }, 'en-US'), '');
 
   const ch4Expr = cdp.buildHostI18nExpression({ hostLocalization: 'auto', language: 'zh-CN' });
@@ -6192,4 +6199,227 @@ test('Issue #401 + v2.39.0: code/file-preview & diff allowlist blocks identifier
   assert.equal(btnReqReview.textContent, 'Request Review');
   assert.equal(btnHideSnow.textContent, 'hide snow');
   assert.equal(lblGeminiKeys.textContent, 'Personal Gemini API Keys');
+});
+
+test('Issue #429: zh-TW on-demand Ch4/Ch4.5 routing, dictionary hygiene, liveCfg guard, and slash/plugin popup 50ms debounce with strict #401 isolation', () => {
+  // 1) Locale routing matrix (zh-tw/hk/mo/hant -> zh-TW; yue/zh-yue/cantonese -> zh-CN)
+  for (const loc of ['zh-TW', 'zh-tw', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-HK', 'zh_tw']) {
+    assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ language: loc })), 'zh-TW.json', `host dict for ${loc}`);
+    assert.equal(path.basename(cdp.getSwarmI18nDictionaryPath({ language: loc })), 'swarm-zh-TW.json', `swarm dict for ${loc}`);
+    assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: loc }), true);
+    assert.equal(cdp.shouldEnableSwarmI18n({ hostLocalization: 'auto', language: loc }), true);
+  }
+  for (const loc of ['zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant-TW']) {
+    assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ language: 'auto' }, loc)), 'zh-TW.json');
+    assert.equal(path.basename(cdp.getSwarmI18nDictionaryPath({ language: 'auto' }, loc)), 'swarm-zh-TW.json');
+  }
+  for (const loc of ['yue', 'yue-HK', 'zh-yue', 'cantonese', 'zh', 'zh-CN', 'zh-Hans', 'zh-SG']) {
+    assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ language: loc })), 'zh-CN.json', `Law 9a dict for ${loc}`);
+    assert.equal(path.basename(cdp.getSwarmI18nDictionaryPath({ language: loc })), 'swarm-zh-CN.json', `Law 9a swarm dict for ${loc}`);
+  }
+  for (const loc of ['en', 'ja', 'ko', 'es', 'fr', 'de']) {
+    assert.equal(cdp.buildHostI18nExpression({ hostLocalization: 'auto', language: loc }), '');
+    assert.equal(cdp.buildSwarmI18nExpression({ hostLocalization: 'auto', language: loc }), '');
+  }
+
+  // 2) zh-TW.json & swarm-zh-TW.json dictionary hygiene & budgets
+  const twRaw = fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'zh-TW.json'), 'utf8');
+  const swTwRaw = fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'swarm-zh-TW.json'), 'utf8');
+  assert.equal(twRaw.includes('\r') || twRaw.includes('\n  '), false);
+  assert.equal(swTwRaw.includes('\r') || swTwRaw.includes('\n  '), false);
+  const twDict = JSON.parse(twRaw);
+  const swTwDict = JSON.parse(swTwRaw);
+  assert.equal(twDict.locale, 'zh-TW');
+  assert.equal(swTwDict.locale, 'zh-TW');
+  assert.equal(Object.keys(twDict.exact).length, 4902);
+  assert.equal(twDict.exact['Instructions and tools'], '指令與工具');
+  assert.equal(twDict.patterns.length, 472);
+  assert.equal(Object.keys(swTwDict.exact).length, 201);
+  assert.equal(swTwDict.patterns.length, 56);
+  const expectedTw = {
+    File: '檔案',
+    Folder: '資料夾',
+    Search: '搜尋',
+    Settings: '設定',
+    Terminal: '終端機',
+    Copy: '複製',
+    Paste: '貼上',
+    View: '檢視',
+    Extensions: '擴充功能',
+    Default: '預設',
+    Cache: '快取',
+    Restart: '重新啟動',
+    Workspace: '工作區',
+    Preferences: '偏好設定',
+    'Proxy URL': '代理伺服器位址',
+    Storage: '儲存空間',
+  };
+  for (const [k, want] of Object.entries(expectedTw)) {
+    assert.equal(twDict.exact[k], want, `zh-TW.json exact["${k}"] mismatch`);
+  }
+  const leftoverSimpRe = /[与状为个从们会传体关内写决准几击划则刚创删办务动势区医协单卫历压参双发变叠号听启员响唤团围国图场坏声处备复够头夹实审宽对导将尽层属帮广库应废开异弃张强归当录彻径态总恶惩懒戏战户扩扫扬扰抢护报拟拥拦择挂损换据摄摆摊敌数断无旧时显暂术机杂权条来极构标栏树样档检横欢残毁气汇汉没浅测浏温溃满潜灯点炼烁烟热爱独献环现电画监盖盘码础确碍离种积称稳窃竞笔筛签简类紧约级纯纲纳线练组细织终经绑结绕绘给络绝统继绪续维缀缓编缘缩网罚联胁胜胶脑脚腊节范荐药获虚补装见观规视览觉触计订认讨让训议记许论设访证评识诉诊词译试话询该详语误说请读谁调谢谨谱负财责败账质购贴费资赖赶趋跃践车轨转轮软轻载较辅辑输边达迁过运还这进远连适选递逻遗遥邮释针钟钥钩钮钻铭银铺链销锁错键长门闪闭问闲间阅队阵阶际陈险随隐难页顶项顺须顾预领频题颜额风飘饰饱饼馈驱验骗骚骤麦]/;
+  const allTwVals = [
+    ...Object.values(twDict.exact),
+    ...twDict.patterns.map((p) => p.replacement),
+    ...Object.values(swTwDict.exact),
+    ...swTwDict.patterns.map((p) => p.replacement),
+  ];
+  for (const val of allTwVals) {
+    assert.equal(leftoverSimpRe.test(val), false, `Simplified leftover in zh-TW value: ${val}`);
+  }
+  const ch4TwExpr = cdp.buildHostI18nExpression({ hostLocalization: 'auto', language: 'zh-TW' }, null, { noDiskCache: true });
+  const ch45TwExpr = cdp.buildSwarmI18nExpression({ hostLocalization: 'auto', language: 'zh-TW' }, null, { noDiskCache: true });
+  assert.ok(Buffer.byteLength(ch4TwExpr, 'utf8') > 100000 && Buffer.byteLength(ch4TwExpr, 'utf8') <= 560 * 1024);
+  assert.ok(Buffer.byteLength(ch45TwExpr, 'utf8') > 10000 && Buffer.byteLength(ch45TwExpr, 'utf8') <= 48 * 1024);
+  assert.doesNotThrow(() => new vm.Script(ch4TwExpr));
+  assert.doesNotThrow(() => new vm.Script(ch45TwExpr));
+
+  // 3) End-to-end liveCfg validation + zh-TW runtime rendering (no html[lang] self-yield!)
+  const envCfg = createTestEnv(1000);
+  const btnSettings = envCfg.makeEl('button', { text: 'Settings' });
+  const fyiAlert = envCfg.makeEl('div', { attrs: { 'data-testid': 'plan-command-fyi-alert' } });
+  const fyiSpan = envCfg.makeEl('span');
+  fyiSpan.append(envCfg.makeText('Type'), envCfg.makeEl('code', { text: '/plan' }));
+  fyiAlert.append(fyiSpan);
+  const swWrap = envCfg.makeEl('div');
+  swWrap.append(envCfg.makeText('Also includes'), envCfg.makeEl('span', { text: 'Global Permissions' }), envCfg.makeText('when working in this project.'));
+  envCfg.doc.body.append(btnSettings, fyiAlert, swWrap);
+  envCfg.win.__agPrism = { getState: () => ({ cfg: { language: 'zh-TW', hostLocalization: 'auto' } }) };
+  const sb = {
+    window: envCfg.win,
+    globalThis: envCfg.win,
+    document: envCfg.doc,
+    MutationObserver: envCfg.win.MutationObserver,
+    setTimeout: envCfg.setTimeoutFn,
+    clearTimeout: envCfg.clearTimeoutFn,
+  };
+  envCfg.win.window = envCfg.win;
+  envCfg.win.globalThis = envCfg.win;
+  const mountRes = vm.runInNewContext(ch4TwExpr, sb);
+  assert.equal(mountRes.ok, true);
+  assert.equal(mountRes.status, 'active');
+  assert.equal(btnSettings.textContent, '設定');
+  assert.equal(fyiSpan.firstChild.nodeValue, '輸入');
+  assert.equal(fyiSpan.children[0].textContent, '/plan');
+  assert.equal(swWrap.firstChild.nodeValue, '在此專案中工作時，也包含');
+  // Switching liveCfg to zh-CN skips the zh-TW payload cleanly
+  envCfg.win.__agPrism = { getState: () => ({ cfg: { language: 'zh-CN', hostLocalization: 'auto' } }) };
+  const skipRes = vm.runInNewContext(ch4TwExpr, sb);
+  assert.equal(skipRes.skippedByLiveCfg, true);
+  assert.equal(btnSettings.textContent, 'Settings');
+
+  // 4) Slash command & extension plugin popup 50ms debounce + #401 isolation
+  const envPop = createTestEnv(2000);
+  let qsaCount = 0;
+  const origQsa = envPop.doc.querySelectorAll.bind(envPop.doc);
+  envPop.doc.querySelectorAll = (sel) => {
+    qsaCount++;
+    return origQsa(sel);
+  };
+  const agentBox = envPop.makeEl('div', { attrs: { 'data-testid': 'agent-input-box' } });
+  const editor = envPop.makeEl('div', { attrs: { contenteditable: 'true' }, text: 'hello' });
+  agentBox.append(editor);
+  const convWrap = envPop.makeEl('div', { attrs: { 'data-testid': 'autoscroll-viewport' } });
+  const userMsg = envPop.makeEl('div', { attrs: { 'data-testid': 'user-message' }, text: 'Settings' });
+  const asstMsg = envPop.makeEl('div', { attrs: { 'data-testid': 'assistant-message' }, text: 'Search Settings' });
+  const planner = envPop.makeEl('div', { attrs: { 'data-testid': 'planner-response-text' }, text: 'Compact Mode' });
+  const entityPill = envPop.makeEl('span', { attrs: { 'data-testid': 'entity-pill' }, text: 'Settings' });
+  const attachedPill = envPop.makeEl('span', { attrs: { 'data-testid': 'attached-context-pill' }, text: 'Search' });
+  const docChip = envPop.makeEl('span', { attrs: { 'data-testid': 'user-message-document-chip' }, text: 'File' });
+  const preBlock = envPop.makeEl('pre', { text: 'Settings' });
+  const codeBlock = envPop.makeEl('code', { text: 'Search Settings' });
+  const monaco = envPop.makeEl('div', { className: 'monaco-editor', text: 'Terminal' });
+  const diffBox = envPop.makeEl('div', { className: 'diff-view', text: 'Copy' });
+  convWrap.append(userMsg, asstMsg, planner, entityPill, attachedPill, docChip, preBlock, codeBlock, monaco, diffBox);
+  const convView = envPop.makeEl('div', { attrs: { 'data-testid': 'conversation-view' } });
+  convView.append(convWrap, agentBox);
+  envPop.doc.body.append(convView);
+
+  const instPop = runtime.mountHostI18n({
+    root: envPop.win,
+    doc: envPop.doc,
+    dict: twDict,
+    locale: 'zh-TW',
+    mode: 'on',
+    MutationObserver: class { observe() {} disconnect() {} },
+    nowFn: envPop.nowFn,
+    setTimeoutFn: envPop.setTimeoutFn,
+    clearTimeoutFn: envPop.clearTimeoutFn,
+    rafFn: envPop.rafFn,
+    cancelRafFn: envPop.cancelRafFn,
+  });
+
+  // Ordinary typing triggers 0 querySelectorAll and 0 new timers
+  qsaCount = 0;
+  const timersBefore = envPop.timers.size;
+  envPop.doc.dispatchEvent({ type: 'keydown', key: 'a', target: editor });
+  envPop.doc.dispatchEvent({ type: 'input', data: 'a', target: editor });
+  assert.equal(qsaCount, 0, 'Ordinary typing must trigger 0 querySelectorAll');
+  assert.equal(envPop.timers.size, timersBefore, 'Ordinary typing must schedule 0 timers');
+
+  // Mount slash command popup inside agent-input-box + extension plugin dialog popup
+  const slashMenu = envPop.makeEl('div', { attrs: { role: 'listbox' } });
+  const optCompact = envPop.makeEl('div', { attrs: { role: 'option' } });
+  const cmdId = envPop.makeEl('span', { text: '/compact' });
+  const cmdMenuTok = envPop.makeEl('span', { attrs: { 'data-testid': 'menu-option-label' }, text: 'Compact' });
+  const cmdDesc = envPop.makeEl('span', { text: 'Compact Mode' });
+  const cmdCode = envPop.makeEl('code', { text: 'Settings' });
+  const cmdMention = envPop.makeEl('span', { text: '@coordinator' });
+  optCompact.append(cmdId, cmdMenuTok, cmdDesc, cmdCode, cmdMention);
+  const optPlan = envPop.makeEl('div', { attrs: { role: 'option' } });
+  const planId = envPop.makeEl('span', { text: '/plan' });
+  const planDesc = envPop.makeEl('span', { text: 'Search Settings' });
+  optPlan.append(planId, planDesc);
+  slashMenu.append(optCompact, optPlan);
+  agentBox.append(slashMenu);
+
+  const extDialog = envPop.makeEl('div', { attrs: { role: 'dialog' } });
+  const dlgTitle = envPop.makeEl('h2', { text: 'Preferences' });
+  const dlgBtn = envPop.makeEl('button', { text: 'Restart' });
+  const dlgInput = envPop.makeEl('input', { attrs: { type: 'text', value: 'Settings' } });
+  extDialog.append(dlgTitle, dlgBtn, dlgInput);
+  envPop.doc.body.append(extDialog);
+
+  // Trigger slash typing with debounce (rapid events only keep 1 timer, not immediate scan)
+  envPop.doc.dispatchEvent({ type: 'input', data: '/', target: editor });
+  assert.equal(envPop.timers.size, 1);
+  envPop.advanceTime(30);
+  assert.equal(cmdDesc.textContent, 'Compact Mode', 'Must wait for 50ms debounce');
+  assert.equal(qsaCount, 0, 'Must not query popups before 50ms debounce expires');
+  envPop.doc.dispatchEvent({ type: 'input', data: 'c', target: editor });
+  assert.equal(envPop.timers.size, 1, 'Debounce must coalesce into a single timer');
+  envPop.advanceTime(50);
+  assert.equal(qsaCount, 1, 'Debounced scan must query popups exactly once');
+
+  // Slash descriptions & plugin dialog translated; command IDs and #401 zones untouched
+  assert.equal(cmdId.textContent, '/compact');
+  assert.equal(cmdMenuTok.textContent, 'Compact');
+  assert.equal(planId.textContent, '/plan');
+  assert.equal(cmdMention.textContent, '@coordinator');
+  assert.equal(cmdCode.textContent, 'Settings');
+  assert.equal(cmdDesc.textContent, '精簡模式');
+  assert.equal(planDesc.textContent, '搜尋設定');
+  assert.equal(dlgTitle.textContent, '偏好設定');
+  assert.equal(dlgBtn.textContent, '重新啟動');
+  assert.equal(dlgInput.getAttribute('value'), 'Settings');
+  assert.equal(userMsg.textContent, 'Settings');
+  assert.equal(asstMsg.textContent, 'Search Settings');
+  assert.equal(planner.textContent, 'Compact Mode');
+  assert.equal(entityPill.textContent, 'Settings');
+  assert.equal(attachedPill.textContent, 'Search');
+  assert.equal(docChip.textContent, 'File');
+  assert.equal(preBlock.textContent, 'Settings');
+  assert.equal(codeBlock.textContent, 'Search Settings');
+  assert.equal(monaco.textContent, 'Terminal');
+  assert.equal(diffBox.textContent, 'Copy');
+
+  // Verify cleanup removes input/keydown listeners & clears pending debounce timer
+  envPop.doc.dispatchEvent({ type: 'input', data: '/', target: editor });
+  assert.equal(envPop.timers.size, 1);
+  instPop.destroy();
+  assert.equal(envPop.timers.size, 0, 'destroy() must clear pending 50ms slash debounce timer');
+  assert.equal(envPop.docListeners.get('input:true')?.size || 0, 0);
+  assert.equal(envPop.docListeners.get('keydown:true')?.size || 0, 0);
+  assert.equal(cmdDesc.textContent, 'Compact Mode');
+  assert.equal(dlgTitle.textContent, 'Preferences');
 });

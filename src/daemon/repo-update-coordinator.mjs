@@ -408,7 +408,7 @@ export function buildCombinedUpdateStatus(
   const gitHasUpdate = Boolean(isGitRemote && gitState.behind > 0);
   const relHasUpdate = Boolean(rel.hasUpdate);
   const hasUpdate = gitHasUpdate || relHasUpdate;
-  const mode = isGitRemote ? 'git' : rel.mode || (process.platform === 'win32' ? 'installer' : 'manual');
+  const mode = isGitRemote ? 'git' : rel.mode || (process.platform === 'win32' || process.platform === 'linux' ? 'installer' : 'manual');
   const hotReloadCapable = isGitRemote ? true : Boolean(rel.hotReloadCapable);
   const manualRequired = isGitRemote ? false : Boolean(rel.manualRequired);
   const relError = rel.lastError || rel.error || null;

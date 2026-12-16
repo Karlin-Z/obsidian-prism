@@ -174,7 +174,8 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
 提前耗尽|提前耗盡|Depleting early|早期枯渇予測|조기 소진 예상|Se agota pronto|Épuisement rapide|Bald erschöpft|Erken tükeniyor|Sắp cạn sớm|Esgotando cedo
 配速偏紧|配速偏緊|Burning fast|消費やや速め|소모 빠름|Consumo rápido|Conso rapide|Hoher Verbrauch|Hızlı tüketim|Tiêu thụ nhanh|Consumo rápido
 配额充裕|配額充裕|On track|ペース良好|정상 페이스|En rango|Dans les temps|Im Plan|Normal tempo|Ổn định|No ritmo
-待命充裕|待命充裕|Standby|待機中|대기 중|En espera|En veille|Bereit|Beklemede|Sẵn sàng|Em espera`.split('\n').map((s) => s.split('|'));
+待命充裕|待命充裕|Standby|待機中|대기 중|En espera|En veille|Bereit|Beklemede|Sẵn sàng|Em espera
+你的计费 Token 用量相当于 {c} 本{t}。|您的計費 Token 用量相當於 {c} 本{t}。|Your billable token usage equals ~{c}× {t}.|課金トークン使用量は{t} {c} 冊分に相当します。|과금 토큰 사용량은 {t} 약 {c}권 분량입니다.|Tu uso de tokens facturables equivale a ~{c}× {t}.|Vos jetons facturés équivalent à ~{c}× {t}.|Dein berechneter Token-Verbrauch entspricht ~{c}× {t}.|Ücretli token kullanımınız yaklaşık {c} adet {t} değerindedir.|Lượng token tính phí tương đương ~{c}× cuốn {t}.|Seu uso de tokens cobráveis equivale a ~{c}× {t}.`.split('\n').map((s) => s.split('|'));
   const t8 = (i, l) => pick8(L8_T[i], l);
 
   // ── v0.9.1 Unified Quota Pools (Gemini + Claude / GPT) & Linear Depletion Forecast ──
@@ -299,6 +300,15 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     aggregateUsageRollup: (recs, rId, bPk, zh, nowD, opts = {}) => {
       const list = isA(recs) ? recs : [], rObj = HOME_RANGES.find((r) => r.id === rId) || HOME_RANGES[0], st0 = hRngS(rObj.days, nowD);
       const inR = (d) => st0 === null || d >= st0, wsF = isS(opts?.workspace) && opts.workspace && opts.workspace !== 'all' ? opts.workspace : '', incA = opts?.includeArchived !== false;
+      const metricMode = opts?.metricMode === 'billable' ? 'billable' : 'all';
+      const pickTok = (o) => {
+        if (!o) return 0;
+        const tot = toNum(o.total);
+        if (metricMode !== 'billable') return tot;
+        return o.input != null || o.output != null || o.cacheWrite != null
+          ? mx(0, toNum(o.input) + toNum(o.cacheWrite) + toNum(o.output))
+          : mx(0, tot - toNum(o.cacheRead));
+      };
       const byId = new Map();
       for (const r of list) if (r?.cascadeId) byId.set(r.cascadeId, r);
       const walk = (rec, fn) => { for (let c = rec, h = 0; c && h < 5; h++) { const v = fn(c); if (v) return v; if (!c.parentId || eqId(c.parentId, c.cascadeId)) break; c = byId.get(c.parentId); } return ''; };
@@ -325,13 +335,18 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
         for (const dk of dKs) {
           const day = rec.days[dk];
           if (!day) continue;
-          const dT = toNum(day.total), dC = toNum(day.calls), okR = inR(dk);
-          if (wsE && okR) { wsE.tokens += dT; if (!isS0 && (dT > 0 || dC > 0)) isC ? (!hitW && (wsE.c += cN, hitW = true)) : wsE.s.add(rid); }
+          const rawDT = toNum(day.total), dT = pickTok(day), dC = toNum(day.calls), okR = inR(dk);
+          if (wsE && okR) { wsE.tokens += dT; if (!isS0 && (rawDT > 0 || dC > 0)) isC ? (!hitW && (wsE.c += cN, hitW = true)) : wsE.s.add(rid); }
           if (!okW) continue;
           dTot[dk] = (dTot[dk] || 0) + dT;
-          if (day.models) { const dm = dMod[dk] ||= {}; for (const mId in day.models) { const nm = normRollupModel(mId); dm[nm] = (dm[nm] || 0) + toNum(day.models[mId].total); } }
+          if (day.models) {
+            for (const mId in day.models) {
+              const mt = pickTok(day.models[mId]);
+              if (metricMode !== 'billable' || mt > 0) { const dm = dMod[dk] ||= {}, nm = normRollupModel(mId); dm[nm] = (dm[nm] || 0) + mt; }
+            }
+          }
           if (!okR) continue;
-          if (dT > 0 || dC > 0) { if (dk !== '1970-01-01') actD.add(dk); if (!hitS) { hitS = true; if (isS0) bump(3); else { bump(0); if (!isA0) bump(1); } } }
+          if (rawDT > 0 || dC > 0) { if (dk !== '1970-01-01') actD.add(dk); if (!hitS) { hitS = true; if (isS0) bump(3); else { bump(0); if (!isA0) bump(1); } } }
           totT += dT;
           if (isS0) subT += dT; else mT += dT;
           totC += dC;
@@ -340,7 +355,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
           totCR += dCR;
           addHrs(hrs, day.hours);
           for (const mId in day.models || {}) {
-            const md = day.models[mId], nm = normRollupModel(mId), en = mTot[nm] ||= { id: nm, ...mkMod(), tokens: 0, subagentTokens: 0, s: new Set(), c: 0 }, mt = toNum(md.total);
+            const md = day.models[mId], nm = normRollupModel(mId), en = mTot[nm] ||= { id: nm, ...mkMod(), tokens: 0, subagentTokens: 0, s: new Set(), c: 0 }, mt = pickTok(md);
             for (const k of M_KEYS) if (k !== 'total') en[k] += toNum(md[k]);
             en.tokens += mt;
             if (isS0) en.subagentTokens += mt;
@@ -360,10 +375,11 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
         const pk = isN(bPk) && fin(bPk) ? mx(0, mn(0.999999, bPk)) : 0.07;
         let idx = mn(HOME_BOOKS.length - 1, fl(pk * HOME_BOOKS.length));
         while (idx >= 0 && totT < HOME_BOOKS[idx].tokens) idx -= 1;
-        if (idx >= 0) { const b = HOME_BOOKS[idx], l = resolveLang(zh); funBook = t8(0, l).replace('{c}', fmtHC(mx(1, rd(totT / b.tokens)))).replace('{t}', hBkT(b, l)); }
+        if (idx >= 0) { const b = HOME_BOOKS[idx], l = resolveLang(zh); funBook = t8(metricMode === 'billable' ? 9 : 0, l).replace('{c}', fmtHC(mx(1, rd(totT / b.tokens)))).replace('{t}', hBkT(b, l)); }
       }
       const cSt = hRngS(rObj.days > 0 && rObj.days < 30 ? rObj.days : 30, nowD);
       return {
+        metricMode,
         sessions: sets[0].size + cc[0], activeSessions: sets[1].size + cc[1], archivedSessions: sets[2].size + cc[2], hasArchived: hasA, subagentSessions: sets[3].size + cc[3],
         calls: totC, tokens: totT, mainTokens: mT, subagentTokens: subT, totalInput: totIn, cacheReadTokens: totCR,
         cacheHitRate: totIn > 0 ? totCR / totIn : null, activeDays: actD.size,

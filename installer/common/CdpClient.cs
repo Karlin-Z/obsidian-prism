@@ -22,6 +22,7 @@ namespace AgyClaudeStyle
     {
         private static readonly object _langLock = new object();
         private static string _explicitLang = null;
+        private static string _explicitLangRaw = null;
 
         public static string NormalizeLang(string raw)
         {
@@ -35,7 +36,7 @@ namespace AgyClaudeStyle
         public static void SetPreferredLang(string lang)
         {
             string normalized = NormalizeLang(lang);
-            lock (_langLock) { _explicitLang = normalized; }
+            lock (_langLock) { _explicitLang = normalized; _explicitLangRaw = normalized != null ? (lang ?? "").Trim() : null; }
         }
 
         public static string ExplicitLang
@@ -78,6 +79,27 @@ namespace AgyClaudeStyle
         public static bool IsZhUi
         {
             get { return string.Equals(EffectiveLang, "zh", StringComparison.Ordinal); }
+        }
+
+        public static bool IsTraditionalZhUi
+        {
+            get
+            {
+                if (!IsZhUi) return false;
+                string raw;
+                lock (_langLock) { raw = _explicitLangRaw; }
+                if (string.IsNullOrEmpty(raw)) raw = Environment.GetEnvironmentVariable("AG_PRISM_LANG");
+                if (string.IsNullOrEmpty(raw))
+                {
+                    try { raw = CultureInfo.CurrentUICulture != null ? CultureInfo.CurrentUICulture.Name : ""; } catch { raw = ""; }
+                }
+                if (string.IsNullOrEmpty(raw)) return false;
+                string s = raw.Trim().ToLowerInvariant().Replace('_', '-');
+                return s.StartsWith("zh-tw", StringComparison.Ordinal) ||
+                       s.StartsWith("zh-hk", StringComparison.Ordinal) ||
+                       s.StartsWith("zh-mo", StringComparison.Ordinal) ||
+                       s.StartsWith("zh-hant", StringComparison.Ordinal);
+            }
         }
 
         public static string Tr(string zh, string en)
@@ -157,7 +179,7 @@ namespace AgyClaudeStyle
             string manifestPath = Path.Combine(baseDir, "manifest.json");
             Dictionary<string, object> raw = MiniJson.ParseObject(File.ReadAllText(manifestPath, Encoding.UTF8));
             PluginManifest m = new PluginManifest();
-            m.Version = GetString(raw, "version", "1.1.0-beta.3");
+            m.Version = GetString(raw, "version", "1.1.0-beta.5");
             m.StyleId = GetString(raw, "styleId", "ag-prism-css");
             m.SettingBinding = GetString(raw, "settingBinding", "__agPrismSetting");
             m.RemoveExpression = GetString(raw, "removeExpression", "");
@@ -3068,7 +3090,21 @@ namespace AgyClaudeStyle
             }
         }
 
-        private static bool StateFileMatchesHost(string filePath, int hostPid, long startTimeMs)
+        private const long RelaunchDeclineCooldownMs = 86400000L;
+
+        private static string GetHostExeVersion(string exePath)
+        {
+            if (string.IsNullOrEmpty(exePath)) return "";
+            try
+            {
+                if (!File.Exists(exePath)) return "";
+                FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(exePath);
+                return (fvi.ProductVersion ?? fvi.FileVersion ?? "").Trim();
+            }
+            catch { return ""; }
+        }
+
+        private static bool StateFileMatchesHost(string filePath, int hostPid, long startTimeMs, string hostExePath = null)
         {
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath) || hostPid <= 0) return false;
             try
@@ -3095,6 +3131,34 @@ namespace AgyClaudeStyle
                     if (obj.TryGetValue("hostStartMs", out st) && st != null) savedStart = Convert.ToInt64(st);
                     else if (obj.TryGetValue("startTimeMs", out st) && st != null) savedStart = Convert.ToInt64(st);
                     if (savedStart <= 0L || startTimeMs <= 0L || Math.Abs(savedStart - startTimeMs) <= 15000L) return true;
+                }
+                // Respect 24h cooldown when user clicked No for the same Antigravity build across restarts.
+                object decObj;
+                if (obj.TryGetValue("decision", out decObj) && decObj is string &&
+                    string.Equals((string)decObj, "no", StringComparison.OrdinalIgnoreCase))
+                {
+                    long declinedAtMs = 0L;
+                    object daObj;
+                    if (obj.TryGetValue("declinedAtMs", out daObj) && daObj != null)
+                    {
+                        try { declinedAtMs = Convert.ToInt64(daObj); } catch { declinedAtMs = 0L; }
+                    }
+                    if (declinedAtMs <= 0L && obj.TryGetValue("updatedAt", out daObj) && daObj != null)
+                    {
+                        try { declinedAtMs = Convert.ToInt64(daObj); } catch { declinedAtMs = 0L; }
+                    }
+                    long nowMs = NowEpochMs();
+                    if (declinedAtMs > 0L && nowMs >= declinedAtMs && (nowMs - declinedAtMs) < RelaunchDeclineCooldownMs)
+                    {
+                        if (string.IsNullOrEmpty(hostExePath)) return true;
+                        string curVer = GetHostExeVersion(hostExePath);
+                        object savedVerObj, savedPathObj;
+                        string savedVer = obj.TryGetValue("hostVersion", out savedVerObj) ? (savedVerObj as string ?? "") : "";
+                        string savedPath = obj.TryGetValue("exePath", out savedPathObj) ? (savedPathObj as string ?? "") : "";
+                        bool verOk = string.IsNullOrEmpty(savedVer) || string.IsNullOrEmpty(curVer) || string.Equals(savedVer, curVer, StringComparison.OrdinalIgnoreCase);
+                        bool pathOk = string.IsNullOrEmpty(savedPath) || string.Equals(Path.GetFullPath(savedPath), Path.GetFullPath(hostExePath), StringComparison.OrdinalIgnoreCase);
+                        if (verOk && pathOk) return true;
+                    }
                 }
             }
             catch { }
@@ -3131,11 +3195,16 @@ namespace AgyClaudeStyle
 
         public static bool HasPromptedForHost(int hostPid, long startTimeMs, string installDir, string pluginDir)
         {
+            return HasPromptedForHost(hostPid, startTimeMs, installDir, pluginDir, null);
+        }
+
+        public static bool HasPromptedForHost(int hostPid, long startTimeMs, string installDir, string pluginDir, string hostExePath)
+        {
             if (hostPid <= 0) return true;
             if (IsHostKeyPromptedInMemory(hostPid, startTimeMs)) return true;
             foreach (string d in new string[] { pluginDir, installDir })
             {
-                if (!string.IsNullOrEmpty(d) && StateFileMatchesHost(Path.Combine(d, ".relaunch-prompt-state.json"), hostPid, startTimeMs))
+                if (!string.IsNullOrEmpty(d) && StateFileMatchesHost(Path.Combine(d, ".relaunch-prompt-state.json"), hostPid, startTimeMs, hostExePath))
                 {
                     RememberPromptedHostInMemory(hostPid, startTimeMs);
                     return true;
@@ -3146,16 +3215,33 @@ namespace AgyClaudeStyle
 
         public static void RecordPromptedForHost(int hostPid, long startTimeMs, string decision, string installDir, string pluginDir)
         {
+            RecordPromptedForHost(hostPid, startTimeMs, decision, installDir, pluginDir, null);
+        }
+
+        public static void RecordPromptedForHost(int hostPid, long startTimeMs, string decision, string installDir, string pluginDir, string hostExePath)
+        {
             if (hostPid <= 0) return;
             // 先记内存防磁盘只读时重复弹窗
             RememberPromptedHostInMemory(hostPid, startTimeMs);
             string hostKey = hostPid + ":" + startTimeMs;
+            long nowMs = NowEpochMs();
+            string decStr = string.IsNullOrEmpty(decision) ? "prompted" : decision;
             var obj = new Dictionary<string, object>(StringComparer.Ordinal) {
                 { "hostPid", hostPid }, { "hostStartMs", startTimeMs }, { "startTimeMs", startTimeMs },
                 { "hostKey", hostKey }, { "key", hostKey },
-                { "decision", string.IsNullOrEmpty(decision) ? "prompted" : decision },
-                { "updatedAt", NowEpochMs() },
+                { "decision", decStr },
+                { "updatedAt", nowMs },
             };
+            if (string.Equals(decStr, "no", StringComparison.OrdinalIgnoreCase))
+            {
+                obj["declinedAtMs"] = nowMs;
+            }
+            if (!string.IsNullOrEmpty(hostExePath))
+            {
+                obj["exePath"] = hostExePath;
+                string hv = GetHostExeVersion(hostExePath);
+                if (!string.IsNullOrEmpty(hv)) obj["hostVersion"] = hv;
+            }
             foreach (string d in new string[] { pluginDir, installDir })
             {
                 if (string.IsNullOrEmpty(d)) continue;
@@ -3166,20 +3252,18 @@ namespace AgyClaudeStyle
         public static string GetCdpRelaunchPromptCaption()
         {
             return InstallerI18n.Tr(
-                "Obsidian Prism · 恢复界面连接",
-                "Obsidian Prism · Restore UI Connection"
+                InstallerI18n.IsTraditionalZhUi ? "啟用 Obsidian Prism 連線" : "启用 Obsidian Prism 连接",
+                "Enable Obsidian Prism Connection"
             );
         }
 
         public static string GetCdpRelaunchPromptText()
         {
             return InstallerI18n.Tr(
-                "检测到 Antigravity 已升级或无参启动，尚未开启本地光学桥接端口（--remote-debugging-port=0）。\r\n" +
-                "快捷方式参数已自动维护完毕。\r\n\r\n" +
-                "是否立即重新打开 Antigravity 以恢复 Obsidian Prism（黑曜棱镜）界面？",
-                "Antigravity appears to have updated or launched without the local optical bridge flag (--remote-debugging-port=0).\r\n" +
-                "Your shortcuts have been automatically updated.\r\n\r\n" +
-                "Reopen Antigravity now to restore the Obsidian Prism interface?"
+                InstallerI18n.IsTraditionalZhUi
+                    ? "偵測到 Antigravity 目前未開啟外掛連線（常見於用戶端更新後）。\r\n是否立即自動修復並重新開啟視窗？\r\n\r\n選擇「否」後 24 小時內不再提示（可在 Prism Dock → 系統 中關閉此提醒）。"
+                    : "检测到 Antigravity 当前未开启插件连接（常见于客户端更新后）。\r\n是否立即自动修复并重新打开窗口？\r\n\r\n选择「否」后 24 小时内不再提示（可在 Prism Dock → 系统 中关闭此提醒）。",
+                "Antigravity launched without the Obsidian Prism connection enabled (common after an app update).\r\nRepair and reopen the window now?\r\n\r\nChoosing \"No\" pauses this reminder for 24 hours (you can also turn it off in Prism Dock -> System)."
             );
         }
 

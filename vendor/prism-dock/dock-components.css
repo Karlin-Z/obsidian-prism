@@ -163,6 +163,7 @@
 .dock-badge-key{font-family:var(--font-mono)}
 .dock-badge-subtle{color:var(--ink-muted)}
 .dock-badge.is-muted{opacity:0.72}
+.is-stacked>.dock-badge,.is-stacked>.micro-badge,.is-stacked>.dock-row-info>.dock-badge,.is-stacked>.dock-row-info>.micro-badge{align-self:flex-start;max-width:100%;height:auto;min-height:20px;padding:3px 8px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
 
 /* Folded advanced accordion */
 .prism-fold,.dock-fold{background:var(--group-bg);border:1px solid var(--hairline);border-radius:var(--radius-group);padding:10px 14px}

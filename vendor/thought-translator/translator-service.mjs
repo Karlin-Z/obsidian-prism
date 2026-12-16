@@ -40,6 +40,7 @@ import {
   openConnectTunnel,
   openSocks5Tunnel,
 } from '../../sidecars/daemon/proxy-fetch-transport.mjs';
+import { applyProviderCompatHeaders } from '../../src/daemon/llm-profiles-ops.mjs';
 import serviceLocale from '../../src/utils/service-locale.cjs';
 import serviceMessagesCore from '../../src/utils/service-messages-core.cjs';
 
@@ -1773,7 +1774,7 @@ export class ThoughtTranslatorService {
 
   _buildModelsRequest(baseUrl, apiKey, protocol = 'openai-compat') {
     const p = normalizeAiProtocol(protocol, baseUrl);
-    const h = { Accept: 'application/json' };
+    const h = applyProviderCompatHeaders({ Accept: 'application/json' }, baseUrl);
     if (p === 'anthropic') {
       h['anthropic-version'] = '2023-06-01';
       if (apiKey) h['x-api-key'] = apiKey;
@@ -1791,7 +1792,7 @@ export class ThoughtTranslatorService {
 
   _buildChatRequest({ baseUrl, apiKey = '', protocol = 'openai-compat', model, messages = [], temperature, maxTokens, stream = false, extraBody = null }) {
     const p = normalizeAiProtocol(protocol, baseUrl);
-    const headers = { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream, application/json' : 'application/json' };
+    const headers = applyProviderCompatHeaders({ 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream, application/json' : 'application/json' }, baseUrl);
     const sys = [];
     const nonSys = [];
     for (const m of Array.isArray(messages) ? messages : []) {

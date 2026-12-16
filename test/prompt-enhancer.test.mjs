@@ -28,7 +28,9 @@ import {
   preservesProtectedTokens,
 } from '../vendor/prompt-enhancer/enhancer-service.mjs';
 import { createLlmProfilesService } from '../src/daemon/llm-profiles-service.mjs';
-import { inferProto } from '../vendor/prompt-enhancer/enhancer-helpers.mjs';
+import { applyProviderCompatHeaders } from '../src/daemon/llm-profiles-ops.mjs';
+import { buildChatReq, buildModelsReq, inferProto } from '../vendor/prompt-enhancer/enhancer-helpers.mjs';
+import { ThoughtTranslatorService } from '../vendor/thought-translator/translator-service.mjs';
 
 function createMockDom({ initialText = '', cascadeId = 'cid-alpha', language = 'en' } = {}) {
   const listeners = [];
@@ -1601,4 +1603,61 @@ test('Wave 4-B: positionSuite batches all layout reads BEFORE any DOM/style writ
   assert.equal(suite.dockMode, 'top', 'Narrow right gap must dock to top');
   assert.equal(earLeft, '108px', 'Top tab must clear holiday-frost-dismiss-button accurately');
   suite.unmount();
+});
+
+test('opencode.ai endpoints automatically attach stable x-opencode-session header without leaking elsewhere', async () => {
+  const ocUrl = 'https://opencode.ai/zen/go/v1';
+  const chatReq1 = buildChatReq({ baseUrl: ocUrl, apiKey: 'oc_test', model: 'deepseek-v4.1-flash', messages: [{ role: 'user', content: 'hi' }] });
+  const chatReq2 = buildChatReq({ baseUrl: 'https://api.opencode.ai/zen/go/v1', apiKey: 'oc_test', model: 'deepseek-v4.1-flash', messages: [{ role: 'user', content: 'hi' }] });
+  const chatReqTrailingDot = buildChatReq({ baseUrl: 'https://OPENCODE.AI./zen/go/v1', apiKey: 'oc_test', model: 'deepseek-v4.1-flash', messages: [{ role: 'user', content: 'hi' }] });
+  const modelsReq = buildModelsReq({ baseUrl: ocUrl, apiKey: 'oc_test', protocol: 'openai-compat' });
+  assert.match(chatReq1.headers['x-opencode-session'] || '', /^ses_[0-9a-f]{26}$/);
+  assert.equal(chatReq1.headers['x-opencode-session'], chatReq2.headers['x-opencode-session']);
+  assert.equal(chatReq1.headers['x-opencode-session'], chatReqTrailingDot.headers['x-opencode-session']);
+  assert.equal(modelsReq.headers['x-opencode-session'], chatReq1.headers['x-opencode-session']);
+
+  // Existing x-opencode-session header (case-insensitive) must not be overwritten
+  const preserved = applyProviderCompatHeaders({ 'X-OpenCode-Session': 'ses_custom_keep' }, ocUrl);
+  assert.equal(preserved['X-OpenCode-Session'], 'ses_custom_keep');
+  assert.equal(preserved['x-opencode-session'], undefined);
+
+  for (const otherUrl of [
+    'https://api.openai.com/v1',
+    'https://evil-opencode.ai/v1',
+    'https://opencode.ai.evil.com/v1',
+    'https://opencode.ai@evil.com/v1',
+  ]) {
+    const otherReq = buildChatReq({ baseUrl: otherUrl, apiKey: 'sk_test', model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(otherReq.headers['x-opencode-session'], undefined, `Must not attach header for ${otherUrl}`);
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-opencode-hdr-'));
+  try {
+    const tt = new ThoughtTranslatorService({ configDir: tmpDir });
+    const ttChat = tt._buildChatRequest({ baseUrl: ocUrl, apiKey: 'oc_test', model: 'deepseek-v4.1-flash', messages: [{ role: 'user', content: 'hi' }] });
+    const ttModels = tt._buildModelsRequest(ocUrl, 'oc_test', 'openai-compat');
+    assert.equal(ttChat.headers['x-opencode-session'], chatReq1.headers['x-opencode-session']);
+    assert.equal(ttModels.headers['x-opencode-session'], chatReq1.headers['x-opencode-session']);
+    assert.equal(tt._buildChatRequest({ baseUrl: 'https://evil-opencode.ai/v1', apiKey: 'sk', model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] }).headers['x-opencode-session'], undefined);
+
+    let probedHeaders = null;
+    const svc = createLlmProfilesService({
+      configDir: tmpDir,
+      skipDnsLookup: true,
+      fetchImpl: async (_url, init) => {
+        probedHeaders = init?.headers || null;
+        return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'deepseek-v4.1-flash' }] }) };
+      },
+    });
+    const probeRes = await svc.testProfile({ baseUrl: ocUrl, apiKey: 'oc_test', protocol: 'openai-compat' }, { skipDnsLookup: true });
+    assert.equal(probeRes.ok, true);
+    assert.equal(probedHeaders?.['x-opencode-session'], chatReq1.headers['x-opencode-session']);
+
+    probedHeaders = null;
+    const otherProbeRes = await svc.testProfile({ baseUrl: 'https://evil-opencode.ai/v1', apiKey: 'sk', protocol: 'openai-compat' }, { skipDnsLookup: true });
+    assert.equal(otherProbeRes.ok, true);
+    assert.equal(probedHeaders?.['x-opencode-session'], undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

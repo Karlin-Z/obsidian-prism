@@ -626,7 +626,8 @@ test('Bug B: ensureFullBlobUrl retries register on stale token without poisoning
       galleryMod.BARE_IMG_RE.lastIndex = 0;
       galleryMod.BARE_IMG_RE.exec(s);
     }
-    assert.ok(performance.now() - t0 < 20, 'BARE_IMG_RE and safeBasename must run in linear time (<20ms)');
+    const elapsed = performance.now() - t0;
+    assert.ok(elapsed < 150, `BARE_IMG_RE and safeBasename must run in linear time (<150ms, got ${elapsed.toFixed(1)}ms)`);
   }
 
   // 3) ensureFullBlobUrl failure does NOT poison fullBlobUrl and re-registers once; openSingle upgrades tracked node

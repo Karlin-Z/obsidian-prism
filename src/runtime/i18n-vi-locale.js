@@ -85,6 +85,7 @@
     kpiSessions: "Phiên",
     kpiCalls: "Tin nhắn",
     kpiTokens: "Tổng token",
+    kpiBillableTokens: "Token tính phí",
     kpiDays: "Ngày hoạt động",
     kpiFavModel: "Mô hình ưa thích",
     noModelUsage: "Chưa có dữ liệu sử dụng mô hình",

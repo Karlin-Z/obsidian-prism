@@ -59,6 +59,7 @@
       const p = ga(h, 'data-ag-cs-palette') || 'obsidian';
       return p === 'warm' || p === 'claude' || (!dk && p === 'obsidian' && ga(h, 'data-ag-cs-light-preset') === 'alabaster') ? 'warm' : 'default';
     };
+    const isZhTw = () => /^zh[-_](?:tw|hk|mo|hant)/i.test(String(ga(getRootHtml(), 'data-ag-cs-lang') || getCfg?.()?.language || ''));
     const isEffortSliderOff = () => ga(getRootHtml(), 'data-ag-cs-effort-slider') === 'off' || getCfg?.()?.effortSliderModule === 'off';
     const readRootAmbientFloat = () => {
       const r = ga(getRootHtml(), 'data-ag-cs-ambient');
@@ -251,7 +252,7 @@
         bar = markNoTr(mk('div', 'ces-ag-effort-row ag-cs-orch-row'));
         sas(bar, [['data-testid', 'orchestrator-effort-bar'], [A_NI, ''], [A_OW, '1']]);
         const hd = markNoTr(mk('div', 'ces-ag-effort-head ag-cs-orch-head'));
-        hd.appendChild(markNoTr(mk('span', 'ces-ag-effort-title', isZh() ? '推理等级' : 'Reasoning Effort')));
+        hd.appendChild(markNoTr(mk('span', 'ces-ag-effort-title', isZh() ? (isZhTw() ? '推理等級' : '推理等级') : 'Reasoning Effort')));
         hd.appendChild(markNoTr(mk('span', 'ces-ag-effort-value ag-cs-orch-value', 'Auto')));
         const inl = markNoTr(mk('div', 'ces-inline')), trk = mk('div', C_OT), cv = getPooledCanvas();
         sas(trk, [['role', 'status'], ['aria-label', 'Orchestrator Auto']]);

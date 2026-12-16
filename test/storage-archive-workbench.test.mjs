@@ -1506,7 +1506,7 @@ test('PR #206: isWindowsHostSidecarJobObject uses path.win32.basename cross-plat
         { rootDir: ROOT },
         fakeArch,
         { action: 'archive-and-restart', convDir, archiveDir, gracefulQuit: true, relaunch: true, lang: loc },
-        { platform: 'win32', watcherAlive: false, inHostJobObject: true }
+        { platform: 'win32', watcherAlive: false, inHostJobObject: true, watcherExePath: '' }
       );
       assert.equal(res.spawned, false);
       assert.equal(res.code, 'WATCHER_REQUIRED_WIN32_SIDECAR');
@@ -1515,6 +1515,51 @@ test('PR #206: isWindowsHostSidecarJobObject uses path.win32.basename cross-plat
       assert.equal(res.error, storageMsgs.getStorageMessage('watcherRequiredWin32Sidecar', loc));
     }
     assert.equal(spawnCalled, 0, 'Must not spawn doomed worker inside non-breakaway Windows Job Object');
+
+    // One-shot watcher.exe available -> writes pending/active & spawns --once-archive (no resident watcher required!)
+    const fakeWatcherExe = path.join(tmpRoot, 'obsidian-prism-watcher.exe');
+    fs.writeFileSync(fakeWatcherExe, 'stub', 'utf8');
+    const oneshotCalls = [];
+    const resOneShot = scheduleOfflineArchiveTask(
+      { rootDir: ROOT },
+      fakeArch,
+      { action: 'archive-and-restart', convDir, archiveDir, gracefulQuit: true, relaunch: true },
+      {
+        platform: 'win32',
+        watcherAlive: false,
+        inHostJobObject: true,
+        watcherExePath: fakeWatcherExe,
+        spawnFn: (exe, args, opts) => {
+          oneshotCalls.push({ exe, args, opts });
+          return { pid: 4242, on: () => {}, unref: () => {} };
+        },
+      }
+    );
+    assert.equal(resOneShot.spawned, true);
+    assert.equal(resOneShot.method, 'watcher-oneshot-handoff');
+    assert.equal(resOneShot.pid, 4242);
+    assert.equal(oneshotCalls.length, 1);
+    assert.equal(oneshotCalls[0].exe, fakeWatcherExe);
+    assert.deepEqual(oneshotCalls[0].args, ['--once-archive', '--archive-dir', path.resolve(archiveDir), '--plugin-dir', ROOT]);
+    arch.clearPendingArchiveTask(archiveDir);
+    arch.clearActiveArchiveTask(archiveDir);
+
+    // If one-shot watcher spawn throws, clean up handoff files and fall back to WATCHER_REQUIRED_WIN32_SIDECAR
+    const resOneShotFail = scheduleOfflineArchiveTask(
+      { rootDir: ROOT },
+      fakeArch,
+      { action: 'archive-and-restart', convDir, archiveDir, gracefulQuit: true, relaunch: true, lang: 'en' },
+      {
+        platform: 'win32',
+        watcherAlive: false,
+        inHostJobObject: true,
+        watcherExePath: fakeWatcherExe,
+        spawnFn: () => { throw new Error('blocked'); },
+      }
+    );
+    assert.equal(resOneShotFail.spawned, false);
+    assert.equal(resOneShotFail.code, 'WATCHER_REQUIRED_WIN32_SIDECAR');
+    assert.equal(fs.existsSync(path.join(archiveDir, '.archive-task-pending.json')), false);
 
     const resWatcher = scheduleOfflineArchiveTask(
       { rootDir: ROOT },
@@ -1547,6 +1592,7 @@ test('PR #206: isWindowsHostSidecarJobObject uses path.win32.basename cross-plat
         forceBusy: true,
         platform: 'win32',
         watcherAlive: false,
+        watcherExePath: '',
         execPath: 'C:\\Users\\test\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe',
         execArgv: [],
         detectHost: async () => ({ pid: 0, exePath: '' }),
@@ -1570,6 +1616,7 @@ test('PR #206: isWindowsHostSidecarJobObject uses path.win32.basename cross-plat
         lsMemoryMb: 0,
         platform: 'win32',
         watcherAlive: false,
+        watcherExePath: '',
         execPath: 'C:\\Users\\test\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe',
         execArgv: [],
         detectHost: async () => ({ pid: 0, exePath: '' }),

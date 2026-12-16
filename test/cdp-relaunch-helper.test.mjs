@@ -895,6 +895,73 @@ test('端到端纯 Node 脱离重启 Helper (cdp.js --run-relaunch-task) + src/p
     const bText = await waitFor(() => (fs.existsSync(breakawayMarker) ? fs.readFileSync(breakawayMarker, 'utf8') : null), 5000, 60);
     assert.equal(bText, 'OK');
     await waitFor(() => !processProbe.isPidAlive(bRes.pid) && !processProbe.isPidAlive(spawnRes.pid), 5000, 40);
+
+    // 验证 Windows Sidecar Job Object 内优先派发 obsidian-prism-watcher.exe --once-relaunch，缺失时回退 node-detached-helper
+    const fakeWatcherExe = path.join(tmpDir, 'obsidian-prism-watcher.exe');
+    fs.writeFileSync(fakeWatcherExe, 'stub', 'utf8');
+    const watcherCalls = [];
+    const jobRes = cdp.spawnDetachedHostRelaunchHelper(
+      { hostPid: 99999, exePath: 'C:\\Antigravity\\Antigravity.exe', cdpPort: 0 },
+      {
+        platformOverride: 'win32',
+        stateDir,
+        inHostJobObject: true,
+        watcherExePath: fakeWatcherExe,
+        spawnFn: (exe, args, opts) => {
+          watcherCalls.push({ exe, args, opts });
+          return { pid: 5151, on: () => {}, unref: () => {} };
+        },
+      }
+    );
+    assert.equal(jobRes.spawned, true);
+    assert.equal(jobRes.method, 'watcher-oneshot-relaunch');
+    assert.equal(jobRes.pid, 5151);
+    assert.equal(watcherCalls.length, 1);
+    assert.equal(watcherCalls[0].exe, fakeWatcherExe);
+    assert.deepEqual(watcherCalls[0].args, ['--once-relaunch', '--task-file', jobRes.taskFile]);
+    try { fs.unlinkSync(jobRes.taskFile); } catch {}
+
+    // Inside Windows Sidecar Job Object without usable watcher.exe must fail-closed with WATCHER_REQUIRED_WIN32_SIDECAR
+    const failClosedCalls = [];
+    const fcRes = cdp.spawnDetachedHostRelaunchHelper(
+      { hostPid: 99999, exePath: 'C:\\Antigravity\\Antigravity.exe', cdpPort: 0 },
+      {
+        platformOverride: 'win32',
+        stateDir,
+        execArgv: ['--import=sidecar_sdk/register_loader.js'],
+        watcherExePath: '',
+        spawnFn: (exe, args, opts) => {
+          failClosedCalls.push({ exe, args, opts });
+          return { pid: 5252, on: () => {}, unref: () => {} };
+        },
+      }
+    );
+    assert.equal(fcRes.spawned, false);
+    assert.equal(fcRes.code, 'WATCHER_REQUIRED_WIN32_SIDECAR');
+    assert.equal(fcRes.method, 'watcher-required');
+    assert.equal(fcRes.watcherRequired, true);
+    assert.equal(failClosedCalls.length, 0, 'Must never spawn node-detached-helper inside Windows host Job Object');
+
+    // Outside host Job Object (standalone Node process) still allows node-detached-helper fallback
+    const fallbackCalls = [];
+    const fbRes = cdp.spawnDetachedHostRelaunchHelper(
+      { hostPid: 99999, exePath: 'C:\\Antigravity\\Antigravity.exe', cdpPort: 0 },
+      {
+        platformOverride: 'win32',
+        stateDir,
+        inHostJobObject: false,
+        execArgv: [],
+        watcherExePath: '',
+        spawnFn: (exe, args, opts) => {
+          fallbackCalls.push({ exe, args, opts });
+          return { pid: 5252, on: () => {}, unref: () => {} };
+        },
+      }
+    );
+    assert.equal(fbRes.spawned, true);
+    assert.equal(fbRes.method, 'node-detached-helper');
+    assert.equal(fallbackCalls.length, 1);
+    try { fs.unlinkSync(fbRes.taskFile); } catch {}
   } finally {
     if (dummyHost) {
       try { dummyHost.kill(); } catch {}

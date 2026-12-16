@@ -1268,3 +1268,48 @@ test('A1+A2+P2: remote summaries error propagation, heavy rollup live metadata f
   assert.equal(gmRes.data.generatorMetadata[0].chatModel.usage.inputTokens, '120');
   assert.equal(gmRes.data.generatorMetadata[0].chatModel.usage.secretText, undefined);
 });
+
+test('Issue #443: GetUserStatus resetTime fallback classifies >6h (e.g. 8h) as weekly and <=6h (e.g. 4h) as 5h', async (t) => {
+  const { MetricsStore } = await import('../vendor/pulse-dashboard/sidecars/panel/store.mjs');
+  const realNow = Date.now;
+  const baseNow = Date.parse('2026-12-15T00:00:00.000Z');
+  Date.now = () => baseNow;
+  t.after(() => { Date.now = realNow; });
+
+  const store = new MetricsStore({
+    async discover() { return { pid: 1, mode: 'renderer-proxy' }; },
+    async call(method) {
+      if (method === 'GetUserStatus') {
+        return {
+          userStatus: {
+            email: 'issue-443@example.test',
+            cascadeModelConfigData: {
+              clientModelConfigs: [
+                {
+                  label: 'Gemini 4 Neon',
+                  modelOrAlias: { model: 'MODEL_GEMINI_4_NEON' },
+                  quotaInfo: { remainingFraction: 0.62, resetTime: new Date(baseNow + 8 * 3600 * 1000).toISOString() },
+                },
+                {
+                  label: 'Claude Opus 4.6',
+                  modelOrAlias: { model: 'MODEL_CLAUDE_4_6_OPUS' },
+                  quotaInfo: { remainingFraction: 0.45, resetTime: new Date(baseNow + 4 * 3600 * 1000).toISOString() },
+                },
+              ],
+            },
+          },
+        };
+      }
+      return {};
+    },
+  }, { background: null, transcripts: null });
+  t.after(() => store.dispose());
+
+  await store.refreshQuota(true);
+  const gem = store.quota.find((g) => g.id === 'gemini');
+  const claude = store.quota.find((g) => g.id === 'claude');
+  assert.equal(gem?.windows?.weekly?.remaining, 0.62, '8h resetTime (>6h) must classify as weekly');
+  assert.equal(gem?.windows?.['5h']?.available, false);
+  assert.equal(claude?.windows?.['5h']?.remaining, 0.45, '4h resetTime (<=6h) must classify as 5h');
+  assert.equal(claude?.windows?.weekly?.available, false);
+});
