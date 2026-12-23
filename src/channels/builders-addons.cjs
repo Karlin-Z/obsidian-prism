@@ -187,17 +187,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minRuntime: assets.minRuntime,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({
-        minRuntime: entry.minRuntime,
-        codeHash: entry.codeHash,
-      }),
     });
   }
 
@@ -217,6 +206,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   function shouldEnableMascot(config = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
+    if (cfg.themeId === 'borealis') return false;
     if (cfg.features && cfg.features.mascot === false) return false;
     return cfg.mascot !== 'off' && cfg.mascot !== false;
   }
@@ -292,24 +282,13 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minRuntime: assets.minRuntime,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({
-        minRuntime: entry.minRuntime,
-        codeHash: entry.codeHash,
-      }),
     });
   }
 
   const MASCOT_WRAPPER_TPL = (
     '(()=>{' +
     minifySingleSource(
-      `try{const w=window,g=globalThis,d=document,p=()=>w.__agPrism||w.__agClaudeStyle;try{if(w.self!==w.top)return{ok:!1,status:'skipped-subframe'}}catch{return{ok:!1,status:'skipped-subframe'}}try{const c=p()?.getState?.()?.cfg;if(c&&(c.mascot==='off'||c.mascot===!1||c.features?.mascot===!1)){try{(w.__agPrismMascotHop||g.__agPrismMascotHop)?.dispose?.()}catch{}try{w.__agDualMascotRig?.dispose?.()}catch{}try{p()?.sync?.()}catch{}try{d.getElementById?.('ag-prism-mascot-hop-style')?.remove?.()}catch{}try{d.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-prism-mascot-hop-layer').forEach(n=>{try{n.__agMascotApi?.dispose?.()}catch{}n.remove?.()})}catch{}try{d.querySelectorAll?.('[data-ag-cs-crab-anchor]').forEach(n=>n.removeAttribute?.('data-ag-cs-crab-anchor'))}catch{}try{d.documentElement?.removeAttribute?.('data-ag-cs-has-crab');d.documentElement?.removeAttribute?.('data-ag-cs-mascot-drag')}catch{}try{delete w.__agDualMascotRig;delete g.__agDualMascotRig;delete w.__agPrismMascotArt;delete g.__agPrismMascotArt;delete w.__agPrismMascotHop;delete g.__agPrismMascotHop}catch{}return{ok:!0,status:'off',skippedByLiveCfg:!0}}}catch{}const tH=__TH__,ex=g.__agDualMascotRig||w.__agDualMascotRig;if(ex&&ex.__prismCodeHash===tH)return{ok:!0,reused:!0,codeHash:tH};__RT__;try{const m=g.__agDualMascotRig||w.__agDualMascotRig;if(m&&typeof m==='object'){m.__prismCodeHash=tH;w.__agDualMascotRig=m}}catch{}try{p()?.sync?.()}catch{}return{ok:!0,codeHash:tH}}catch(err){return __ERR__(err)}`,
+      `try{const w=window,g=globalThis,d=document,p=()=>w.__agPrism||w.__agClaudeStyle;try{if(w.self!==w.top)return{ok:!1,status:'skipped-subframe'}}catch{return{ok:!1,status:'skipped-subframe'}}try{const c=p()?.getState?.()?.cfg,th=d.documentElement?.getAttribute?.('data-ag-theme-id');if(th==='borealis'||(c&&(c.themeId==='borealis'||c.mascot==='off'||c.mascot===!1||c.features?.mascot===!1))){try{(w.__agPrismMascotHop||g.__agPrismMascotHop)?.dispose?.()}catch{}try{w.__agDualMascotRig?.dispose?.()}catch{}try{p()?.sync?.()}catch{}try{d.getElementById?.('ag-prism-mascot-hop-style')?.remove?.()}catch{}try{d.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-prism-mascot-hop-layer').forEach(n=>{try{n.__agMascotApi?.dispose?.()}catch{}n.remove?.()})}catch{}try{d.querySelectorAll?.('[data-ag-cs-crab-anchor]').forEach(n=>n.removeAttribute?.('data-ag-cs-crab-anchor'))}catch{}try{d.documentElement?.removeAttribute?.('data-ag-cs-has-crab');d.documentElement?.removeAttribute?.('data-ag-cs-mascot-drag')}catch{}try{delete w.__agDualMascotRig;delete g.__agDualMascotRig;delete w.__agPrismMascotArt;delete g.__agPrismMascotArt;delete w.__agPrismMascotHop;delete g.__agPrismMascotHop}catch{}return{ok:!0,status:'off',skippedByLiveCfg:!0}}}catch{}const tH=__TH__,ex=g.__agDualMascotRig||w.__agDualMascotRig;if(ex&&ex.__prismCodeHash===tH)return{ok:!0,reused:!0,codeHash:tH};__RT__;try{const m=g.__agDualMascotRig||w.__agDualMascotRig;if(m&&typeof m==='object'){m.__prismCodeHash=tH;w.__agDualMascotRig=m}}catch{}try{p()?.sync?.()}catch{}return{ok:!0,codeHash:tH}}catch(err){return __ERR__(err)}`,
       { allowMemberProps: false }
     ).replace(
       /__ERR__\(([^)]+)\)/,
@@ -356,17 +335,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minRuntime: assets.minRuntime,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({
-        minRuntime: entry.minRuntime,
-        codeHash: entry.codeHash,
-      }),
     });
   }
 
@@ -541,14 +509,6 @@ if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='func
         const minRuntime = minWrap.replace('__RAW_BODY__', () => minBody);
         return { minRuntime, codeHash: computeHash(minRuntime) };
       },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minRuntime: assets.minRuntime,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({ minRuntime: entry.minRuntime, codeHash: entry.codeHash }),
     });
   }
 

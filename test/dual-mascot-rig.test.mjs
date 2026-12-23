@@ -466,6 +466,7 @@ function createInteractiveStageHarness(opts = {}) {
   const mockDoc = {
     hidden: false,
     defaultView: {
+      ...opts.windowEvents,
       devicePixelRatio: 1,
       localStorage,
       matchMedia: () => ({ matches: false }),
@@ -651,7 +652,14 @@ test('three-stage chromaResonance state machine, diagonal spectrum flow, crystal
   assert.notEqual(cA, cB, 'Chroma coat must vary diagonally across (gx + gy)');
   assert.notEqual(cA, cShadow, 'Shadow pixels must use darkened matching hue for blocky volume');
 
-  const h1 = createInteractiveStageHarness({ miniPileEnabled: true, reducedMotion: false });
+  const windowEvents = new EventTarget();
+  const h1 = createInteractiveStageHarness({
+    miniPileEnabled: true, reducedMotion: false,
+    windowEvents: {
+      addEventListener: windowEvents.addEventListener.bind(windowEvents),
+      removeEventListener: windowEvents.removeEventListener.bind(windowEvents),
+    },
+  });
   try {
     // 搭起 3 层塔（clawd -> cowboy -> cat），但在前置编码门禁达成前连点 4 次绝不误触发
     h1.stage.stackOnto('cowboy', 'clawd');
@@ -679,6 +687,19 @@ test('three-stage chromaResonance state machine, diagonal spectrum flow, crystal
       [...catCanvasColors].some((c) => c.toUpperCase() === '#FFFFFF'),
       'Chroma cat must paint pure #FFFFFF crystal ear glints'
     );
+
+    const fx = h1.host.children.find((el) => el.className === 'ag-v2-chroma-fx');
+    assert.ok(fx.width > 0 && fx.height > 0, 'Awakening must allocate the spark surface');
+    windowEvents.dispatchEvent(new Event('blur'));
+    assert.deepEqual([fx.width, fx.height], [0, 0], 'Paused sparks must release their surface');
+    assert.equal(h1.stage.getLayoutSnapshot().chromaResonance.sparkCount, 0);
+    for (const id of ['clawd', 'cat']) {
+      const canvas = h1.findActorEl(id).children.find((el) => el.className === 'ag-v2-mascot-canvas');
+      assert.ok(canvas.width > 0 && canvas.height > 0, 'A visible, unfocused window must keep its actors');
+    }
+    windowEvents.dispatchEvent(new Event('focus'));
+    // The airborne cat can immediately emit one fresh trail particle.
+    assert.ok(h1.stage.getLayoutSnapshot().chromaResonance.sparkCount <= 1, 'Focus must not replay the burst');
 
     // 验证跨会话重挂载自动恢复炫彩形态，且叠塔连点 4 次可自由切回原色紫猫
     const h2 = createInteractiveStageHarness({
@@ -1637,6 +1658,7 @@ test('Issue #2/#4/#5 regressions: RLE fillRect batching pixel-equivalence, tier-
     const blurSnap = stage.getLayoutSnapshot();
     assert.equal(blurSnap.perf.timerIntervalMs, 0, 'data-ag-cs-win-blur="1" must stop mascot timer to 0fps');
     assert.equal(blurSnap.perf.timerPaused, true);
+    assert.equal(blurSnap.perf.vramReclaimed, false, 'Keep the last visible frame on blur');
     const tickAtBlur = blurSnap.actors[0].tick;
     await new Promise((r) => setTimeout(r, 230));
     assert.equal(stage.getLayoutSnapshot().actors[0].tick, tickAtBlur, 'Zero ticks may fire while data-ag-cs-win-blur="1"');
@@ -4400,5 +4422,336 @@ test('window blur during mid-air flight keeps transition active until grounded a
     assert.equal(landed, true, 'Airborne mascot must land to y=0 before win-blur pauses heartbeat');
   } finally {
     stage.dispose();
+  }
+});
+
+test('superseded mid-air flight never leaves a stale ballistic flag that blocks airborne gravity recovery', async () => {
+  const htmlAttrs = new Map();
+  const mockHtml = {
+    setAttribute(k, v) { htmlAttrs.set(k, String(v)); },
+    getAttribute(k) { return htmlAttrs.get(k) ?? null; },
+    hasAttribute(k) { return htmlAttrs.has(k); },
+    removeAttribute(k) { htmlAttrs.delete(k); },
+  };
+  const mockWin = { devicePixelRatio: 1, addEventListener() {}, removeEventListener() {} };
+  const gradientStub = { addColorStop() {} };
+  const mkCtx = () => new Proxy({}, {
+    get: (o, p) => (p in o ? o[p] : () => gradientStub),
+    set: (o, p, v) => { o[p] = v; return true; },
+  });
+  const makeNode = (tag) => {
+    const listeners = new Map(), attrs = new Map(), children = [];
+    return {
+      tagName: tag.toUpperCase(),
+      ownerDocument: null,
+      clientWidth: 720,
+      width: 96,
+      height: 84,
+      className: '',
+      dataset: {},
+      style: {},
+      children,
+      get firstChild() { return children[0] || null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { children.push(c); return c; },
+      removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); return c; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 720, bottom: 84, width: 720, height: 84 }),
+      addEventListener(t, f) { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(f); },
+      removeEventListener(t, f) { listeners.get(t)?.delete(f); },
+      dispatch(t, ev = {}) { for (const fn of [...(listeners.get(t) || [])]) fn({ type: t, button: 0, preventDefault() {}, stopPropagation() {}, ...ev }); },
+      getContext: (k) => (k === '2d' ? mkCtx() : null),
+    };
+  };
+  const doc = {
+    hidden: false,
+    documentElement: mockHtml,
+    defaultView: mockWin,
+    createElement(tag) { const n = makeNode(tag); n.ownerDocument = doc; return n; },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const hostEl = doc.createElement('div');
+  const stage = rig.mountDualMascotStage(hostEl, { mascot: 'quad', miniPileEnabled: false, reducedMotion: false });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // clawd has no cat/whale "loaf" sleeping pose, so the poke path stays deterministic regardless of wall clock
+  const snapC = () => stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd');
+  const waitGround = async (ms) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (snapC().footY === 0) return true;
+      await sleep(25);
+    }
+    return snapC().footY === 0;
+  };
+  try {
+    const clawdEl = hostEl.children.find((n) => n.getAttribute('data-mascot-id') === 'clawd');
+    assert.ok(clawdEl, 'Clawd actor must mount in quad mode');
+
+    // 1) Poke #1 on the ground: anticipation hop, then land.
+    clawdEl.dispatch('pointerdown', { clientX: 480, clientY: 70 });
+    clawdEl.dispatch('pointerup', { clientX: 480, clientY: 70 });
+    assert.equal(await waitGround(2500), true, 'Poke #1 hop must land');
+    assert.equal(snapC().pokeCount, 1);
+
+    // 2) Toss it high so the next press happens mid-air.
+    clawdEl.dispatch('pointerdown', { clientX: 480, clientY: 70 });
+    clawdEl.dispatch('pointermove', { clientX: 480, clientY: 15, buttons: 1 });
+    clawdEl.dispatch('pointerup', { clientX: 480, clientY: 15 });
+    await sleep(80);
+    assert.ok(snapC().footY < -10, `Expected clawd airborne after toss, got footY=${snapC().footY}`);
+
+    // 3) Press-and-release on the airborne pet. The press cancels the toss; while held (> 1 heartbeat tick)
+    //    the airborne gravity safety net relaunches a fall; the release (poke #2) supersedes that fall.
+    clawdEl.dispatch('pointerdown', { clientX: 480, clientY: 20 });
+    await sleep(160);
+    assert.ok(snapC().footY < -1, `Expected clawd still airborne during the press, got footY=${snapC().footY}`);
+    clawdEl.dispatch('pointerup', { clientX: 480, clientY: 20 });
+    assert.equal(snapC().pokeCount, 2);
+
+    assert.equal(await waitGround(3000), true, `Superseded flight must not strand the pet mid-air (footY=${snapC().footY})`);
+  } finally {
+    stage.dispose();
+  }
+});
+
+test('Resting mascots, patrol walk, and mini-crab corridor stay clear of right-corner habitat prop ([w-52, w-28]) while preserving manual drag', () => {
+  for (const [w, mascot] of [[720, 'crab'], [720, 'dual'], [720, 'quad-minis'], [320, 'crab']]) {
+    const { doc } = createRigMockDom(w);
+    const hostEl = doc.createElement('div');
+    doc.body.appendChild(hostEl);
+    const stage = rig.mountDualMascotStage(hostEl, {
+      mascot,
+      camp: 'claude',
+      reducedMotion: false,
+    });
+    try {
+      const habLeft = w - 52;
+      const snap = stage.getLayoutSnapshot();
+      for (const a of snap.actors) {
+        assert.ok(a.worldCx + 22 <= w - 56, `${mascot}@${w} actor ${a.id} visual right (${a.worldCx + 22}) must clear habitat left (${habLeft})`);
+      }
+      for (const mc of snap.minis) {
+        assert.ok(mc.worldCx + 13 <= w - 56, `${mascot}@${w} mini ${mc.id} visual right (${mc.worldCx + 13}) must clear habitat left (${habLeft})`);
+      }
+    } finally {
+      stage.dispose();
+    }
+  }
+
+  const hWalk = createInteractiveStageHarness({ width: 420, mascot: 'quad-minis', camp: 'claude', reducedMotion: false });
+  try {
+    hWalk.stage.setState({ leftReserveWidth: 180 });
+    hWalk.stage.triggerDemo('walk');
+    for (let i = 0; i < 160; i++) {
+      hWalk.stage.stepTick(1);
+      const snap = hWalk.stage.getLayoutSnapshot();
+      for (const a of snap.actors) {
+        assert.ok(a.worldCx + 22 <= 420 - 56, `tick ${i}: patrolling actor ${a.id} visual right (${a.worldCx + 22}) overlapped habitat`);
+      }
+      for (const mc of snap.minis) {
+        assert.ok(mc.worldCx + 13 <= 420 - 56, `tick ${i}: corridor mini ${mc.id} visual right (${mc.worldCx + 13}) overlapped habitat`);
+      }
+    }
+  } finally {
+    hWalk.stage.dispose();
+  }
+
+  const hDrag = createInteractiveStageHarness({ width: 360, mascot: 'r:c1', camp: 'claude', reducedMotion: false });
+  try {
+    const clawdEl = hDrag.findActorEl('clawd');
+    const habEl = hDrag.host.children.find((el) => el.className === 'ag-v2-habitat-prop');
+    assert.ok(habEl && Number(habEl.style?.zIndex) < Number(clawdEl.style?.zIndex || 24), 'Habitat prop must stay behind dragged/resting mascots');
+    const c0 = hDrag.stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd');
+    clawdEl.dispatch('pointerdown', { clientX: c0.worldCx, clientY: 100 });
+    clawdEl.dispatch('pointermove', { clientX: c0.worldCx + 200, clientY: 100 });
+    clawdEl.dispatch('pointerup', { clientX: c0.worldCx + 200, clientY: 100 });
+    const cDragged = hDrag.stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd');
+    assert.equal(cDragged.worldCx + 22, 360 - 14, 'Manual drag must still reach full stage right edge (360-14)');
+
+    for (let i = 0; i < 40; i++) hDrag.stage.stepTick(1);
+    const cIdleAfter = hDrag.stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd');
+    assert.ok(cIdleAfter.worldCx + 22 > 360 - 56, `Idle/physics ticks after drop must preserve prop-zone placement (${cIdleAfter.worldCx + 22} > ${360 - 56})`);
+
+    hDrag.stage.triggerDemo('walk');
+    hDrag.stage.stepTick(1);
+    const cWalk1 = hDrag.stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd');
+    assert.ok(cWalk1.worldCx < cDragged.worldCx && cDragged.worldCx - cWalk1.worldCx <= 4, 'Patrol from prop zone must smoothly step left without teleporting');
+    for (let i = 0; i < 40; i++) hDrag.stage.stepTick(1);
+    const cWalkEnd = hDrag.stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd');
+    assert.ok(cWalkEnd.worldCx + 22 <= 360 - 56, `Patrol must exit habitat prop zone (${cWalkEnd.worldCx + 22} <= ${360 - 56})`);
+  } finally {
+    hDrag.stage.dispose();
+  }
+
+  // Dragging mini-crab or main actor explicitly to x = w - 24 and letting ballistic settle + idle ticks run keeps prop-zone placement
+  const hStay = createInteractiveStageHarness({ width: 400, mascot: 'minis', camp: 'claude', reducedMotion: false });
+  try {
+    const clawdEl = hStay.findActorEl('clawd');
+    const c0 = hStay.stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd');
+    const targetCx = 400 - 24 - 22; // visual right edge near w-24 -> squarely inside [w-56, w-14]
+    clawdEl.dispatch('pointerdown', { clientX: c0.worldCx, clientY: 100 });
+    clawdEl.dispatch('pointermove', { clientX: targetCx, clientY: 100 });
+    clawdEl.dispatch('pointerup', { clientX: targetCx, clientY: 100 });
+    const miniEl = hStay.host.children.find((el) => el.className === 'ag-v2-mini-pile')?.children?.[0];
+    const m0 = hStay.stage.getLayoutSnapshot().minis[0];
+    assert.ok(miniEl && m0, 'mini-crab DOM must exist');
+    assert.ok(Number(hStay.host.children.find((el) => el.className === 'ag-v2-habitat-prop')?.style?.zIndex) < Number(miniEl.style?.zIndex || 25));
+    miniEl.dispatch('pointerdown', { clientX: m0.worldCx, clientY: 100 });
+    miniEl.dispatch('pointermove', { clientX: 400 - 24 - 13, clientY: 100 });
+    miniEl.dispatch('pointerup', { clientX: 400 - 24 - 13, clientY: 100 });
+    for (let i = 0; i < 60; i++) hStay.stage.stepTick(1);
+    const snapStay = hStay.stage.getLayoutSnapshot();
+    const clawdAfter = snapStay.actors.find((a) => a.id === 'clawd');
+    const miniAfter = snapStay.minis.find((m) => m.id === m0.id);
+    assert.ok(clawdAfter.worldCx + 22 > 400 - 56, `Clawd placed near habitat prop must stay in prop zone after idle ticks (got ${clawdAfter.worldCx + 22})`);
+    assert.ok(miniAfter.worldCx + 13 > 400 - 56, `Mini-crab placed near habitat prop must stay in prop zone after idle ticks (got ${miniAfter.worldCx + 13})`);
+  } finally {
+    hStay.stage.dispose();
+  }
+});
+
+test('createActorDom suppresses initial CSS transition from x=0 and restores walk transition after first transform snap', () => {
+  const offsetReads = [];
+  const makeNode = (tag) => {
+    const attrs = new Map(), children = [];
+    const node = {
+      tagName: tag.toUpperCase(),
+      clientWidth: 800,
+      width: 96,
+      height: 84,
+      className: '',
+      dataset: {},
+      style: {},
+      children,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { children.push(c); return c; },
+      removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); return c; },
+      addEventListener() {},
+      removeEventListener() {},
+      getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 84, right: 800, bottom: 84 }; },
+      getContext() {
+        return {
+          imageSmoothingEnabled: false, fillStyle: '',
+          setTransform() {}, clearRect() {}, fillRect() {},
+          save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
+          beginPath() {}, rect() {}, clip() {},
+        };
+      },
+    };
+    Object.defineProperty(node, 'offsetWidth', {
+      get() {
+        offsetReads.push(node.style?.transition || '');
+        return 96;
+      },
+    });
+    return node;
+  };
+  const doc = {
+    documentElement: makeNode('html'),
+    body: makeNode('body'),
+    head: makeNode('head'),
+    createElement: makeNode,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const host = makeNode('div');
+  host.ownerDocument = doc;
+  const stage = rig.mountDualMascotStage(host, {
+    mascot: 'crab',
+    camp: 'claude',
+    reducedMotion: false,
+    window: {
+      document: doc,
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout,
+      clearTimeout,
+      requestAnimationFrame: (fn) => setTimeout(fn, 16),
+      cancelAnimationFrame: clearTimeout,
+      performance: { now: () => Date.now() },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    },
+  });
+  try {
+    const actors = host.children.filter((el) => el.className === 'ag-v2-mascot-actor');
+    assert.ok(actors.length >= 2, 'actors must mount');
+    assert.ok(offsetReads.includes('none'), 'initial mount must flush transform while transition is none');
+    for (const el of actors) {
+      assert.equal(el.style.transition, '', 'normal walk transition is restored after initial snap');
+      assert.ok(el.style.transform.startsWith('translate3d('), 'initial transform is snapped');
+    }
+  } finally {
+    stage.dispose();
+  }
+});
+
+test('hover back-and-forth rubbing triggers pet pose and bond hook across all 4 mascot species without false pass-over triggers', () => {
+  const { mockWin, stage, findActorEl } = createBoundaryDragHarness({ reducedMotion: false });
+  stage.setState({ mascot: 'quad' });
+  const prevGlobalBond = globalThis.__agPrismMascotBond;
+  delete globalThis.__agPrismMascotBond;
+  const rbCalls = [];
+  mockWin.__agPrismMascotBond = {
+    mountRigBond() {
+      return {
+        rb(key, arg) { rbCalls.push({ key, arg }); },
+        ri() {},
+        state() { return { mounted: true }; },
+        flush() { return true; },
+        dispose() {},
+      };
+    },
+  };
+  try {
+    const clawdEl = findActorEl('clawd');
+    assert.ok(clawdEl, 'Expected clawd actor element');
+
+    // 1) Single-direction pass-over must NOT trigger pet
+    for (const x of [400, 415, 430, 445, 460]) {
+      clawdEl.dispatch('pointermove', { buttons: 0, clientX: x, clientY: 60 });
+    }
+    assert.equal(rbCalls.length, 0, 'One-way cursor pass must not falsely trigger pet');
+
+    // 2) Pointerleave resets partial rub state (one reversal before leaving must not carry over)
+    clawdEl.dispatch('pointermove', { buttons: 0, clientX: 430, clientY: 60 });
+    clawdEl.dispatch('pointerleave', { clientX: 390, clientY: 60 });
+    clawdEl.dispatch('pointermove', { buttons: 0, clientX: 410, clientY: 60 });
+    clawdEl.dispatch('pointermove', { buttons: 0, clientX: 430, clientY: 60 });
+    assert.equal(rbCalls.length, 0, 'pointerleave must clear partial rub reversals');
+
+    // 3) Held mouse button (buttons: 1) without pointerdown on actor must NOT trigger hover rub
+    for (const x of [410, 435, 410, 435]) {
+      clawdEl.dispatch('pointermove', { buttons: 1, clientX: x, clientY: 60 });
+    }
+    assert.equal(rbCalls.length, 0, 'Pressed pointermove over actor must not trigger hover rub');
+
+    // 4) Back-and-forth cursor rub triggers pet pose, heart sym, and bond hook on all 4 species
+    for (const id of ['clawd', 'cat', 'dragon', 'whale']) {
+      const el = findActorEl(id);
+      assert.ok(el, `Expected actor element for ${id}`);
+      const beforeCount = rbCalls.filter((c) => c.key === 'pet' && c.arg === id).length;
+      for (const x of [500, 524, 502, 528]) {
+        el.dispatch('pointermove', { buttons: 0, clientX: x, clientY: 60 });
+      }
+      const afterCount = rbCalls.filter((c) => c.key === 'pet' && c.arg === id).length;
+      assert.equal(afterCount, beforeCount + 1, `Back-and-forth hover rub must trigger pet bond hook for ${id}`);
+      const actorSnap = stage.getLayoutSnapshot().actors.find((a) => a.id === id);
+      assert.equal(actorSnap.pose, 'pet', `Expected ${id} pose to become 'pet'`);
+      assert.equal(actorSnap.sym, 'heart', `Expected ${id} symbol to become 'heart'`);
+
+      // Immediate follow-up rub within 1200ms cooldown must not double-fire
+      for (const x of [500, 524, 502, 528]) {
+        el.dispatch('pointermove', { buttons: 0, clientX: x, clientY: 60 });
+      }
+      assert.equal(rbCalls.filter((c) => c.key === 'pet' && c.arg === id).length, afterCount, `Cooldown must throttle repeated pet triggers for ${id}`);
+    }
+  } finally {
+    stage.dispose();
+    if (prevGlobalBond === undefined) delete globalThis.__agPrismMascotBond;
+    else globalThis.__agPrismMascotBond = prevGlobalBond;
   }
 });

@@ -82,16 +82,11 @@ namespace AgyClaudeStyle.Watcher
 
     internal static partial class Program
     {
-        private const string ShellWindowsClsid = "9BA05972-F6A8-11CF-A442-00A0C90A8F39";
-        private const int SwcDesktop = 8;
-        private const int SwfoNeedDispatch = 1;
-        private const int JobObjectExtendedLimitInfo = 9;
-        private const uint JobLimitKillOnJobClose = 0x2000u;
+        private const uint CreateSuspended = 0x00000004u;
         private const uint CreateBreakawayFromJob = 0x01000000u;
         private const uint CreateNewProcessGroup = 0x00000200u;
         private const uint CreateNoWindow = 0x08000000u;
         private const uint WaitTimeout = 0x00000102u;
-        private const int ErrorAccessDenied = 5;
         private const int OneShotWatchdogMs = 210000;
         private const int MaxTaskFileBytes = 1024 * 1024;
         private const int MaxAppStorageBytes = 8 * 1024 * 1024;
@@ -114,43 +109,16 @@ namespace AgyClaudeStyle.Watcher
             public int dwProcessId, dwThreadId;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct JobBasicLimitInfo
-        {
-            public long PerProcessUserTimeLimit;
-            public long PerJobUserTimeLimit;
-            public uint LimitFlags;
-            public UIntPtr MinimumWorkingSetSize;
-            public UIntPtr MaximumWorkingSetSize;
-            public uint ActiveProcessLimit;
-            public UIntPtr Affinity;
-            public uint PriorityClass;
-            public uint SchedulingClass;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct IoCounters
-        {
-            public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
-            public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct JobExtendedLimitInfo
-        {
-            public JobBasicLimitInfo BasicLimitInformation;
-            public IoCounters IoInfo;
-            public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
-        }
-
         [DllImport("kernel32.dll")]
         private static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool IsProcessInJob(IntPtr processHandle, IntPtr jobHandle, out bool result);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool QueryInformationJobObject(IntPtr hJob, int infoClass, out JobExtendedLimitInfo info, int infoLength, out int returnLength);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool CreateProcessW(string lpApplicationName, string lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment, string lpCurrentDirectory, ref StartupInfo lpStartupInfo, out ProcessInformation lpProcessInformation);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint ResumeThread(IntPtr hThread);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -180,15 +148,11 @@ namespace AgyClaudeStyle.Watcher
         {
             try
             {
+                // The immediate job's flags cannot rule out an enclosing lifetime limit.
                 bool inJob;
-                if (!IsProcessInJob(GetCurrentProcess(), IntPtr.Zero, out inJob) || !inJob) return false;
-                JobExtendedLimitInfo info;
-                int retLen;
-                int size = Marshal.SizeOf(typeof(JobExtendedLimitInfo));
-                if (!QueryInformationJobObject(IntPtr.Zero, JobObjectExtendedLimitInfo, out info, size, out retLen)) return true;
-                return (info.BasicLimitInformation.LimitFlags & JobLimitKillOnJobClose) != 0;
+                return !IsProcessInJob(GetCurrentProcess(), IntPtr.Zero, out inJob) || inJob;
             }
-            catch { return false; }
+            catch { return true; }
         }
 
         private static bool TryRelaunchViaBreakawayCreateProcess(string selfExe, string arguments, string workDir, out int lastErr, out bool childStillInJob)
@@ -201,19 +165,29 @@ namespace AgyClaudeStyle.Watcher
             ProcessInformation pi;
             string cmdLine = QuoteArgStrict(selfExe) + (string.IsNullOrEmpty(arguments) ? "" : " " + arguments);
             string safeWork = !string.IsNullOrEmpty(workDir) ? workDir : (Path.GetDirectoryName(selfExe) ?? "");
-            bool ok = CreateProcessW(selfExe, cmdLine, IntPtr.Zero, IntPtr.Zero, false, CreateBreakawayFromJob | CreateNewProcessGroup | CreateNoWindow, IntPtr.Zero, safeWork, ref si, out pi);
+            bool ok = CreateProcessW(selfExe, cmdLine, IntPtr.Zero, IntPtr.Zero, false, CreateBreakawayFromJob | CreateNewProcessGroup | CreateNoWindow | CreateSuspended, IntPtr.Zero, safeWork, ref si, out pi);
             if (!ok) { lastErr = Marshal.GetLastWin32Error(); return false; }
             try
             {
-                // Detect nested-job partial breakaway where child starts and immediately fails closed with exit code 2.
-                if (pi.hProcess != IntPtr.Zero && WaitForSingleObject(pi.hProcess, 1500) != WaitTimeout)
+                // Inspect the suspended child so any OS-retained outer job is caught before a single instruction runs.
+                bool confined;
+                if (!IsProcessInJob(pi.hProcess, IntPtr.Zero, out confined) || confined)
                 {
-                    uint childExit = 0;
-                    if (GetExitCodeProcess(pi.hProcess, out childExit) && childExit == 2)
-                    {
-                        childStillInJob = true;
-                        return false;
-                    }
+                    childStillInJob = true;
+                    TerminateProcess(pi.hProcess, 2);
+                    return false;
+                }
+                if (ResumeThread(pi.hThread) == unchecked((uint)-1))
+                {
+                    lastErr = Marshal.GetLastWin32Error();
+                    TerminateProcess(pi.hProcess, 2);
+                    return false;
+                }
+                uint wait = WaitForSingleObject(pi.hProcess, 1500);
+                if (wait != WaitTimeout)
+                {
+                    uint exitCode;
+                    return wait == 0 && GetExitCodeProcess(pi.hProcess, out exitCode) && exitCode == 0;
                 }
                 return true;
             }
@@ -232,44 +206,6 @@ namespace AgyClaudeStyle.Watcher
             int trailing = 0;
             for (int i = value.Length - 1; i >= 0 && value[i] == '\\'; i--) trailing++;
             return trailing > 0 ? "\"" + value + new string('\\', trailing) + "\"" : "\"" + value + "\"";
-        }
-
-        private static void SafeReleaseCom(object obj)
-        {
-            try { if (obj != null && Marshal.IsComObject(obj)) Marshal.FinalReleaseComObject(obj); } catch { }
-        }
-
-        private static bool TryRelaunchViaExplorerDesktopShell(string selfExe, string arguments, string workDir)
-        {
-            if (string.IsNullOrEmpty(selfExe) || !File.Exists(selfExe) || CdpHelper.IsUnsafeReparsePoint(selfExe)) return false;
-            object shellWindows = null, desktop = null, doc = null, app = null;
-            try
-            {
-                Type swType = Type.GetTypeFromCLSID(new Guid(ShellWindowsClsid));
-                if (swType == null) return false;
-                shellWindows = Activator.CreateInstance(swType);
-                if (shellWindows == null) return false;
-                object[] findArgs = new object[] { 0, Type.Missing, SwcDesktop, 0, SwfoNeedDispatch };
-                ParameterModifier pm = new ParameterModifier(5);
-                pm[3] = true;
-                desktop = swType.InvokeMember("FindWindowSW", BindingFlags.InvokeMethod, null, shellWindows, findArgs, new ParameterModifier[] { pm }, null, null);
-                if (desktop == null) return false;
-                doc = desktop.GetType().InvokeMember("Document", BindingFlags.GetProperty, null, desktop, null);
-                if (doc == null) return false;
-                app = doc.GetType().InvokeMember("Application", BindingFlags.GetProperty, null, doc, null);
-                if (app == null) return false;
-                string safeWork = !string.IsNullOrEmpty(workDir) ? workDir : (Path.GetDirectoryName(selfExe) ?? "");
-                app.GetType().InvokeMember("ShellExecute", BindingFlags.InvokeMethod, null, app, new object[] { selfExe, arguments ?? "", safeWork, "open", 0 });
-                return true;
-            }
-            catch { return false; }
-            finally
-            {
-                SafeReleaseCom(app);
-                SafeReleaseCom(doc);
-                SafeReleaseCom(desktop);
-                SafeReleaseCom(shellWindows);
-            }
         }
 
         private static string GetSelfExecutablePath()
@@ -381,28 +317,21 @@ namespace AgyClaudeStyle.Watcher
                 Log("[escape] Level 1 CreateProcessW(CREATE_BREAKAWAY_FROM_JOB) succeeded; delegating to --escaped child");
                 return true;
             }
-            if (winErr == ErrorAccessDenied || childStillInJob)
-            {
-                if (childStillInJob && !string.IsNullOrEmpty(outFile)) { try { if (File.Exists(outFile)) File.Delete(outFile); } catch { } }
-                if (TryRelaunchViaExplorerDesktopShell(selfExe, childArgs, safeWork))
-                {
-                    Log("[escape] Level 2 desktop shell delegation succeeded (" + (childStillInJob ? "nested-job" : "err=5") + " fallback); delegating to --escaped child");
-                    return true;
-                }
-            }
-            Log("[escape] Refusing one-shot execution: failed to escape KILL_ON_JOB_CLOSE Job Object (CreateProcessW err=" + winErr + ", childStillInJob=" + childStillInJob + ")");
+            Log("[escape] Refusing one-shot execution: independent one-shot process unavailable (CreateProcessW err=" + winErr + ", childStillInJob=" + childStillInJob + ")");
             return false;
         }
 
         private static bool EnforceChildEscapedJobGuard(bool escaped, string outFile)
         {
-            if (escaped && NeedsJobEscape() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NODE_TEST_CONTEXT")))
-            {
-                Log("[escape] Fail-Closed: --escaped child is still confined in KILL_ON_JOB_CLOSE Job Object");
-                WriteResult(outFile, false, "escaped child still inside KILL_ON_JOB_CLOSE Job Object", null);
-                return false;
-            }
-            return true;
+            if (!escaped) return true;
+            bool inJob;
+            bool ok;
+            try { ok = IsProcessInJob(GetCurrentProcess(), IntPtr.Zero, out inJob); }
+            catch { ok = false; inJob = true; }
+            if (ok && !inJob) return true;
+            Log("[escape] Fail-Closed: --escaped child is still in a job or membership unknown");
+            WriteResult(outFile, false, "one-shot job membership not cleared", null);
+            return false;
         }
 
         private static string BuildHelpText()
@@ -559,7 +488,7 @@ namespace AgyClaudeStyle.Watcher
                 if (!string.IsNullOrEmpty(customDir)) sb.Append(" --dir ").Append(QuoteArgStrict(Path.GetFullPath(customDir)));
                 if (!string.IsNullOrEmpty(customPluginDir)) sb.Append(" --plugin-dir ").Append(QuoteArgStrict(Path.GetFullPath(customPluginDir)));
                 if (TryEscape(sb.ToString(), outFile, _baseDir)) return 0;
-                WriteResult(outFile, false, "failed to escape KILL_ON_JOB_CLOSE Job Object", null);
+                WriteResult(outFile, false, "independent one-shot process unavailable", null);
                 return 2;
             }
             if (!EnforceChildEscapedJobGuard(escaped, outFile)) return 2;

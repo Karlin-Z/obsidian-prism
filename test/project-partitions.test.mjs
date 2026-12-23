@@ -1901,3 +1901,141 @@ test('v2.40.0 hover-reveal migration removes stale orphan add-partition button a
     globalThis.document = origD;
   }
 });
+
+test('readConversationsByProject prefers direct projectId over shared workspace URI to prevent cross-project leakage', () => {
+  const projects = [
+    {
+      id: 'proj-spec',
+      name: 'Product Specs',
+      projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///work/shared-specs' } }] },
+    },
+    {
+      id: 'proj-copy',
+      name: 'Global Copy',
+      projectResources: {
+        resources: [
+          { type: { case: 'folderUri', value: 'file:///work/copywriting' } },
+          { type: { case: 'folderUri', value: 'file:///work/shared-specs' } },
+        ],
+      },
+    },
+  ];
+  const summaries = {
+    'conv-spec-1': {
+      trajectoryType: 4,
+      summary: 'Spec Chat',
+      lastModifiedTime: { seconds: 1700000300n },
+      trajectoryMetadata: { projectId: 'proj-spec' },
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/shared-specs' }],
+    },
+    'conv-copy-1': {
+      trajectoryType: 4,
+      summary: 'Copy Chat',
+      lastModifiedTime: { seconds: 1700000200n },
+      trajectoryMetadata: { projectId: 'proj-copy' },
+      workspaces: [
+        { workspaceFolderAbsoluteUri: 'file:///work/copywriting' },
+        { workspaceFolderAbsoluteUri: 'file:///work/shared-specs' },
+      ],
+    },
+    'conv-legacy-uri-only': {
+      trajectoryType: 4,
+      summary: 'Legacy Copy Chat',
+      lastModifiedTime: { seconds: 1700000100n },
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/copywriting' }],
+    },
+    'conv-stale-pid-fallback': {
+      trajectoryType: 4,
+      summary: 'Stale PID Fallback Chat',
+      lastModifiedTime: { seconds: 1700000050n },
+      trajectoryMetadata: { projectId: 'deleted-project-id' },
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/copywriting' }],
+    },
+  };
+
+  const dom = createPartitionsMiniDom({ projects, summaries });
+  const origW = globalThis.window;
+  const origD = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  let ctrl = null;
+  try {
+    ctrl = partitionsFactory.mountProjectPartitions({
+      root: dom.win,
+      doc: dom.doc,
+      config: { projectPartitions: 'on', language: 'en' },
+    });
+    const partId = ctrl.createPartition('Work').partition.id;
+    ctrl.assignProjectToPartition('proj-spec', partId);
+    ctrl.assignProjectToPartition('proj-copy', partId);
+    ctrl.toggleProjectExpanded('proj-spec', true);
+    ctrl.toggleProjectExpanded('proj-copy', true);
+    ctrl.renderPartitions();
+
+    const specNode = dom.sidebar.querySelector('.ag-prism-part-project[data-project-id="proj-spec"]');
+    const copyNode = dom.sidebar.querySelector('.ag-prism-part-project[data-project-id="proj-copy"]');
+    const specTitles = specNode.querySelectorAll('.ag-prism-part-conv-title').map((n) => n.textContent);
+    const copyTitles = copyNode.querySelectorAll('.ag-prism-part-conv-title').map((n) => n.textContent);
+
+    assert.deepEqual(specTitles, ['Spec Chat'], 'proj-spec must not inherit conversations owned by proj-copy');
+    assert.deepEqual(
+      copyTitles,
+      ['Copy Chat', 'Legacy Copy Chat', 'Stale PID Fallback Chat'],
+      'proj-copy must keep its direct-id chat plus URI-fallback legacy/stale-pid chats without leaking proj-spec chats'
+    );
+  } finally {
+    ctrl?.destroy?.();
+    globalThis.window = origW;
+    globalThis.document = origD;
+  }
+});
+
+test('readProjects excludes internal sidecar and outside-of-project entries, and renderSig tracks collapsed partition counts', () => {
+  const projects = [
+    { id: 'proj-real', name: 'RealApp', isWorkspaceOnly: false, projectResources: { resources: [] } },
+    { id: 'sidecar-1', name: 'obsidian-prism/daemon', sidecar: { sidecarId: 'obsidian-prism/daemon' }, projectResources: { resources: [] } },
+    { id: 'outside-of-project', name: 'Outside of Project' },
+  ];
+  const dom = createPartitionsMiniDom({ projects, summaries: {} });
+  const origW = globalThis.window;
+  const origD = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  let ctrl = null;
+  try {
+    ctrl = partitionsFactory.mountProjectPartitions({
+      root: dom.win,
+      doc: dom.doc,
+      config: { projectPartitions: 'on', language: 'zh-CN' },
+    });
+    const partA = ctrl.createPartition('A').partition.id;
+    ctrl.assignProjectToPartition('proj-real', partA);
+    ctrl.renderPartitions();
+    const secBadge = dom.sidebar.querySelector('.ag-prism-part-sec-count');
+    assert.equal(secBadge?.textContent, '1');
+
+    dom.projectsHeader.setAttribute('data-title', 'Projects');
+    const h2 = dom.doc.createElement('h2');
+    const btn = dom.doc.createElement('button');
+    const sp = dom.doc.createElement('span');
+    sp.className = 'truncate';
+    sp.textContent = 'Projects';
+    btn.appendChild(sp);
+    h2.appendChild(btn);
+    dom.projectsHeader.appendChild(h2);
+    ctrl.renderPartitions();
+    assert.equal(dom.projectsHeader.querySelector('.ag-pp-nat-count')?.textContent, '0', 'unassigned badge must exclude sidecar and outside-of-project entries');
+
+    const pMap1 = new Map([[partA, [{ id: 'proj-real', name: 'RealApp' }]]]);
+    const pMap2 = new Map([[partA, []]]);
+    const baseArgs = { enabled: true, lang: 'zh-CN', nowLabel: 'now', state: { partitions: [{ id: partA, name: 'A', collapsed: true }], expandedProjects: {} }, activeCid: '', projects: [{ id: 'proj-real' }], convsByProject: new Map(), showAllConvsFor: new Set(), maxVisibleConvs: 8, formatRelativeTime: () => '' };
+    assert.notEqual(
+      partitionsHost.buildPartitionsRenderSig({ ...baseArgs, projectsByPart: pMap1 }),
+      partitionsHost.buildPartitionsRenderSig({ ...baseArgs, projectsByPart: pMap2 })
+    );
+  } finally {
+    ctrl?.destroy?.();
+    globalThis.window = origW;
+    globalThis.document = origD;
+  }
+});

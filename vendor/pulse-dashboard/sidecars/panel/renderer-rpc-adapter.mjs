@@ -46,9 +46,13 @@ function buildRendererRpcParams(method, body = {}) {
       safeParams.includeMessages = false;
     }
   } else if (method === 'GetUserStatus') {
-    // 手动强刷（forceRefresh）与严格被动开关（passiveQuotaOnly）都需要透传到渲染进程
-    if (body?.forceRefresh === true) safeParams.forceRefresh = true;
     safeParams.passiveQuotaOnly = body?.passiveQuotaOnly === true;
+    if (body?.bypassCooldown === true) {
+      safeParams.forceRefresh = true;
+      safeParams.bypassCooldown = true;
+    } else if (body?.forceRefresh === true && !safeParams.passiveQuotaOnly) {
+      safeParams.forceRefresh = true;
+    }
   } else if (method === 'GetAllCascadeTrajectories') {
     const rawMax = Number(body?.maxEntries);
     if (Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 4096) safeParams.maxEntries = rawMax;
@@ -60,7 +64,10 @@ function buildRendererRpcParams(method, body = {}) {
   return safeParams;
 }
 
-const RENDERER_RPC_DISPATCHER_FN = `async (params) => {
+const RENDERER_RPC_DISPATCHER_FN = `(() => {
+let quotaOwner, quotaSince = 0, quotaCache, quotaEpoch = 0;
+let statusRequest = 0, acceptedStatus = 0;
+return async (params) => {
 const g = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null;
 const guidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isLs = (v) => Boolean(v && typeof v === 'object' && typeof v.getUserStatus === 'function' && typeof v.getCascadeTrajectory === 'function');
@@ -824,50 +831,38 @@ if (!ls) return { ok: false, error: 'renderer_ls_unavailable' };
 if (params.method === 'Probe') return { ok: true, data: { available: true } };
 const execWithLs = async (activeLs, retry = false) => {
   if (params.method === 'GetUserStatus') {
-    const r = await activeLs.getUserStatus({});
+    const request = ++statusRequest;
+    const changed = { ok: false, error: 'Account changed during quota refresh' };
+    const bypassCooldown = params?.bypassCooldown === true;
+    const wantManualForce = bypassCooldown || (params?.forceRefresh === true && params?.passiveQuotaOnly !== true);
+    const r = await activeLs.getUserStatus(wantManualForce ? { forceRefresh: true } : {});
+    // A slow status response must not reinstall the previous account or spend a cloud call.
     const us = (r && r.userStatus) || {};
     const cfgs = (us.cascadeModelConfigData && us.cascadeModelConfigData.clientModelConfigs) || [];
     const email = typeof us.email === 'string' ? us.email : '';
+    if (request < acceptedStatus && quotaOwner !== email) return changed;
+    acceptedStatus = Math.max(request, acceptedStatus);
     const now = Date.now();
-    let lazy = g && g.__agPrismLazyQuota;
-    if (lazy && lazy.email !== email) {
-      clearCachedRef('__agPrismLazyQuota');
-      lazy = null;
+    // Keep identity private to this dispatcher and reject snapshots predating a switch.
+    if (quotaOwner !== email) {
+      if (quotaOwner !== undefined) quotaSince = now;
+      quotaOwner = email;
+      quotaEpoch++;
+      quotaCache = undefined;
     }
+    const epoch = quotaEpoch;
+    const lazy = quotaCache;
     const rx = inspectReduxQuota();
+    const passiveQuotaOnly = params?.passiveQuotaOnly === true || us.isUsingLocalGeminiApiKey === true;
     const { sig: liveQuotaSig, minResetMs } = calcLiveQuotaSignals(cfgs);
-    const trajMark = calcTrajMark();
-    const saveLazy = (val) => {
-      try { if (g) Object.defineProperty(g, '__agPrismLazyQuota', { value: val, configurable: true, writable: true, enumerable: false }); }
-      catch { try { if (g) g.__agPrismLazyQuota = val; } catch {} }
-      lazy = val;
-    };
+    const trajMark = passiveQuotaOnly ? undefined : calcTrajMark();
+    const saveLazy = (val) => { if (epoch === quotaEpoch) quotaCache = val; };
     const lazyAt = Number(lazy?.at || 0);
-    const forceQ = params.forceRefresh === true;
     let quotaSummary;
     let activeAt = 0;
     let bestSig = lazy?.sig;
     let bestTraj = lazy?.traj;
-    let forcedHit = false;
-    if (forceQ) {
-      // 用户主动点击手动刷新：唯一允许调用 retrieveUserQuotaSummary(true) 的入口
-      // 结果同样写入 __agPrismLazyQuota 的时间戳，避免随后被更旧的 Redux 快照覆盖
-      try {
-        const cloudF = findCloudCodeService();
-        if (cloudF && typeof cloudF.retrieveUserQuotaSummary === 'function') {
-          const rawQsF = await cloudF.retrieveUserQuotaSummary(true);
-          const rawGroupsF = (rawQsF && Array.isArray(rawQsF.groups) && rawQsF.groups) || (rawQsF && rawQsF.response && Array.isArray(rawQsF.response.groups) && rawQsF.response.groups) || null;
-          const projF = rawGroupsF ? projectQuotaGroups(rawGroupsF) : undefined;
-          if (projF) {
-            quotaSummary = projF;
-            activeAt = now;
-            forcedHit = true;
-            saveLazy({ at: now, attemptAt: now, email, summary: projF, sig: liveQuotaSig, traj: trajMark });
-          }
-        }
-      } catch {}
-    }
-    if (!forcedHit && rx.summary && (!lazy?.summary || rx.at > lazyAt)) {
+    if (rx.summary && (!quotaSince || rx.at >= quotaSince) && (!lazy?.summary || rx.at > lazyAt)) {
       quotaSummary = rx.summary;
       activeAt = rx.at;
       bestSig = liveQuotaSig;
@@ -876,7 +871,6 @@ const execWithLs = async (activeLs, retry = false) => {
         saveLazy({
           at: rx.at,
           attemptAt: Math.max(rx.at, Number(lazy?.attemptAt || 0)),
-          email,
           summary: rx.summary,
           sig: liveQuotaSig,
           traj: trajMark,
@@ -893,13 +887,10 @@ const execWithLs = async (activeLs, retry = false) => {
       (minResetMs > 0 && activeAt > 0 && activeAt < minResetMs && now >= minResetMs);
     const isVisibleFg = !isRemoteWin && (typeof document === 'undefined' || document.visibilityState !== 'hidden');
     const lastAttempt = Math.max(activeAt, Number(lazy?.attemptAt || 0));
-    const passiveQuotaOnly = params?.passiveQuotaOnly === true;
-    // 手动强刷（forceQ）不受严格被动开关约束；其余路径 100% 走上游 passiveQuotaOnly 逻辑
-    if (!forceQ && !passiveQuotaOnly && consumedOrReset && isVisibleFg && now - lastAttempt >= 300000) {
+    if (bypassCooldown || (!passiveQuotaOnly && isVisibleFg && (wantManualForce || (consumedOrReset && now - lastAttempt >= 300000)))) {
       saveLazy({
         at: activeAt,
         attemptAt: now,
-        email,
         summary: quotaSummary,
         sig: bestSig,
         traj: bestTraj,
@@ -907,7 +898,8 @@ const execWithLs = async (activeLs, retry = false) => {
       try {
         const cloud = findCloudCodeService();
         if (cloud && typeof cloud.retrieveUserQuotaSummary === 'function') {
-          const rawQs = await cloud.retrieveUserQuotaSummary(false);
+          const rawQs = await cloud.retrieveUserQuotaSummary(wantManualForce);
+          if (epoch !== quotaEpoch) return changed;
           const rawGroups = (rawQs && Array.isArray(rawQs.groups) && rawQs.groups) || (rawQs && rawQs.response && Array.isArray(rawQs.response.groups) && rawQs.response.groups) || null;
           const projected = rawGroups ? projectQuotaGroups(rawGroups) : undefined;
           if (projected) {
@@ -916,14 +908,16 @@ const execWithLs = async (activeLs, retry = false) => {
             saveLazy({
               at: now,
               attemptAt: now,
-              email,
               summary: projected,
               sig: liveQuotaSig,
               traj: trajMark,
             });
           }
         }
-      } catch {}
+      } catch {
+        // A rejected lookup must not fall back to a snapshot for a superseded account.
+        if (epoch !== quotaEpoch) return changed;
+      }
     }
     return {
       ok: true,
@@ -987,23 +981,34 @@ const execWithLs = async (activeLs, retry = false) => {
       const sp = (pid && pid === lo) || (!pid && rid && rid === lo);
       return ((pid && pid !== lo) || (rid && rid !== lo) || Number(tm?.nestingDepth || 0) > 0 || (!sp && v.subagent === true) || v.isSubagent === true || tm?.isSubagent === true || v.subagentName || tm?.subagentName || v.swarmId || tm?.swarmId) ? 1 : 0;
     };
+    // Only complete enumeration can prove that a missing conversation was archived.
+    let truncated = false;
+    const hasMore = r => Boolean(r?.truncated || r?.hasMore || r?.nextPageToken);
+    const searchRows = r => {
+      if (!Array.isArray(r?.results)) { truncated = true; return []; }
+      truncated = hasMore(r) || r.results.length > maxEntries;
+      return r.results;
+    };
     const projectSummariesMap = (sums) => {
       const out = Object.create(null);
-      const keys = Object.keys(sums)
-        .filter((k) => guidRe.test(k) && sums[k] && typeof sums[k] === 'object')
+      const all = Object.keys(sums);
+      const keys = all.filter((k) => guidRe.test(k) && sums[k] && typeof sums[k] === 'object')
         .sort((a, b) => isSubSum(sums[a], a) - isSubSum(sums[b], b) || tsSec(sums[b].lastModifiedTime) - tsSec(sums[a].lastModifiedTime))
         .slice(0, maxEntries);
+      if (keys.length < all.length) truncated = true;
       for (const k of keys) out[k.toLowerCase()] = projectSummaryEntry(sums[k]);
       return out;
     };
     const withExtra = (payload) => ({
       ...payload,
+      ...(truncated ? { truncated: true } : {}),
       ...(scopeHint ? { scopeHint } : {}),
       ...(visibleMainIds.length ? { visibleMainIds } : {}),
       ...(discoveredSubagentIds.length ? { discoveredSubagentIds } : {}),
     });
     if (typeof activeLs.getAllCascadeTrajectories === 'function') {
       const r = await activeLs.getAllCascadeTrajectories({ excludeSubtrajectories: Boolean(params.excludeSubtrajectories || isRemoteWin) });
+      truncated = hasMore(r) || !r?.trajectorySummaries || typeof r.trajectorySummaries !== 'object';
       return { ok: true, data: withExtra({ trajectorySummaries: projectSummariesMap((r && r.trajectorySummaries) || {}) }) };
     }
     const reduxSums = findReduxSummaries();
@@ -1019,9 +1024,9 @@ const execWithLs = async (activeLs, retry = false) => {
       if (typeof activeLs.searchConversations === 'function') {
         try {
           const sr = await activeLs.searchConversations({ query: '' });
-          for (const it of Array.isArray(sr?.results) ? sr.results : []) {
+          for (const it of searchRows(sr)) {
             const rawCid = typeof it?.cascadeId === 'string' ? it.cascadeId.trim() : '';
-            if (!rawCid || !guidRe.test(rawCid)) continue;
+            if (!rawCid || !guidRe.test(rawCid)) { truncated = true; continue; }
             const cid = rawCid.toLowerCase(), sSec = tsSec(it.lastModifiedTime);
             const title = typeof it.title === 'string' && it.title.trim() ? it.title.trim() : undefined;
             const ws = typeof it.workspaceName === 'string' ? it.workspaceName.trim() : '';
@@ -1034,9 +1039,11 @@ const execWithLs = async (activeLs, retry = false) => {
               sortSecs[cid] = sSec;
             }
           }
-        } catch {}
+        } catch { truncated = true; }
       }
-      const topKeys = Object.keys(merged)
+      const mergedKeys = Object.keys(merged);
+      if (mergedKeys.length > maxEntries) truncated = true;
+      const topKeys = mergedKeys
         .sort((a, b) => isSubSum(merged[a], a) - isSubSum(merged[b], b) || (sortSecs[b] || 0) - (sortSecs[a] || 0))
         .slice(0, maxEntries);
       const out = Object.create(null);
@@ -1045,7 +1052,7 @@ const execWithLs = async (activeLs, retry = false) => {
     }
     if (typeof activeLs.searchConversations === 'function') {
       const r = await activeLs.searchConversations({ query: '' });
-      const rawList = Array.isArray(r && r.results) ? r.results.slice() : [];
+      const rawList = searchRows(r).slice();
       rawList.sort((a, b) => tsSec(b && b.lastModifiedTime) - tsSec(a && a.lastModifiedTime));
       const list = rawList.slice(0, maxEntries);
       return {
@@ -1286,7 +1293,8 @@ try {
   }
   return { ok: false, error: String((err && err.message) || err || 'renderer_rpc_failed') };
 }
-}`;
+};
+})()`;
 
 export const RENDERER_RPC_DISPATCHER_VERSION = crypto.createHash('sha256').update(RENDERER_RPC_DISPATCHER_FN).digest('hex').slice(0, 12);
 const RENDERER_RPC_VERSION_LITERAL = serializeJsonForEval(RENDERER_RPC_DISPATCHER_VERSION);
@@ -1302,6 +1310,7 @@ export function buildRendererRpcExpression(method, body = {}) {
   const g = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null;
   let fn = g && g.__agPrismRendererRpc;
   if (typeof fn !== 'function' || fn.__v !== ${RENDERER_RPC_VERSION_LITERAL}) {
+    try { if (g) delete g.__agPrismLazyQuota; } catch {}
     fn = ${RENDERER_RPC_DISPATCHER_FN};
     try { fn.__v = ${RENDERER_RPC_VERSION_LITERAL}; } catch {}
     if (g) { try { Object.defineProperty(g, '__agPrismRendererRpc', { value: fn, configurable: true, writable: true, enumerable: false }); } catch { try { g.__agPrismRendererRpc = fn; } catch {} } }

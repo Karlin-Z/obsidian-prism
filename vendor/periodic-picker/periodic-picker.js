@@ -812,7 +812,7 @@
         if (rawBtnLabel) {
           var pm = /\(([^)]+)\)/.exec(String(rawBtnLabel));
           if (pm && pm[1]) {
-            candidates.push('Gemini 4 ' + pm[1].trim());
+            candidates.push('Gemini ' + pm[1].trim());
             candidates.push(pm[1].trim());
           }
         }
@@ -845,8 +845,8 @@
             else if (mo && /\bopus\b/i.test(String(mo.label || '') + ' ' + String(mo.modelId || ''))) hasOpusOpt = true;
           }
           if (foundZs.has(6)) return '0·6C';
-          if (foundZs.has(10)) return '0·Ne';
-          if (foundZs.has(18)) return '0·Ar';
+          if (foundZs.has(10)) return '0·10Ne';
+          if (foundZs.has(18)) return '0·18Ar';
           if (hasOpusOpt) return '0·Op';
         }
         return '0·6C';
@@ -1082,12 +1082,13 @@
             if (desc) {
               if (desc.kind === 'element') {
                 var zNum = Number(desc.slotZ) || 6;
-                targetKey = zNum === 1 || zNum === 6 || zNum === 10 || zNum === 18 ? String(zNum) : 'standby';
+                targetKey = zNum === 1 || zNum === 2 || zNum === 6 || zNum === 10 || zNum === 18 ? String(zNum) : 'standby';
               } else if (desc.kind === 'aux') {
                 if (desc.auxId === 'orchestrator' && desc.shortLabel) {
                   if (/6C/i.test(desc.shortLabel)) targetKey = '6';
                   else if (/Ne/i.test(desc.shortLabel)) targetKey = '10';
                   else if (/Ar/i.test(desc.shortLabel)) targetKey = '18';
+                  else if (/2He/i.test(desc.shortLabel)) targetKey = '2';
                   else if (/1H/i.test(desc.shortLabel)) targetKey = '1';
                   else if (/Op/i.test(desc.shortLabel)) targetKey = 'claude';
                   else targetKey = 'orchestrator';
@@ -1581,7 +1582,7 @@
         var parenM = /\(([^)]+)\)/.exec(rawText);
         if (parenM) {
           var innerHint = parenM[1].trim();
-          var innerEl = catalog.parseElementModelLabel('Gemini 4 ' + innerHint);
+          var innerEl = catalog.parseElementModelLabel('Gemini ' + innerHint);
           if (innerEl && availableByZ.has(innerEl.slotZ)) {
             return { kind: 'element', z: innerEl.slotZ, effort: innerEl.effort || '' };
           }

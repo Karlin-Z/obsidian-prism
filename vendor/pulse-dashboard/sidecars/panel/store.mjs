@@ -44,7 +44,7 @@ function toIsoResetTime(raw) {
 }
 
 const QUOTA_CLAUDE_RE = /claude|anthropic|sonnet|opus|haiku|gpt|openai|\bo[134]\b|(?:^|[-_\s])3p(?:$|[-_\s])|third[-_\s]?party/i;
-const QUOTA_GEMINI_RE = /gemini|google|neon|carbon|hydrogen|argon|orchestrator|wtu|pro|flash/i;
+const QUOTA_GEMINI_RE = /gemini|google|neon|carbon|hydrogen|argon|helium|orchestrator|wtu|pro|flash/i;
 const parseResetMs = (w) => { const ms = typeof w?.resetAt === 'string' ? Date.parse(w.resetAt) : NaN; return Number.isFinite(ms) ? ms : NaN; };
 const isUsableWin = (w) => Boolean(w && w.available === true && w.disabled !== true && (w.remaining !== null || w.amount !== null));
 const canonicalQuotaPoolKey = (g) => {
@@ -53,16 +53,23 @@ const canonicalQuotaPoolKey = (g) => {
   return m([g.id, g.groupId, g.name, g.label, g.displayName, g.windows?.['5h']?.id, g.windows?.weekly?.id].filter(Boolean).join(' ')) || (g.description ? m(g.description) : '') || String(g.id || '').trim();
 };
 const canonicalPoolName = (key, fallback) => (key === 'claude' ? 'Claude / GPT' : key === 'gemini' ? 'Gemini' : fallback);
-const pickQuotaWindow = (sgWin, lgWin) => {
+const pickQuotaWindow = (sgWin, lgWin, rollingFallback) => {
   if (!isUsableWin(lgWin)) return sgWin || lgWin;
   if (!isUsableWin(sgWin)) return lgWin;
   const lgReset = parseResetMs(lgWin), sgReset = parseResetMs(sgWin);
+  if (rollingFallback && Number.isFinite(lgReset) && Number.isFinite(sgReset)) {
+    if (!sgWin.expired && lgReset > sgReset && sgWin.remaining !== null && lgWin.remaining >= sgWin.remaining) return sgWin;
+    if (!lgWin.expired && sgReset > lgReset && lgWin.remaining !== null && sgWin.remaining >= lgWin.remaining) return lgWin;
+  }
   if (Number.isFinite(lgReset) && Number.isFinite(sgReset) && lgReset !== sgReset) return lgReset > sgReset ? lgWin : sgWin;
   return lgWin.remaining !== null && (sgWin.remaining === null || lgWin.remaining <= sgWin.remaining) ? lgWin : sgWin;
 };
-const mergeQuotaPair = (base, incoming) => {
+const mergeQuotaPair = (base, incoming, fromStatus = false) => {
   const windows = { ...(base.windows || {}) };
-  for (const k of ['5h', 'weekly']) { const p = pickQuotaWindow(base.windows?.[k], incoming.windows?.[k]); if (p) windows[k] = p; }
+  for (const k of ['5h', 'weekly']) {
+    const p = pickQuotaWindow(base.windows?.[k], incoming.windows?.[k], fromStatus && k === '5h');
+    if (p) windows[k] = p;
+  }
   return { ...base, name: canonicalPoolName(base.id, base.name || incoming.name), description: base.description || incoming.description || '', windows };
 };
 const normalizeQuotaList = (groups) => {
@@ -85,10 +92,12 @@ export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
   for (const cfg of configs) {
     const qi = cfg?.quotaInfo;
     if (!qi || typeof qi !== 'object') continue;
-    const rawFrac = qi.remainingFraction ?? qi.remaining?.remainingFraction ?? qi.remaining;
-    const fracNum = typeof rawFrac === 'number' || (typeof rawFrac === 'string' && rawFrac.trim() !== '') ? Number(rawFrac) : NaN;
-    if (!Number.isFinite(fracNum) || fracNum < 0 || fracNum > 1) continue;
     const resetTime = toIsoResetTime(qi.resetTime ?? qi.resetAt);
+    const resetMs = resetTime ? Date.parse(resetTime) : NaN;
+    const rawFrac = qi.remainingFraction ?? qi.remaining?.remainingFraction ?? qi.remaining;
+    let fracNum = typeof rawFrac === 'number' || (typeof rawFrac === 'string' && rawFrac.trim() !== '') ? Number(rawFrac) : NaN;
+    if (rawFrac == null && Number.isFinite(resetMs) && resetMs > now) fracNum = 0;
+    if (!Number.isFinite(fracNum) || fracNum < 0 || fracNum > 1) continue;
     if (fracNum === 0 && !resetTime && qi.remainingAmount === undefined) continue;
     const label = String(cfg.label || cfg.displayName || cfg.modelId || cfg.modelOrAlias?.model || cfg.model || cfg.id || '').trim();
     const modelId = String(cfg.modelId || cfg.modelOrAlias?.choice?.value || cfg.modelOrAlias?.model || cfg.model || cfg.id || '').trim();
@@ -117,24 +126,12 @@ export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
       description: displayName,
     };
     let g = groups.get(family);
-    if (!g) {
-      g = { displayName, description: '', buckets: new Map() };
-      groups.set(family, g);
-    }
-    const prev = g.buckets.get(winKey);
-    if (!prev || fracNum < prev.remainingFraction) {
-      g.buckets.set(winKey, bucket);
-    }
+    if (!g) groups.set(family, g = { displayName, description: '', buckets: new Map() });
+    const prev = g.buckets.get(winKey), exp = Number.isFinite(resetMs) && resetMs <= now, pExp = prev && Number.isFinite(prev._rm) && prev._rm <= now;
+    if (!prev || (pExp && !exp) || (pExp === exp && fracNum < prev.remainingFraction)) { bucket._rm = resetMs; g.buckets.set(winKey, bucket); }
   }
   if (!groups.size) return [];
-  const payload = {
-    groups: [...groups.values()].map((g) => ({
-      displayName: g.displayName,
-      description: g.description,
-      buckets: [...g.buckets.values()],
-    })),
-  };
-  return quotaMetrics(payload, now);
+  return quotaMetrics({ groups: [...groups.values()].map((g) => ({ displayName: g.displayName, description: g.description, buckets: [...g.buckets.values()] })) }, now);
 }
 
 export class MetricsStore {
@@ -152,6 +149,8 @@ export class MetricsStore {
     const background = opts.background, owns = opts.owns || (() => true);
     this.dataDir = resolvedDataDir;
     this.client = client;
+    this._quotaForceRefreshGuard = isClientInstance ? (opts.quotaGuard || null) : null;
+    this._lastQuotaCooldownMs = 0;
     this.quotaScopeKey = opts.quotaScopeKey;
     this.history = history;
     this.onTrajectory = opts.onTrajectory || null;
@@ -159,16 +158,7 @@ export class MetricsStore {
     this.onLiveUsageSnapshot = typeof opts.onLiveUsageSnapshot === 'function' ? opts.onLiveUsageSnapshot : null;
     this.transcripts = opts.transcripts;
     this.owns = owns;
-    this.background =
-      background === undefined
-        ? (typeof client.streamTrajectoryPage === 'function' && history.directory
-            ? new BackgroundStatistics({
-                directory: join(dirname(history.directory), 'collection-jobs'),
-                owns: () => this.owned(),
-                onComplete: (...args) => this.acceptBackground(...args),
-              })
-            : null)
-        : background;
+    this.background = background === undefined ? (typeof client.streamTrajectoryPage === 'function' && history.directory ? new BackgroundStatistics({ directory: join(dirname(history.directory), 'collection-jobs'), owns: () => this.owned(), onComplete: (...args) => this.acceptBackground(...args) }) : null) : background;
     if (this.background && client.reader) client.reader.isBackgroundManaged = id => this.sessions.get(id)?.backgroundOnly === true;
     this.delegated = new DelegatedUsage(client, {
       owns,
@@ -236,12 +226,33 @@ export class MetricsStore {
   epoch = 0;
   disposed = false;
 
+  _resetAccount(clearUser) {
+    this.epoch++;
+    this.knownModelEnums = null;
+    this.knownModelLabels = null;
+    this.background?.reset();
+    this.delegated.reset();
+    this.transcripts?.reset();
+    this.client.resetTrajectories?.();
+    this.quota = null;
+    this.quotaAt = 0;
+    this.lastResetRefreshAttemptAt = 0;
+    this._resetQuotaState(clearUser);
+    this.identity = null;
+    this.sessions.clear();
+    this.summaries = [];
+    this.summariesAt = 0;
+    this.summariesPending = null;
+    this.clearUsagePersistenceErrors();
+  }
+
   _resetQuotaState(clearUser = false) {
     if (clearUser) {
       this.userStatus = null;
       this.userStatusAt = 0;
       this.isUsingLocalGeminiApiKey = false;
       this._identityEmail = null;
+      this.quotaPending = null;
     }
     this.quotaDegraded = false;
     this.quotaDegradedCount = 0;
@@ -294,9 +305,15 @@ export class MetricsStore {
   }
 
   async refreshQuota(force = false, opts = null) {
-    const bypassCooldown = Boolean(opts?.bypassCooldown);
+    const bypassCooldown = opts?.bypassCooldown === true && !this.isUsingLocalGeminiApiKey;
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
     const now = Date.now();
+    this._lastQuotaCooldownMs = 0;
+    let manualForce = opts?.manualForce === true && !bypassCooldown && !this.isUsingLocalGeminiApiKey, guardScope = this.quotaScopeKey || this.client?.server?.scopeKey || 'local';
+    if (manualForce && !bypassCooldown && this._quotaForceRefreshGuard && !this.client?._quotaForceRefreshGuard) {
+      const prep = this._quotaForceRefreshGuard.prepare({ forceRefresh: true }, quotaContextKey(guardScope, this.identity || 'anon'), false);
+      if (prep.downgraded) { manualForce = false; this._lastQuotaCooldownMs = prep.remainingMs || 0; }
+    }
     const USER_STATUS_TTL_MS = 60000;
     const resetDue =
       now - (this.lastResetRefreshAttemptAt || 0) >= USER_STATUS_TTL_MS &&
@@ -351,14 +368,18 @@ export class MetricsStore {
     }
     if (this.quotaPending) return this.quotaPending;
     if (resetDue) this.lastResetRefreshAttemptAt = now;
-    let epoch = this.epoch;
-    this.quotaPending = (async () => {
+    const epoch = this.epoch;
+    const pending = (async () => {
       let userStatus;
       const backoffs = [5000, 15000, 30000, 60000];
       try {
-        userStatus = await this.client.call('GetUserStatus', bypassCooldown ? { forceRefresh: true } : {});
+        userStatus = await this.client.call('GetUserStatus', bypassCooldown ? { forceRefresh: true, bypassCooldown: true } : manualForce ? { forceRefresh: true } : {});
       } catch (err) {
         if (!this.owned() || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
+        if (err?.message === 'Account changed during quota refresh') {
+          this._resetAccount(true);
+          throw err;
+        }
         this.quotaFailureCount = Math.min((this.quotaFailureCount || 0) + 1, 4);
         const cooldownMs = backoffs[this.quotaFailureCount - 1] ?? 60000;
         this.quotaRetryAfter = Date.now() + cooldownMs;
@@ -378,24 +399,12 @@ export class MetricsStore {
       const nextEmail = userStatus?.userStatus?.email || null;
       const identity = quotaAccountHash(nextEmail);
       if (identity !== this.identity || (prevEmail && nextEmail && prevEmail !== nextEmail)) {
-        epoch = ++this.epoch;
-        this.knownModelEnums = null;
-        this.knownModelLabels = null;
-        this.background?.reset();
-        this.delegated.reset();
-        this.transcripts?.reset();
-        this.client.resetTrajectories?.();
-        this.quota = null;
-        this.quotaAt = 0;
-        this.lastResetRefreshAttemptAt = 0;
-        this._resetQuotaState(false);
-        this.sessions.clear();
-        this.summaries = [];
-        this.summariesAt = 0;
-        this.summariesPending = null;
-        this.clearUsagePersistenceErrors();
+        this._resetAccount(false);
       }
       this.identity = identity;
+      if (manualForce && !bypassCooldown && this._quotaForceRefreshGuard && !this.client?._quotaForceRefreshGuard) {
+        this._quotaForceRefreshGuard.recordSuccess(userStatus, quotaContextKey(guardScope, identity || 'anon'));
+      }
       this._identityEmail = nextEmail;
       const enums = extractModelEnums(userStatus);
       if (enums.size > 0) this.knownModelEnums = enums;
@@ -414,7 +423,7 @@ export class MetricsStore {
           const lg = sg?.id ? liveById.get(sg.id) : null;
           if (!lg) return sg;
           liveById.delete(sg.id);
-          return mergeQuotaPair(sg, lg);
+          return mergeQuotaPair(sg, lg, true);
         });
         for (const lg of liveById.values()) fbQuota.push(lg);
       }
@@ -436,19 +445,15 @@ export class MetricsStore {
         this.quotaStaleReason = 'local_gemini_api_key';
         return;
       }
-      const hasUsablePool = (groups) =>
-        Array.isArray(groups) &&
-        groups.some((g) => g?.windows && (g.windows['5h']?.available || g.windows.weekly?.available));
+      const hasUsablePool = (groups) => Array.isArray(groups) && groups.some((g) => g?.windows && (g.windows['5h']?.available || g.windows.weekly?.available));
       this.quotaDegraded = true;
       this.quotaStaleReason = 'empty_quota_groups';
       this.quotaDegradedCount = Math.min((this.quotaDegradedCount || 0) + 1, 4);
       this.quotaDegradedRetryAfter = nowTs + (backoffs[this.quotaDegradedCount - 1] ?? 60000);
-      if (!hasUsablePool(this.quota)) {
-        this.quota = [];
-        this.quotaAt = 0;
-      }
-    })().finally(() => { this.quotaPending = null; });
-    return this.quotaPending;
+      if (!hasUsablePool(this.quota)) { this.quota = []; this.quotaAt = 0; }
+    })().finally(() => { if (this.quotaPending === pending) this.quotaPending = null; });
+    this.quotaPending = pending;
+    return pending;
   }
 
   _isRemoteScope() {
@@ -697,7 +702,7 @@ export class MetricsStore {
     return entry.pending;
   }
 
-  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, quotaBypassCooldown = false, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
+  async snapshot({ conversationId, force = false, freshContext = false, quotaRefresh = false, manualQuotaForceRefresh = false, quotaBypassCooldown = false, selectLatest = true, cdpPort = null, includeConversations = true } = {}) {
     if (cdpPort) this.setCdpPort(cdpPort);
     let connection = 'live', error = null, speed = null, sessionError = null, collection = null;
     try {
@@ -705,23 +710,11 @@ export class MetricsStore {
       const server = await this.client.discover();
       if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
       if (server.pid !== this.serverPid) {
-        this.epoch++;
-        this.background?.reset();
-        this.delegated.reset();
-        this.transcripts?.reset();
-        this.quota = null;
-        this.quotaAt = 0;
-        this._resetQuotaState(true);
-        this.sessions.clear();
-        this.identity = null;
-        this.summaries = [];
-        this.summariesAt = 0;
-        this.summariesPending = null;
+        this._resetAccount(true);
         this.serverPid = server.pid;
-        this.clearUsagePersistenceErrors();
       }
       try {
-        await this.refreshQuota(force || quotaRefresh, { bypassCooldown: quotaBypassCooldown });
+        await this.refreshQuota(force || quotaRefresh, { manualForce: manualQuotaForceRefresh, bypassCooldown: quotaBypassCooldown });
       } catch (e) {
         connection = this.quota ? 'stale' : 'offline';
         error = e.message;
@@ -762,10 +755,13 @@ export class MetricsStore {
       connection = 'degraded';
     }
     const stale = Boolean(this.quotaDegraded || connection !== 'live');
+    const rawCd = this.client?._lastQuotaCooldownMs || this._lastQuotaCooldownMs || 0;
+    const quotaCooldownMs = manualQuotaForceRefresh && rawCd > 0 ? rawCd : 0;
     return {
       connection,
       error,
       stale,
+      ...(quotaCooldownMs > 0 ? { quotaCooldownMs } : {}),
       ...(this.quotaStaleReason && error == null ? { quotaError: this.quotaStaleReason } : {}),
       sessionError,
       collection,

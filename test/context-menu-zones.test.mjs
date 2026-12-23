@@ -776,7 +776,55 @@ test('9. Round 7: bare hitTestAtPoint routing, expanded FILE_SEL, composer Cut/S
   }
 });
 
-test('10. Round 8: Lexical SELECT_ALL+Cut sync delete + cutDone toast, in-place replace/insert paste, and conditional aux-tab close items', async () => {
+test('safe cut keeps text on clipboard failure or a changed selection', async () => {
+  const zones = loadZones();
+  const { doc } = makeDoc();
+  for (const scenario of ['reject', 'missing', 'moved', 'edited', 'success']) {
+    const value = '  code\n  code\n';
+    const editor = makeNode('textarea', { value });
+    editor.selectionStart = 0;
+    editor.selectionEnd = 7;
+    let copied;
+    const clipboard = scenario === 'missing' ? {} : {
+      async writeText(text) {
+        if (scenario === 'reject') throw new Error('blocked');
+        copied = text;
+        if (scenario === 'moved') { editor.selectionStart = 7; editor.selectionEnd = 14; }
+        if (scenario === 'edited') editor.value += 'new';
+      },
+    };
+    const spec = zones.buildMenuSpec(
+      { zone: 'composer', editor, target: editor, hasSelection: true, hasText: true, selectedText: 'code' },
+      { doc, win: { navigator: { clipboard } } }
+    );
+    const result = await spec.quickActions.find((q) => q.id === 'cutSelection').run();
+    assert.equal(editor.value, scenario === 'success' ? value.slice(7) : value + (scenario === 'edited' ? 'new' : ''), scenario);
+    assert.equal(result, scenario === 'success');
+    if (result) assert.equal(copied, '  code\n');
+  }
+});
+
+test('safe cut uses raw text for Chromium collapsed indentation and restores inline styles', async () => {
+  const zones = loadZones(), { doc } = makeDoc();
+  const editor = makeNode('div', { contenteditable: 'true' }, '  abc  abc');
+  editor.style = { whiteSpace: 'normal' };
+  const node = { nodeType: 3 };
+  editor.contains = n => n === node;
+  const range = { startContainer: node, endContainer: node, toString: () => '  abc' };
+  const sel = { anchorNode: node, focusNode: node, anchorOffset: 0, focusOffset: 5,
+    rangeCount: 1, getRangeAt: () => range, toString: () => 'abc' };
+  doc.getSelection = () => sel;
+  let copied, duringDelete;
+  doc.execCommand = () => { duringDelete = editor.style.whiteSpace; return true; };
+  const win = { navigator: { clipboard: { writeText: async text => { copied = text; } } } };
+  const spec = zones.buildMenuSpec({ zone: 'composer', editor, target: editor, hasSelection: true, hasText: true }, { doc, win });
+  assert.equal(await spec.quickActions.find(q => q.id === 'cutSelection').run(), true);
+  assert.equal(copied, '  abc');
+  assert.equal(duringDelete, 'pre-wrap');
+  assert.equal(editor.style.whiteSpace, 'normal');
+});
+
+test('10. Round 8: safe cut Lexical SELECT_ALL + cutDone toast, in-place replace/insert paste, and conditional aux-tab close items', async () => {
   const zones = loadZones();
   const { doc, root } = makeDoc();
   const DRAFT_DOM_PATH = path.join(ROOT, 'vendor', 'composer-drafts', 'composer-drafts-dom.js');
@@ -797,11 +845,11 @@ test('10. Round 8: Lexical SELECT_ALL+Cut sync delete + cutDone toast, in-place 
     }
   }
 
-  // 2) Lexical SELECT_ALL_COMMAND + CONTROLLED_TEXT_INSERTION_COMMAND('') deletes synchronously before async clipboard write & toasts cutDone
+  // 2) Lexical must keep the selection until the clipboard write succeeds.
   const cmdSelectAll = { type: 'SELECT_ALL_COMMAND' };
   const cmdInsert = { type: 'CONTROLLED_TEXT_INSERTION_COMMAND' };
   const cmdLog = [];
-  let lexText = 'alpha beta';
+  let lexText = '  alpha beta\n';
   let selRange = [0, 0];
   const fakeSel = {
     get rangeCount() { return 1; },
@@ -837,7 +885,7 @@ test('10. Round 8: Lexical SELECT_ALL+Cut sync delete + cutDone toast, in-place 
     navigator: {
       clipboard: {
         writeText: async (s) => {
-          assert.equal(lexText, '', 'Lexical selection must already be deleted synchronously before clipboard promise resolves');
+          assert.equal(lexText, '  alpha beta\n');
           clipLog.push(s);
         },
         readText: async () => 'REPLACED',
@@ -851,10 +899,16 @@ test('10. Round 8: Lexical SELECT_ALL+Cut sync delete + cutDone toast, in-place 
     { doc, win: fakeWin, cfg: { language: 'zh-CN' }, onToast: (m) => toastLog.push(m), draftDom }
   );
   compAll.items.find((x) => x.id === 'selectAll').run();
-  assert.deepEqual(selRange, [0, 10]);
+  assert.deepEqual(selRange, [0, 13]);
+  const write = fakeWin.navigator.clipboard.writeText;
+  fakeWin.navigator.clipboard.writeText = async () => { throw new Error('blocked'); };
+  assert.equal(await compAll.quickActions.find((q) => q.id === 'cutSelection').run(), false);
+  assert.equal(lexText, '  alpha beta\n');
+  fakeWin.navigator.clipboard.writeText = write;
+  toastLog.length = 0;
   await compAll.quickActions.find((q) => q.id === 'cutSelection').run();
   assert.equal(lexText, '');
-  assert.deepEqual(clipLog, ['alpha beta']);
+  assert.deepEqual(clipLog, ['  alpha beta\n']);
   assert.equal(toastLog[0], '已剪切', 'Cut must toast cutDone rather than Copied');
 
   // 3) insertOrReplaceEditorPlainText: replace selection & mid-caret insert without \n\n
@@ -1091,4 +1145,120 @@ test('12. Bug B: right-clicking .ag-cf-inline-single / .ag-cf-step-thumb / full-
   assert.equal(openedSpecs[0].mediaId, '00112233445566778899aabbccddeeff');
   assert.equal(openedSpecs[0].fullSrc, '/static/artifacts/c/chart.png');
   assert.equal(openedSpecs[0].src, '/static/artifacts/c/chart.png');
+});
+
+test('Delayed paste cancels after edits, selection changes or detachment, including image reads', async () => {
+  const zones = loadZones();
+  for (const mode of ['moved', 'edited', 'detached', 'image', 'textarea', 'unchanged']) {
+    const { doc } = makeDoc(), ed = makeNode(mode === 'textarea' ? 'textarea' : 'div', {}, 'FIRST SECOND');
+    const range = { startContainer: ed, endContainer: ed, startOffset: 0, endOffset: 5 };
+    doc.getSelection = () => ({ rangeCount: 1, getRangeAt: () => range });
+    if (mode === 'textarea') { ed.value = ed.textContent; ed.selectionStart = 0; ed.selectionEnd = 5; }
+    const pending = Promise.withResolvers();
+    const clipboard = mode === 'image' ? {
+      read: async () => [{ types: ['image/png'], getType: () => pending.promise }],
+    } : { readText: () => pending.promise };
+    let writes = 0;
+    const write = () => { writes++; return true; };
+    const spec = zones.buildMenuSpec({ zone: 'composer', editor: ed, target: ed, savedRange: { ...range } }, {
+      doc, win: { navigator: { clipboard } },
+      draftDom: { insertOrReplaceEditorPlainText: write, attachImageFileToEditor: write },
+    });
+    const paste = spec.quickActions.find(q => q.id === 'pastePlain').run();
+    await Promise.resolve();
+    if (mode === 'edited') ed.textContent = 'FIRST EDITED';
+    if (mode === 'detached') ed.isConnected = false;
+    if (mode === 'moved' || mode === 'image') range.startOffset = 2;
+    if (mode === 'textarea') ed.selectionEnd = 7;
+    pending.resolve(mode === 'image' ? new Blob(['image']) : 'PASTE');
+    assert.equal(await paste, mode === 'unchanged', mode);
+    assert.equal(writes, mode === 'unchanged' ? 1 : 0, mode);
+  }
+});
+
+test('13. #463 regression: composer paste/clear work independently without Ch25 draftDom (Lexical text, image clipboard, empty toast)', async () => {
+  const zones = loadZones();
+  const { doc } = makeDoc();
+
+  // 1) Lexical command insertion & clear without draftDom
+  const cmdKeyIns = { type: 'CONTROLLED_TEXT_INSERTION_COMMAND' };
+  const cmdKeySelAll = { type: 'SELECT_ALL_COMMAND' };
+  const dispatched = [];
+  const lexEd = makeNode('div', { contenteditable: 'true', 'data-lexical-editor': 'true' }, '');
+  lexEd.__lexicalEditor = {
+    _commands: new Map([[cmdKeyIns, []], [cmdKeySelAll, []]]),
+    dispatchCommand(cmd, payload) {
+      dispatched.push([cmd.type, payload]);
+      if (cmd === cmdKeyIns) lexEd.textContent = payload === '' ? '' : (lexEd.textContent || '') + payload;
+      return true;
+    },
+  };
+
+  let clipText = 'hello-no-ch25';
+  const toasts = [];
+  const win1 = {
+    navigator: { clipboard: { readText: async () => clipText } },
+  };
+  const spec1 = zones.buildMenuSpec(
+    { zone: 'composer', kind: 'composer', editor: lexEd, hasSelection: false, hasText: true, target: lexEd },
+    { doc, win: win1, onToast: (msg, tone) => toasts.push([msg, tone]) }
+  );
+  const pasteBtn1 = spec1.quickActions.find((q) => q.id === 'pastePlain');
+  assert.equal(await pasteBtn1.run(), true);
+  assert.equal(lexEd.textContent, 'hello-no-ch25');
+  assert.deepEqual(dispatched, [['CONTROLLED_TEXT_INSERTION_COMMAND', 'hello-no-ch25']]);
+
+  const clearBtn1 = spec1.items.find((it) => it.id === 'clearComposer');
+  assert.equal(clearBtn1.run(), true);
+  assert.equal(lexEd.textContent, '');
+  assert.deepEqual(dispatched.slice(1), [['SELECT_ALL_COMMAND', null], ['CONTROLLED_TEXT_INSERTION_COMMAND', '']]);
+
+  // 2) ClipboardEvent paste fallback when __lexicalEditor is absent + DataTransfer/ClipboardEvent present
+  const pasteEvents = [];
+  class FakeDT { constructor() { this.data = {}; this.items = { files: [], add(f) { this.files.push(f); } }; } setData(t, v) { this.data[t] = v; } }
+  class FakeCE { constructor(type, init = {}) { this.type = type; this.bubbles = Boolean(init.bubbles); this.cancelable = Boolean(init.cancelable); this.clipboardData = init.clipboardData || null; this.defaultPrevented = false; } preventDefault() { this.defaultPrevented = true; } }
+  class FakeFile { constructor(parts, name, opts = {}) { this.parts = parts; this.name = name; this.type = opts.type || ''; } }
+  const fallbackEd = makeNode('div', { contenteditable: 'true', 'data-lexical-editor': 'true' }, '');
+  fallbackEd.dispatchEvent = (ev) => {
+    pasteEvents.push(ev);
+    if (ev.clipboardData?.data?.['text/plain']) ev.preventDefault();
+  };
+  assert.equal(zones.pastePlainIntoComposer(fallbackEd, 'via-ce', { doc, win: { DataTransfer: FakeDT, ClipboardEvent: FakeCE } }), true);
+  assert.equal(pasteEvents.length, 1);
+  assert.equal(pasteEvents[0].clipboardData.data['text/plain'], 'via-ce');
+
+  // 3) navigator.clipboard.read() image paste without draftDom dispatches File via ClipboardEvent('paste')
+  const imgEvents = [];
+  fallbackEd.dispatchEvent = (ev) => { imgEvents.push(ev); ev.preventDefault(); };
+  const winImg = {
+    DataTransfer: FakeDT,
+    ClipboardEvent: FakeCE,
+    File: FakeFile,
+    navigator: {
+      clipboard: {
+        async read() {
+          return [{ types: ['image/png'], async getType() { return { size: 4 }; } }];
+        },
+        async readText() { return ''; },
+      },
+    },
+  };
+  const specImg = zones.buildMenuSpec(
+    { zone: 'composer', kind: 'composer', editor: fallbackEd, hasSelection: false, hasText: false, target: fallbackEd },
+    { doc, win: winImg, onToast: (msg, tone) => toasts.push([msg, tone]) }
+  );
+  assert.equal(await specImg.quickActions.find((q) => q.id === 'pastePlain').run(), true);
+  assert.equal(imgEvents.length, 1);
+  assert.equal(imgEvents[0].clipboardData.items.files[0]?.name, 'paste.png');
+  assert.equal(imgEvents[0].clipboardData.items.files[0]?.type, 'image/png');
+
+  // 4) Empty clipboard emits warn toast instead of failing silently
+  clipText = '';
+  const specEmpty = zones.buildMenuSpec(
+    { zone: 'composer', kind: 'composer', editor: lexEd, hasSelection: false, hasText: false, target: lexEd },
+    { doc, win: win1, onToast: (msg, tone) => toasts.push([msg, tone]) }
+  );
+  assert.equal(await specEmpty.quickActions.find((q) => q.id === 'pastePlain').run(), false);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0][1], 'warn');
 });

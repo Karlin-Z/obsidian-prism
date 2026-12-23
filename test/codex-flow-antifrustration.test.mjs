@@ -371,52 +371,44 @@ test('S3 #267: scroll-up lock blocks host hijack, shows 6px dot on scroll-bottom
   assert.equal(doc.querySelector('.ag-af-new-out-dot'), null);
 });
 
-test('S3 #269: queued message recall-edit calls native delete + 4-arg writeEditorPlainText; permission card folds details without touching approve/reject buttons', () => {
+test('S3 #269: queued card injects 0 recall buttons (native Edit covers recall); permission card folds details while skipping editable aria-hidden overlays and approve/reject buttons', () => {
   const { win, doc } = createMiniDom();
-  const mainEd = doc.createElement('div');
-  mainEd.setAttribute('contenteditable', 'true');
-  mainEd.setAttribute('data-lexical-editor', 'true');
-  const chatInput = doc.createElement('div');
-  chatInput.setAttribute('data-testid', 'chat-input');
-  chatInput.appendChild(mainEd);
-  doc.body.appendChild(chatInput);
 
-  const writeCalls = [];
-  const focusCalls = [];
-  win.__agPrismComposerDraftsDom = {
-    findComposer: () => ({ editor: mainEd }),
-    readEditorPlainText: (ed) => ed.textContent || '',
-    writeEditorPlainText: (w, d, ed, txt) => {
-      writeCalls.push({ w, d, ed, txt });
-      ed.textContent = txt;
-      return true;
-    },
-  };
-  win.__agPrismStrictInputFocus = {
-    allowReturnFocus: (d, ed, ms) => focusCalls.push({ d, ed, ms }),
-  };
-
-  // Queued message card
+  // Queued message card (both header and [data-queued-msg-id] rows must stay untouched)
   const qCard = doc.createElement('div');
   qCard.setAttribute('data-testid', 'queued-messages-card');
+  const qHdr = doc.createElement('div');
+  const qToggle = doc.createElement('button');
+  qToggle.setAttribute('data-testid', 'queued-messages-expand-button');
+  qHdr.appendChild(qToggle);
   const qRow = doc.createElement('div');
-  qRow.setAttribute('data-testid', 'queued-message-item');
+  qRow.setAttribute('data-queued-msg-id', 'q-1');
   const qText = doc.createElement('span');
   qText.textContent = 'Please refactor the parser after tests pass';
+  const editBtn = doc.createElement('button');
+  editBtn.setAttribute('data-queued-action', 'edit');
   const delBtn = doc.createElement('button');
-  delBtn.setAttribute('data-testid', 'delete-queued-message');
-  let delClicks = 0;
-  delBtn.addEventListener('click', () => { delClicks += 1; });
+  delBtn.setAttribute('data-queued-action', 'delete');
   qRow.appendChild(qText);
+  qRow.appendChild(editBtn);
   qRow.appendChild(delBtn);
+  qCard.appendChild(qHdr);
   qCard.appendChild(qRow);
   doc.body.appendChild(qCard);
 
-  // Permission card with long path (>72 chars), 5-item dir list (>3), AND Approve/Reject buttons
+  // Permission card with normal long code (>72 chars), 5-item dir list (>3), editable aria-hidden <pre> + textarea overlay, AND Approve/Reject buttons
   const permCard = doc.createElement('div');
   permCard.setAttribute('data-testid', 'inline-permission-card');
   const longCode = doc.createElement('code');
   longCode.textContent = 'C:\\workspace_program\\antigravity\\obsidian-prism-feats\\v110-codex-ux\\vendor\\codex-flow\\codex-flow-antifrustration.js --verify-strict';
+  const editorGrid = doc.createElement('div');
+  const overlayPre = doc.createElement('pre');
+  overlayPre.setAttribute('aria-hidden', 'true');
+  overlayPre.textContent = 'C:\\workspace_program\\antigravity\\obsidian-prism-feats\\v110-codex-ux\\vendor\\codex-flow\\editable-command-longer-than-72-chars.ps1';
+  const targetEd = doc.createElement('textarea');
+  targetEd.setAttribute('data-testid', 'permission-target-editor');
+  editorGrid.appendChild(overlayPre);
+  editorGrid.appendChild(targetEd);
   const dirList = doc.createElement('ul');
   for (let i = 1; i <= 5; i++) {
     const li = doc.createElement('li');
@@ -433,26 +425,20 @@ test('S3 #269: queued message recall-edit calls native delete + 4-arg writeEdito
   actionsWrap.appendChild(approveBtn);
   actionsWrap.appendChild(rejectBtn);
   permCard.appendChild(longCode);
+  permCard.appendChild(editorGrid);
   permCard.appendChild(dirList);
   permCard.appendChild(actionsWrap);
   doc.body.appendChild(permCard);
 
   const ctl = antiMod.createAntiFrustrationController({ win, doc, getLang: () => 'zh-CN' });
 
-  // 1) Recall button clicks native delete & writes via exact 4-arg (win, doc, ed, text)
-  const recallBtn = qRow.querySelector('.ag-af-recall-btn');
-  assert.ok(recallBtn);
-  recallBtn.click();
-  assert.equal(delClicks, 1, 'recall must click native delete button');
-  assert.equal(focusCalls.length, 1, 'recall must arm strict-input-focus allowReturnFocus');
-  assert.equal(writeCalls.length, 1);
-  assert.equal(writeCalls[0].w, win);
-  assert.equal(writeCalls[0].d, doc);
-  assert.equal(writeCalls[0].ed, mainEd);
-  assert.equal(writeCalls[0].txt, 'Please refactor the parser after tests pass');
+  // 1) Native queued edit/delete covers recall; Prism never injects .ag-af-recall-btn
+  assert.equal(qCard.querySelector('.ag-af-recall-btn'), null, 'must never inject duplicate .ag-af-recall-btn');
 
-  // 2) Permission card long path & >3 list folded; Approve/Reject buttons NEVER hidden or disabled
+  // 2) Normal long path & >3 list folded; editable aria-hidden overlay <pre> & Approve/Reject NEVER folded/hidden
   assert.equal(longCode.classList.contains('ag-af-perm-folded'), true);
+  assert.equal(overlayPre.classList.contains('ag-af-perm-folded'), false, 'aria-hidden editable overlay <pre> must never be folded');
+  assert.equal(editorGrid.querySelector('.ag-af-perm-toggle'), null, 'must not insert fold toggle beside permission-target-editor');
   assert.equal(dirList.children[2].classList.contains('ag-af-perm-item-hidden'), false);
   assert.equal(dirList.children[3].classList.contains('ag-af-perm-item-hidden'), true);
   assert.equal(dirList.children[4].classList.contains('ag-af-perm-item-hidden'), true);
@@ -473,43 +459,47 @@ test('S3 #269: queued message recall-edit calls native delete + 4-arg writeEdito
   assert.equal(qCard.querySelector('.ag-af-recall-btn'), null);
 });
 
-test('S3 #266: retires legacy ugly side-bar while preserving amber pending-approval badge mount & clear', () => {
+test('S3 #266 & #267 unread-badge yield: retires legacy side-bar & dead subagent badge while yielding .ag-af-new-out-dot to native unread badge', () => {
   const { win, doc } = createMiniDom();
   const strip = doc.createElement('div');
   strip.setAttribute('data-side-panel-strip', '1');
   const tab1 = doc.createElement('button');
   tab1.setAttribute('data-subagent-id', 'sub-1');
   tab1.textContent = 'Explore';
-  const tab2 = doc.createElement('button');
-  tab2.setAttribute('data-subagent-id', 'sub-2');
-  tab2.textContent = 'Review';
   strip.appendChild(tab1);
-  strip.appendChild(tab2);
   doc.body.appendChild(strip);
 
   const subPane = doc.createElement('div');
   subPane.setAttribute('data-testid', 'subagent-tab-conversation');
   subPane.setAttribute('data-subagent-id', 'sub-1');
-  const resp = doc.createElement('div');
-  resp.setAttribute('data-testid', 'planner-response-text');
-  resp.textContent = 'Root cause found in parser.js line 42.';
   const subPerm = doc.createElement('div');
   subPerm.setAttribute('data-testid', 'inline-permission-card');
-  subPane.appendChild(resp);
   subPane.appendChild(subPerm);
   doc.body.appendChild(subPane);
 
+  const scrollBtn = doc.createElement('button');
+  scrollBtn.setAttribute('data-testid', 'scroll-to-bottom-button');
+  const nativeUnread = doc.createElement('span');
+  nativeUnread.setAttribute('data-testid', 'scroll-to-bottom-unread-badge');
+  nativeUnread.textContent = '2';
+  scrollBtn.appendChild(nativeUnread);
+  doc.body.appendChild(scrollBtn);
+
   const ctl = antiMod.createAntiFrustrationController({ win, doc, getLang: () => 'zh-CN' });
 
-  // 1) Legacy ugly .ag-af-side-bar is retired (must NEVER mount)
+  // 1) Legacy .ag-af-side-bar & dead 2.41.1-superseded .ag-af-subagent-badge never mount
   assert.equal(subPane.querySelector('.ag-af-side-bar'), null);
+  assert.equal(tab1.querySelector('.ag-af-subagent-badge'), null);
 
-  // 2) Pending-approval amber badge on matching tab1 (not tab2), clears once permission card is resolved
-  assert.ok(tab1.querySelector('.ag-af-subagent-badge'), 'sub-1 tab must show amber approval badge');
-  assert.equal(tab2.querySelector('.ag-af-subagent-badge'), null, 'sub-2 tab must not show badge');
-  subPerm.remove();
-  ctl.sync();
-  assert.equal(tab1.querySelector('.ag-af-subagent-badge'), null, 'amber badge must clear when approval completes');
+  // 2) .ag-af-new-out-dot yields cleanly when native scroll-to-bottom-unread-badge is visible
+  const vp = doc.createElement('div');
+  vp.setAttribute('data-testid', 'conversation-view');
+  vp.scrollHeight = 2000;
+  vp.clientHeight = 500;
+  vp.scrollTop = 200;
+  doc.body.appendChild(vp);
+  ctl.sync({ locked: true, hasNewOutput: true, vp });
+  assert.equal(scrollBtn.querySelector('.ag-af-new-out-dot'), null, 'dot must yield when native unread badge is visible');
 
   ctl.destroy();
   assert.equal(subPane.querySelector('.ag-af-side-bar'), null);
@@ -918,4 +908,103 @@ test('Issue #419: AGY 2.40.0 dual .agy-scroll-bottom mounts dot strictly on bott
     ctl.destroy();
   }
   assert.equal(getWinListenerCount(), 0, 'destroy() must remove click capture listener without leaking');
+});
+
+test('S3 #267 overlay scrollbar: held drag on host overlay-scrollbar outside the viewport scrolls down while locked (even > 1500ms), stream guard returns on release, listeners removed', () => {
+  const { win, doc, getWinListenerCount } = createMiniDom('/conversations/conv-bar');
+  let now = 1000;
+  const conv = doc.createElement('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.setAttribute('data-cascade-id', 'conv-bar');
+  const vp = doc.createElement('div');
+  vp.setAttribute('data-testid', 'autoscroll-viewport');
+  vp.scrollHeight = 4000;
+  vp.clientHeight = 600;
+  vp.scrollTop = 3400;
+  vp.getBoundingClientRect = () => ({ left: 0, right: 900, top: 0, bottom: 800 });
+  const msg = doc.createElement('p');
+  vp.appendChild(msg);
+  conv.appendChild(vp);
+  // Host mounts the overlay scrollbar OUTSIDE the viewport; its track runs below the viewport over the composer,
+  // so a small thumb in a long conversation can sit entirely below the viewport bottom
+  const bar = doc.createElement('div');
+  bar.setAttribute('data-testid', 'overlay-scrollbar');
+  bar.getBoundingClientRect = () => ({ left: 892, right: 900, top: 2, bottom: 900 });
+  const thumb = doc.createElement('div');
+  thumb.className = 'fixed';
+  thumb.setAttribute('data-testid', 'overlay-scrollbar-thumb');
+  thumb.getBoundingClientRect = () => ({ left: 892, right: 900, top: 850, bottom: 880 });
+  bar.appendChild(thumb);
+  // A side-panel overlay scrollbar far right of the main viewport must not unlock the main pane
+  const sideBar = doc.createElement('div');
+  sideBar.setAttribute('data-testid', 'overlay-scrollbar');
+  sideBar.getBoundingClientRect = () => ({ left: 1500, right: 1508, top: 0, bottom: 800 });
+  // A composer overlay scrollbar entirely below the viewport must not count either
+  const composerBar = doc.createElement('div');
+  composerBar.setAttribute('data-testid', 'overlay-scrollbar');
+  composerBar.getBoundingClientRect = () => ({ left: 892, right: 900, top: 820, bottom: 900 });
+  doc.body.appendChild(composerBar);
+  doc.body.appendChild(conv);
+  doc.body.appendChild(bar);
+  doc.body.appendChild(sideBar);
+
+  const ctl = antiMod.createAntiFrustrationController({ win, doc, getLang: () => 'zh-CN', now: () => now });
+  const scrollTo = (top) => { vp.scrollTop = top; vp.dispatchEvent({ type: 'scroll' }); return vp.scrollTop; };
+  try {
+    vp.dispatchEvent({ type: 'wheel', deltaY: -120 });
+    scrollTo(1000);
+    assert.equal(ctl.getDebugState().locked, true);
+    now = 3000;
+    assert.equal(scrollTo(1500), 1000, 'non-user scroll down while locked must still snap back');
+
+    // 1) Press the overlay thumb (outside viewport) -> dragging down follows the thumb, no snap-back
+    now = 4000;
+    win.dispatchEvent({ type: 'pointerdown', button: 0, target: thumb });
+    assert.equal(ctl.getDebugState().ptrHeld, true, 'thumb below the viewport bottom must resolve to the track rect');
+    assert.equal(scrollTo(1400), 1400, 'overlay scrollbar drag down must not snap back');
+    win.dispatchEvent({ type: 'pointerup', isPrimary: false, target: thumb });
+    assert.equal(ctl.getDebugState().ptrHeld, true, 'secondary touch cannot end primary hold');
+    // 2) Long hold > 1500ms with no new pointer events stays user-driven
+    now = 7000;
+    assert.equal(scrollTo(2000), 2000, 'held drag beyond 1500ms must still be allowed');
+    assert.equal(scrollTo(1800), 1800, 'dragging back up stays allowed');
+    assert.equal(ctl.getDebugState().locked, true);
+
+    // 3) Release: the trailing frame (< 400ms) still counts, later non-user scroll snaps back again
+    now = 7200;
+    win.dispatchEvent({ type: 'pointerup', button: 0, target: thumb });
+    assert.equal(ctl.getDebugState().ptrHeld, false);
+    now = 7300;
+    assert.equal(scrollTo(1900), 1900, 'trailing scroll frame right after release is still user-driven');
+    now = 9000;
+    assert.equal(scrollTo(2600), 1900, 'after pointerup a non-user scroll down must snap back (stream guard preserved)');
+    assert.equal(ctl.getDebugState().hasNewOutput, true);
+
+    // 4) Non-primary button, far side-panel scrollbar and unrelated targets are ignored
+    win.dispatchEvent({ type: 'pointerdown', button: 2, target: thumb });
+    assert.equal(ctl.getDebugState().ptrHeld, false);
+    win.dispatchEvent({ type: 'pointerdown', button: 0, target: sideBar });
+    assert.equal(ctl.getDebugState().ptrHeld, false, 'side-panel overlay scrollbar must not unlock the main pane');
+    win.dispatchEvent({ type: 'pointerdown', button: 0, target: composerBar });
+    assert.equal(ctl.getDebugState().ptrHeld, false, 'overlay scrollbar below the viewport must not unlock the main pane');
+    win.dispatchEvent({ type: 'pointerdown', button: 0, target: doc.body });
+    assert.equal(ctl.getDebugState().ptrHeld, false);
+
+    // 5) In-viewport hold is held until pointercancel; window blur also ends a hold
+    win.dispatchEvent({ type: 'pointerdown', button: 0, target: msg });
+    assert.equal(ctl.getDebugState().ptrHeld, true);
+    win.dispatchEvent({ type: 'pointercancel', target: msg });
+    assert.equal(ctl.getDebugState().ptrHeld, false);
+    win.dispatchEvent({ type: 'pointerdown', button: 0, target: thumb });
+    win.dispatchEvent({ type: 'blur', target: win });
+    assert.equal(ctl.getDebugState().ptrHeld, false);
+    win.dispatchEvent({ type: 'pointerdown', button: 0, target: thumb });
+    ctl.sync({ vp, cid: 'other-chat', top: 1000, sh: 4000, dist: 2400 });
+    assert.equal(ctl.getDebugState().ptrHeld, false, 'hold must not follow a conversation switch');
+  } finally {
+    ctl.destroy();
+  }
+  assert.equal(getWinListenerCount(), 0, 'destroy() must remove click + pointer capture and blur listeners');
+  win.dispatchEvent({ type: 'pointerdown', button: 0, target: thumb });
+  assert.equal(ctl.getDebugState().ptrHeld, false);
 });
