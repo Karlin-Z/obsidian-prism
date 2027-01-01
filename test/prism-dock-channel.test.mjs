@@ -1384,8 +1384,8 @@ test('10. Ch20 v3 11-locale dictionary parity, normalizeDockLocale/nLang vi & pt
   const { normalizeDockLocale, createPrismDockChannelBuilders } = require(BUILDER_FILE);
   const { resolveChannelLocaleSig } = require(path.join(ROOT, 'src', 'channels', 'channel-spec.cjs'));
 
-  const CANONICAL_11 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
-  const NON_CJK_11 = new Set(['en', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR']);
+  const CANONICAL_11 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru'];
+  const NON_CJK_11 = new Set(['en', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru']);
 
   const cjkV3Path = path.join(VENDOR_DOCK_DIR, 'dock-i18n-v3-cjk.js');
   const latinV3Path = path.join(VENDOR_DOCK_DIR, 'dock-i18n-v3-latin.js');
@@ -1400,7 +1400,8 @@ test('10. Ch20 v3 11-locale dictionary parity, normalizeDockLocale/nLang vi & pt
   vm.runInContext(latinV3Src, v3Ctx, { filename: latinV3Path });
   const v3Packs = v3Box.__agPrismDockI18n?.packs || {};
   const v3Keys = Object.keys(v3Packs.en || {}).sort();
-  assert.equal(v3Keys.length, 69, 'v3 packs must expose 69 keys');
+  assert.equal(v3Keys.length, 83, 'v3 packs must expose 83 keys');
+  assert.ok(v3Keys.includes('sysHostLocNativeYield'), 'v3 packs must include sysHostLocNativeYield');
   for (const borealisKey of ['appThemeBorealis', 'appBorealisHomePreset', 'ao.borealisTerracotta', 'ao.borealisPorcelain', 'ao.borealisLilacMint', 'ao.borealisDeepNight', 'tabThemes', 'themesExtHint', 'wpUnsupportedTitle', 'wpUnsupportedDesc', 'wpUnsupportedCta', 'masUnsupportedTitle', 'masUnsupportedDesc', 'modThemeUnsupported']) {
     assert.ok(v3Keys.includes(borealisKey), `v3 packs missing Borealis key: ${borealisKey}`);
   }
@@ -1498,6 +1499,7 @@ test('11. Wave 3B-1: auto locale keeps [en, zh-CN, sys] and Ch20 hot-reload pres
     { noDiskCache: true, detectSystemUiLocale: () => 'en' }
   );
   const zhExpr = cdp.buildPrismDockExpression({ ...cdp.DEFAULT_CONFIG, language: 'zh-CN' }, { noDiskCache: true });
+  const jaExpr = cdp.buildPrismDockExpression({ ...cdp.DEFAULT_CONFIG, language: 'ja' }, { noDiskCache: true });
   assert.ok(autoExprEn.length <= 294912, `auto Ch20 bundle (${autoExprEn.length}) must stay within 294,912 B budget`);
 
   const { doc } = createSettingsMiniDom();
@@ -1535,8 +1537,13 @@ test('11. Wave 3B-1: auto locale keeps [en, zh-CN, sys] and Ch20 hot-reload pres
     destroy: () => { destroyedOld = true; origDestroy(); },
   };
 
-  // Re-evaluate with zh-CN expression -> codeHash changes, remounts, and restores open/tab/subtab/scrollTop
-  const res2 = vm.runInContext(zhExpr, ctx);
+  // Canonical ['en', loc] ordering makes auto:en and zh-CN share the exact same bundle hash (zero redundant remount).
+  const resReuse = vm.runInContext(zhExpr, ctx);
+  assert.equal(resReuse?.reused, true, 'auto:en -> zh-CN must reuse the byte-identical [en, zh-CN] bundle');
+  assert.equal(destroyedOld, false, 'Identical [en, zh-CN] hash must not tear down dock');
+
+  // Re-evaluate with ja expression -> codeHash changes, remounts, and restores open/tab/subtab/scrollTop
+  const res2 = vm.runInContext(jaExpr, ctx);
   assert.equal(res2?.status, 'mounted');
   assert.equal(destroyedOld, true, 'Old dock instance must be destroyed before remount');
   assert.equal(sandbox.__agPrismDockReopenState, undefined, '__agPrismDockReopenState must be cleared after reopen restore');

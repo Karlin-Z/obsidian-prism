@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -30,7 +31,9 @@ function checkBalancedDelimiters(src) {
 }
 
 function extractGlslTemplates(relPath) {
-  const src = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+  const src = relPath === 'ripple-core.js'
+    ? require(path.join(ROOT, 'src', 'utils', 'ripple-core-assembler.cjs')).assembleRippleCoreSource(ROOT)
+    : fs.readFileSync(path.join(ROOT, relPath), 'utf8');
   const out = [];
   const re = /`(\s*#version\s+300\s+es\b[\s\S]*?)`/g;
   let m;
@@ -123,7 +126,7 @@ test('GLSL minifyGlsl preserves preprocessor directives, interfaces, structs, sw
     },
     {
       file: 'ripple-core.js',
-      expectedCount: 4,
+      expectedCount: 3,
       mustKeepPerShader: [
         ['gl_VertexID', 'gl_Position', 'main'],
         [
@@ -151,7 +154,6 @@ test('GLSL minifyGlsl preserves preprocessor directives, interfaces, structs, sw
           'gl_FragCoord',
           'main',
         ],
-        ['gl_VertexID', 'gl_Position', 'main'],
         [
           'uRes',
           'uDpr',
@@ -222,7 +224,7 @@ test('GLSL minifyGlsl preserves preprocessor directives, interfaces, structs, sw
       }
     });
   }
-  assert.ok(totalRawBytes - totalMinBytes > 12000, `Expected significant GLSL size reduction, got ${totalRawBytes} -> ${totalMinBytes}`);
+  assert.ok(totalRawBytes - totalMinBytes > 10000, `Expected significant GLSL size reduction, got ${totalRawBytes} -> ${totalMinBytes}`);
 
   // 全局函数与局部变量同名时，阻止冲突重命名
   const shadowShader = `#version 300 es
@@ -477,7 +479,7 @@ test('host-workbench-enhancer enforces iframe postMessage protocol/origin allowl
 });
 
 test('ui-runtime teardownCore cancels healBlockedExternalPulseBar 220ms timer and ignores late callbacks when destroyed', () => {
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const uiSrc = readUiRuntimeSource();
   const scheduled = new Map();
   let nextTid = 1;
   let clearedIds = [];

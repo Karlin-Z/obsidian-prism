@@ -30,6 +30,7 @@
     [/^tr\b|^turkish$|^türkçe$|^turkce$/, 'tr'],
     [/^vi\b|^vietnamese$|^tiếng việt$|^tieng viet$/, 'vi'],
     [/^pt(?:-br)?\b|^portuguese$|^portugu(?:e|ê)s$/, 'pt-BR'],
+    [/^ru\b|^russian$|^русский$/, 'ru'],
     [/^en\b|^english$/, 'en'],
   ];
 
@@ -85,10 +86,6 @@
         rest = rest.replace(/\//g, '\\');
       }
       pathStr = rest;
-    } else {
-      try {
-        if (/%[0-9A-Fa-f]{2}/.test(pathStr)) pathStr = decodeURIComponent(pathStr);
-      } catch (_) {}
     }
     const post = splitPathAndLineRange(pathStr);
     return {

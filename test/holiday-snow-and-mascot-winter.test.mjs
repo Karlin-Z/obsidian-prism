@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -574,14 +575,145 @@ test('W1/W3: tightened isSnowRafCallback and overlay unmount / pane-isolation sa
 });
 
 test('W1/W3: ui-runtime wires composer="off" & motion="off" SnowEnhancer, domBus busy signal, IME compositionend & interaction marks', () => {
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const uiSrc = readUiRuntimeSource();
   const scSrc = fs.readFileSync(path.join(ROOT, 'smooth-caret.js'), 'utf8');
-  assert.ok(uiSrc.includes('if (destroyed) return cur && (dstr(cur), delete W.__agPrismSnowEnhancer);'));
-  assert.ok(uiSrc.includes('getDomBus: () => getDomBus()'));
-  assert.ok(uiSrc.includes("if ((type === 'input' || type === 'compositionend') && cl(tg, S_IB)) queueMascotUserType(ev, tg);"));
-  assert.ok(uiSrc.includes('createTypingShedBridge'));
   assert.ok(scSrc.includes('triggerTypingShed'));
-  assert.ok(uiSrc.includes('markInteraction'));
+
+  const { doc } = createMiniDom();
+  const ib = doc.createElement('div');
+  ib.setAttribute('data-testid', 'agent-input-box');
+  const ed = doc.createElement('div');
+  ed.setAttribute('contenteditable', 'true');
+  ib.appendChild(ed);
+  doc.body.appendChild(ib);
+  // Provide minimal matches/closest for ui-runtime input-box event delegation
+  const attachClosest = (node) => {
+    node.matches = (sel) => String(sel || '').split(',').some((part) => {
+      const s = part.trim();
+      if (!s) return false;
+      const m = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(s);
+      if (m) return m[2] !== undefined ? node.getAttribute(m[1]) === m[2] : node.hasAttribute(m[1]);
+      if (s.startsWith('.')) return String(node.className || '').split(/\s+/).includes(s.slice(1));
+      if (s.startsWith('#')) return node.id === s.slice(1);
+      return node.tagName === s.toUpperCase();
+    });
+    node.closest = (sel) => {
+      let cur = node;
+      while (cur && cur.nodeType === 1) {
+        if (cur.matches?.(sel)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+  };
+  attachClosest(doc.documentElement);
+  attachClosest(doc.body);
+  attachClosest(ib);
+  attachClosest(ed);
+
+  const docListeners = new Map();
+  const origDocAdd = typeof doc.addEventListener === 'function' ? doc.addEventListener.bind(doc) : null;
+  const origDocRm = typeof doc.removeEventListener === 'function' ? doc.removeEventListener.bind(doc) : null;
+  doc.addEventListener = (type, fn, opts) => {
+    if (!docListeners.has(type)) docListeners.set(type, new Set());
+    docListeners.get(type).add(fn);
+    return origDocAdd?.(type, fn, opts);
+  };
+  doc.removeEventListener = (type, fn, opts) => {
+    docListeners.get(type)?.delete(fn);
+    return origDocRm?.(type, fn, opts);
+  };
+  const emitDoc = (type, ev) => {
+    for (const fn of [...(docListeners.get(type) || [])]) fn({ type, preventDefault() {}, stopPropagation() {}, ...ev });
+  };
+
+  const mockBus = {
+    subscribe: () => () => {},
+    scheduleTask: () => {},
+    cancelGroup() {},
+    cancelTask() {},
+    measure: (_k, fn) => fn?.(),
+    mutate: (_k, fn) => fn?.(),
+    isBusy: () => false,
+    isStreaming: () => false,
+  };
+  let mountedOpts = null;
+  let snowDestroyed = 0;
+  let interactionMarks = 0;
+  const shedQueued = [];
+  let shedBridgeOpts = null;
+
+  const win = {
+    document: doc,
+    location: { href: 'vscode-file://host/workbench.html' },
+    performance: { now: () => 1000 },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    addEventListener() {},
+    removeEventListener() {},
+    __agDomBus: mockBus,
+    __agPrismDomBus: mockBus,
+    __agPrismSnowEnhancerFactory: {
+      mountHolidaySnowEnhancer: (opts) => {
+        mountedOpts = opts;
+        return {
+          getStatus: () => ({ status: snowDestroyed ? 'destroyed' : 'active' }),
+          syncState() {},
+          markInteraction: () => { interactionMarks++; },
+          invalidateRects() {},
+          destroy: () => { snowDestroyed++; },
+        };
+      },
+    },
+    __agPrismSmoothCaret: {
+      createTypingShedBridge: (opts) => {
+        shedBridgeOpts = opts;
+        return { queue: (ev, tgt) => shedQueued.push({ type: ev?.type, tgt }), dispose() {} };
+      },
+      createSmoothCaretController: () => ({
+        measureSnapshot: () => [],
+        applyMutations() {},
+        sync() {},
+        queue() {},
+        invalidateLayout() {},
+        teardown() {},
+      }),
+    },
+  };
+  win.window = win;
+  win.globalThis = win;
+
+  const sb = {
+    window: win, globalThis: win, document: doc,
+    performance: win.performance, matchMedia: win.matchMedia, getComputedStyle: win.getComputedStyle,
+    requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+    setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+    setInterval: win.setInterval, clearInterval: win.clearInterval, console,
+  };
+  vm.runInNewContext(uiSrc, sb, { filename: 'ui-runtime.js' });
+  win.__agCsUiMain({ theme: 'dark', composerRestyle: false, motionLevel: 'off', smoothCaret: true });
+
+  assert.ok(mountedOpts, 'SnowEnhancer must mount even with composerRestyle=false & motionLevel=off');
+  assert.equal(mountedOpts.getDomBus?.(), mockBus, 'SnowEnhancer must receive live getDomBus() reference');
+  assert.ok(shedBridgeOpts && typeof shedBridgeOpts.getSnowEnhancer === 'function', 'TypingShedBridge must wire getSnowEnhancer');
+  assert.equal(shedBridgeOpts.getSnowEnhancer(), win.__agPrismSnowEnhancer);
+
+  doc.activeElement = ed;
+  emitDoc('input', { target: ed });
+  emitDoc('compositionend', { target: ed });
+  emitDoc('pointerdown', { target: ed });
+  assert.deepEqual(shedQueued.map((q) => q.type), ['input', 'compositionend'], 'Both input & compositionend inside input-box must trigger typing shed bridge');
+  assert.ok(interactionMarks >= 1, 'Interaction inside input-box must invoke SnowEnhancer.markInteraction()');
+
+  win.__agPrism.destroy();
+  assert.equal(snowDestroyed, 1, 'destroy() must tear down SnowEnhancer');
+  assert.equal('__agPrismSnowEnhancer' in win, false, 'destroy() must delete window.__agPrismSnowEnhancer');
 });
 
 test('W2: Clawd winter pixel decor aligns to PX=3 grid, preserves winter=false baseline, adapts poses, clears 0-residue on winter=false, and adds 0 config keys', () => {
@@ -793,4 +925,473 @@ test('Issue #348: composer="on" holiday snow ridge uses flush integer 4px GPU al
   assert.ok(flat.includes('[data-ag-cs-corners="balanced"]') && flat.includes('--ag-cs-r-lg:10px'));
   assert.ok(flat.includes('[data-ag-cs-corners="soft"]') && flat.includes('--ag-cs-r-lg:14px'));
   assert.ok(flat.includes('html[data-ag-cs-style][data-ag-cs-theme="light"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:1!important;filter:contrast(1.12) saturate(1.1)}'));
+});
+
+test('2.43.1 Holiday Hat CSS: motion="subtle" exempts [data-testid="holiday-hat-button"] from :hover/:active transform:none and keeps agent-input-box unclipped within CSS budget', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
+  const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
+  const flat = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(css)));
+
+  const subtleIdx = css.indexOf('&[data-ag-cs-motion="subtle"]{');
+  assert.ok(subtleIdx > 0, 'style.css must define &[data-ag-cs-motion="subtle"]');
+  const subtleSlice = css.slice(subtleIdx, css.indexOf('\n}\n', subtleIdx));
+
+  // L595 transition-property override and L596 :hover/:active transform:none!important must both exempt holiday-hat-button
+  assert.ok(
+    subtleSlice.includes('button:not([data-testid="holiday-hat-button"])'),
+    'motion="subtle" transition-property rule must exempt [data-testid="holiday-hat-button"]'
+  );
+  assert.ok(
+    subtleSlice.includes('button:not(.agy-scroll-bottom,[data-testid="holiday-hat-button"])') &&
+      subtleSlice.includes(':is(:hover,:active){transform:none!important}'),
+    'motion="subtle" :hover/:active transform:none!important must exempt [data-testid="holiday-hat-button"] to prevent 34px x 42px fly-off'
+  );
+  assert.ok(
+    flat.includes('[data-ag-cs-motion="subtle"] :is(button:not(.agy-scroll-bottom,[data-testid="holiday-hat-button"]),[role="button"]:not(.ag-v2-mascot-actor):not([data-no-press-spring="1"])):is(:hover,:active){transform:none!important}'),
+    'Flattened subtle motion rule must retain [data-testid="holiday-hat-button"] exemption'
+  );
+
+  // [data-testid="agent-input-box"] and #antigravity.agentSidePanelInputBox must never be clipped by overflow:hidden
+  const rules = flat.split('}').filter(Boolean);
+  for (const r of rules) {
+    const brace = r.indexOf('{');
+    if (brace < 0) continue;
+    const sel = r.slice(0, brace);
+    const body = r.slice(brace + 1);
+    const targetsOuterBox = sel.split(',').some((s) => /\[data-testid="agent-input-box"\](?::[a-z-]+|\([^)]*\))*$|#antigravity\\\.agentSidePanelInputBox(?::[a-z-]+|\([^)]*\))*$/.test(s.trim()));
+    if (targetsOuterBox) {
+      assert.equal(
+        /overflow(?:-[xy])?\s*:\s*hidden/i.test(body),
+        false,
+        `Composer outer container must not apply overflow:hidden (would clip top-left holiday-hat-button & holiday-hat-card-wrapper): ${sel}{${body}}`
+      );
+    }
+  }
+  assert.ok(
+    flat.includes('#antigravity\\.agentSidePanelInputBox{') && flat.includes('overflow:visible!important'),
+    '#antigravity.agentSidePanelInputBox must preserve overflow:visible!important'
+  );
+
+  // Active dark-chat CSS budget <= 183,800 B
+  const buckets = cssPack.splitCssIntoBuckets(flat);
+  const darkChatActiveBytes = ['core', 'viewSidebar', 'motionFull'].reduce(
+    (sum, k) => sum + Buffer.byteLength(buckets[k] || '', 'utf8'),
+    0
+  );
+  assert.ok(
+    darkChatActiveBytes <= 185000,
+    `darkChatActiveBytes (${darkChatActiveBytes} B) must stay <= 185,000 B`
+  );
+});
+
+test('2.43.1 Holiday Hat & Banked Resets click-to-refresh: inline-fallback schedules bounded 450ms + 2200ms forced quotaRefresh on all 4 targets (conv + home) and cleans up on destroy', async () => {
+  const inlineSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'pulse-dashboard', 'inline-fallback.js'), 'utf8');
+  const skinDep = require(path.join(ROOT, 'vendor', 'pulse-dashboard', 'capsule-skin.js'));
+  const speedCardDep = require(path.join(ROOT, 'vendor', 'pulse-dashboard', 'telemetry-speed-card.js'));
+  const sqDep = require(path.join(ROOT, 'vendor', 'pulse-dashboard', 'side-question-cid.js'));
+
+  const CID = '11111111-2222-4333-8444-555555555555';
+  let fakeNow = 10_000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms = 0) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, due: fakeNow + Math.max(0, Number(ms) || 0), ms: Number(ms) || 0 });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const advance = async (deltaMs) => {
+    const target = fakeNow + deltaMs;
+    while (true) {
+      let earliest = null;
+      for (const [id, t] of timers) {
+        if (t.due <= target && (!earliest || t.due < earliest.t.due)) earliest = { id, t };
+      }
+      if (!earliest) break;
+      fakeNow = earliest.t.due;
+      timers.delete(earliest.id);
+      earliest.t.fn();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    fakeNow = target;
+  };
+
+  class FakeDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [fakeNow])); }
+    static now() { return fakeNow; }
+  }
+
+  const sandbox = {
+    Date: FakeDate,
+    Math,
+    Map,
+    WeakMap,
+    Set,
+    Promise,
+    Object,
+    Array,
+    Number,
+    String,
+    Boolean,
+    RegExp,
+    JSON,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    __agPrismCapsuleSkin: skinDep,
+    __agCsTelemetrySpeedCard: speedCardDep,
+    __agCsSideQuestionCid: sqDep,
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.window = sandbox;
+  vm.runInNewContext(inlineSrc, sandbox);
+  const { createTelemetryController } = sandbox.__agPrismTelemetry;
+
+  const makeHarness = ({ home = false } = {}) => {
+    const { doc, html, body, makeNode } = createMiniDom();
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const addL = (m, t, fn, cap) => {
+      const k = `${t}:${!!cap}`;
+      if (!m.has(k)) m.set(k, new Set());
+      m.get(k).add(fn);
+    };
+    const rmL = (m, t, fn, cap) => { m.get(`${t}:${!!cap}`)?.delete(fn); };
+
+    // Enhance makeNode with closest(), matches(), addEventListener, attachShadow, getBoundingClientRect
+    const origCreate = doc.createElement.bind(doc);
+    const enhance = (el) => {
+      const matchesOne = (node, rawSel) => {
+        const s = rawSel.trim();
+        if (!s || node.nodeType !== 1) return false;
+        if (s.startsWith('#')) return node.id === s.slice(1);
+        let rest = s;
+        const tm = rest.match(/^[a-zA-Z0-9-]+/);
+        if (tm) { if (node.tagName !== tm[0].toUpperCase()) return false; rest = rest.slice(tm[0].length); }
+        for (const m of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+          if (!String(node.className || '').split(/\s+/).includes(m[1])) return false;
+        }
+        for (const m of rest.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) {
+          if (!node.hasAttribute(m[1])) return false;
+          if (m[2] !== undefined && node.getAttribute(m[1]) !== m[2]) return false;
+        }
+        return true;
+      };
+      el.matches = (sel) => String(sel || '').split(',').some((p) => matchesOne(el, p));
+      el.closest = (sel) => {
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          if (cur.matches?.(sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      };
+      el.addEventListener = () => {};
+      el.removeEventListener = () => {};
+      el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 720, height: 32, right: 720, bottom: 32 });
+      el.attachShadow = () => {
+        const sr = enhance(origCreate('shadow-root'));
+        sr.getElementById = (id) => {
+          const stack = [...sr.children];
+          while (stack.length) {
+            const n = stack.shift();
+            if (n.id === id) return n;
+            stack.push(...(n.children || []));
+          }
+          return null;
+        };
+        el.shadowRoot = sr;
+        return sr;
+      };
+      el.insertBefore = (c, ref) => {
+        c.parentElement = c.parentNode = el;
+        c.ownerDocument = el.ownerDocument;
+        c.isConnected = el.isConnected;
+        const idx = el.children.indexOf(ref);
+        if (idx >= 0) el.children.splice(idx, 0, c);
+        else el.children.push(c);
+        return c;
+      };
+      return el;
+    };
+    doc.createElement = (tag) => enhance(origCreate(tag));
+    enhance(html); enhance(body);
+    doc.addEventListener = (t, fn, cap) => addL(docListeners, t, fn, cap);
+    doc.removeEventListener = (t, fn, cap) => rmL(docListeners, t, fn, cap);
+    doc.dispatchClick = (target) => {
+      for (const cap of [true, false]) {
+        for (const fn of [...(docListeners.get(`click:${cap}`) || [])]) fn({ type: 'click', target });
+      }
+    };
+
+    const calls = [];
+    const win = {
+      document: doc,
+      location: { pathname: home ? '/' : `/c/${CID}`, href: home ? 'http://127.0.0.1/' : `http://127.0.0.1/c/${CID}` },
+      addEventListener: (t, fn, cap) => addL(winListeners, t, fn, cap),
+      removeEventListener: (t, fn, cap) => rmL(winListeners, t, fn, cap),
+      __agPrismCapsuleSkin: skinDep,
+      __agCsTelemetrySpeedCard: speedCardDep,
+      __agCsSideQuestionCid: sqDep,
+      __agPrismMetricsCall: (raw) => {
+        const parsed = JSON.parse(raw);
+        calls.push({ at: fakeNow, input: parsed.input });
+        queueMicrotask(() => {
+          win.__agPrismMetricsResolve?.(parsed.id, {
+            connection: 'live',
+            quotaContext: 'local:user@example.test',
+            groups: [{ id: 'g', label: 'Gemini', available: true, windows: { '5h': { remainingPct: 100 } } }],
+            speed: home ? null : { conversationId: CID, model: 'Gemini 4', context: { usedTokens: 12000, maxTokens: 512000, sampledAt: fakeNow } },
+          });
+        });
+      },
+    };
+
+    if (home) {
+      const homeEl = doc.createElement('div');
+      homeEl.className = 'agy-home';
+      body.appendChild(homeEl);
+    } else {
+      const cv = doc.createElement('div');
+      cv.setAttribute('data-testid', 'conversation-view');
+      cv.setAttribute('data-cascade-id', CID);
+      const box = doc.createElement('div');
+      box.setAttribute('data-testid', 'agent-input-box');
+      const footer = doc.createElement('div');
+      footer.className = 'agy-composer-footer';
+      footer.appendChild(doc.createElement('div'));
+      footer.appendChild(doc.createElement('div'));
+      box.appendChild(footer);
+      cv.appendChild(box);
+      body.appendChild(cv);
+    }
+
+    const ctl = createTelemetryController({ window: win, document: doc });
+    ctl.sync({ telemetryModule: 'on', __fallbackDelayMs: 0 });
+    return { doc, body, win, ctl, calls, docListeners };
+  };
+
+  // 1) Conversation view: all 4 data-testid targets trigger 450ms + 2200ms forced quotaRefresh (including nested child click)
+  const conv = makeHarness({ home: false });
+  await advance(10);
+  conv.calls.length = 0;
+
+  // Unrelated click must not schedule any forced quotaRefresh
+  const plainBtn = conv.doc.createElement('button');
+  plainBtn.setAttribute('data-testid', 'unrelated-button');
+  conv.body.appendChild(plainBtn);
+  conv.doc.dispatchClick(plainBtn);
+  await advance(3000);
+  assert.equal(conv.calls.filter((c) => c.input.quotaRefresh).length, 0, 'Unrelated button click must emit 0 quotaRefresh calls');
+
+  const targets = [
+    'holiday-hat-button',
+    'holiday-hat-celebrate-button',
+    'banked-reset-confirm-button',
+    'banked-resets-use-button',
+  ];
+  for (const testid of targets) {
+    await advance(1500); // clear 1200ms rate-limit window between independent target checks
+    conv.calls.length = 0;
+    const btn = conv.doc.createElement('button');
+    btn.setAttribute('data-testid', testid);
+    const iconChild = conv.doc.createElement('span');
+    btn.appendChild(iconChild);
+    conv.body.appendChild(btn);
+
+    const t0 = fakeNow;
+    conv.doc.dispatchClick(iconChild);
+
+    await advance(449);
+    assert.equal(conv.calls.filter((c) => c.input.quotaRefresh).length, 0, `${testid}: must not fire before 450ms`);
+    await advance(1);
+    const firstBatch = conv.calls.filter((c) => c.input.quotaRefresh);
+    assert.equal(firstBatch.length, 1, `${testid}: first forced quotaRefresh must fire at +450ms`);
+    assert.equal(firstBatch[0].at - t0, 450);
+    assert.equal(firstBatch[0].input.force, true, `${testid}: first refresh must set force:true`);
+    assert.equal(firstBatch[0].input.quotaRefresh, true, `${testid}: first refresh must set quotaRefresh:true`);
+
+    await advance(1749);
+    assert.equal(conv.calls.filter((c) => c.input.quotaRefresh).length, 1, `${testid}: second confirmation must wait until +2200ms`);
+    await advance(1);
+    const both = conv.calls.filter((c) => c.input.quotaRefresh);
+    assert.equal(both.length, 2, `${testid}: second confirmation quotaRefresh must fire at +2200ms`);
+    assert.equal(both[1].at - t0, 2200);
+    assert.equal(both[1].input.force, true);
+    assert.equal(both[1].input.quotaRefresh, true);
+  }
+
+  // 2) Rapid burst clicks (6 clicks in 250ms) coalesce via bounded debounce into exactly 2 refreshes (no storm)
+  await advance(1500);
+  conv.calls.length = 0;
+  const spamBtn = conv.doc.createElement('button');
+  spamBtn.setAttribute('data-testid', 'holiday-hat-celebrate-button');
+  conv.body.appendChild(spamBtn);
+  for (let i = 0; i < 6; i++) {
+    conv.doc.dispatchClick(spamBtn);
+    if (i < 5) await advance(50);
+  }
+  const tLast = fakeNow;
+  await advance(2500);
+  const burstCalls = conv.calls.filter((c) => c.input.quotaRefresh);
+  assert.equal(burstCalls.length, 2, `Rapid burst clicks must coalesce to 2 refreshes (got ${burstCalls.length})`);
+  assert.equal(burstCalls[0].at - tLast, 450);
+  assert.equal(burstCalls[1].at - tLast, 2200);
+
+  // 3) Sustained clicking every 500ms remains strictly rate-bounded (>= 1200ms between fires)
+  await advance(1500);
+  conv.calls.length = 0;
+  for (let i = 0; i < 6; i++) {
+    conv.doc.dispatchClick(spamBtn);
+    await advance(500);
+  }
+  await advance(3000);
+  const sustainedCalls = conv.calls.filter((c) => c.input.quotaRefresh);
+  assert.ok(sustainedCalls.length >= 2 && sustainedCalls.length <= 4, `Sustained clicking must stay strictly bounded (got ${sustainedCalls.length})`);
+  for (let i = 1; i < sustainedCalls.length; i++) {
+    assert.ok(
+      sustainedCalls[i].at - sustainedCalls[i - 1].at >= 1200,
+      `Consecutive holiday quotaRefresh calls must obey >= 1200ms spacing (got ${sustainedCalls[i].at - sustainedCalls[i - 1].at}ms)`
+    );
+  }
+
+  // 4) destroy() clears pending timers AND removes delegated click listener
+  await advance(1500);
+  conv.calls.length = 0;
+  conv.doc.dispatchClick(spamBtn);
+  conv.ctl.destroy();
+  await advance(5000);
+  assert.equal(conv.calls.filter((c) => c.input.quotaRefresh).length, 0, 'destroy() must cancel pending 450ms/2200ms refresh timers');
+  assert.equal(conv.docListeners.get('click:true')?.size || 0, 0, 'destroy() must unbind delegated capture click listener');
+  conv.doc.dispatchClick(spamBtn);
+  await advance(3000);
+  assert.equal(conv.calls.filter((c) => c.input.quotaRefresh).length, 0, 'Clicks after destroy() must trigger 0 refreshes');
+
+  // 5) Home view (!isConv) also triggers 450ms + 2200ms forced quotaRefresh via homeFetch
+  const homeEnv = makeHarness({ home: true });
+  await advance(10);
+  homeEnv.calls.length = 0;
+  const homeHat = homeEnv.doc.createElement('button');
+  homeHat.setAttribute('data-testid', 'banked-reset-confirm-button');
+  homeEnv.body.appendChild(homeHat);
+  const tHome = fakeNow;
+  homeEnv.doc.dispatchClick(homeHat);
+  await advance(2300);
+  const homeCalls = homeEnv.calls.filter((c) => c.input.quotaRefresh);
+  assert.equal(homeCalls.length, 2, 'Home view banked-reset click must fire 450ms + 2200ms forced quotaRefresh');
+  assert.equal(homeCalls[0].at - tHome, 450);
+  assert.equal(homeCalls[1].at - tHome, 2200);
+  assert.equal(homeCalls[0].input.force, true);
+  assert.equal(homeCalls[1].input.force, true);
+  homeEnv.ctl.destroy();
+});
+
+test('I#569 / I#571 regression: guarded window.removeEventListener forwards non-pointermove and pointermove listeners with 0 TypeError', () => {
+  const env = setupSnowHarness({ snowSegments: [[0.05, 0.95, 0.8]] });
+  try {
+    assert.equal(env.ctl.getStatus().pointerGuarded, true, 'Holiday snow overlay must activate pointermove/window listener guard');
+    assert.notEqual(env.win.removeEventListener, env.origRm, 'window.removeEventListener must be wrapped while guard is active');
+
+    // Non-pointermove events (the exact I#571 / I#569 crash vector: m = tp === "pointermove" && pmW.get(l) -> false -> false?.get(k))
+    for (const evType of ['scroll', 'resize', 'keydown', 'blur', 'focus', 'message']) {
+      const fn = () => {};
+      env.win.addEventListener(evType, fn);
+      assert.equal(env.winLs.get(evType)?.has(fn), true, `${evType}: addEventListener must register natively`);
+      assert.doesNotThrow(
+        () => env.win.removeEventListener(evType, fn),
+        `${evType}: removeEventListener must not throw TypeError`
+      );
+      assert.equal(env.winLs.get(evType)?.has(fn), false, `${evType}: removeEventListener must forward to native removal`);
+      // Removing with capture options or unregistered listener must also be throw-free
+      assert.doesNotThrow(() => env.win.removeEventListener(evType, fn, true));
+      assert.doesNotThrow(() => env.win.removeEventListener(evType, () => {}, { capture: true }));
+    }
+
+    // Plain non-snow pointermove listener
+    const plainPm = () => {};
+    env.win.addEventListener('pointermove', plainPm);
+    assert.equal(env.winLs.get('pointermove')?.has(plainPm), true);
+    assert.doesNotThrow(() => env.win.removeEventListener('pointermove', plainPm));
+    assert.equal(env.winLs.get('pointermove')?.has(plainPm), false);
+
+    // Host snow pointermove listener (wrapped by wAdd, unwrapped & removed by wRm)
+    const beforeCount = env.winLs.get('pointermove')?.size || 0;
+    const snowPm = function hostSnowMove(ev) {
+      // holidaySnow marker for isHostSnowPointerMove
+      return ev?.clientY;
+    };
+    env.win.addEventListener('pointermove', snowPm, { passive: true });
+    assert.equal(env.winLs.get('pointermove')?.size || 0, beforeCount + 1);
+    assert.doesNotThrow(() => env.win.removeEventListener('pointermove', snowPm, { passive: true }));
+    assert.equal(env.winLs.get('pointermove')?.size || 0, beforeCount);
+  } finally {
+    env.ctl.destroy();
+  }
+  assert.equal(env.win.addEventListener, env.origAdd, 'destroy() must restore native window.addEventListener');
+  assert.equal(env.win.removeEventListener, env.origRm, 'destroy() must restore native window.removeEventListener');
+});
+
+test('I#571 static ratchet: 0 production JS/CJS/MJS files assign a boolean-yielding && expression into a variable called via v?.method()', () => {
+  const { tokenizeJs } = require(path.join(ROOT, 'src', 'compiler', 'js-tokenizer.cjs'));
+  const prodFiles = [];
+  const skipDirs = new Set(['node_modules', '.git', 'test', 'dist', 'docs', '.bundle-cache', 'scratch']);
+  const walk = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (skipDirs.has(ent.name)) continue;
+      const abs = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(abs);
+      else if (/\.(?:js|cjs|mjs)$/.test(ent.name)) prodFiles.push(abs);
+    }
+  };
+  walk(ROOT);
+
+  const violations = [];
+  for (const abs of prodFiles) {
+    const src = fs.readFileSync(abs, 'utf8');
+    if (!src.includes('&&') || !src.includes('?.')) continue;
+    let toks;
+    try {
+      toks = tokenizeJs(src).filter((t) => t.type !== 'ws' && t.type !== 'nl' && t.type !== 'comment');
+    } catch {
+      continue;
+    }
+    const rel = path.relative(ROOT, abs).replace(/\\/g, '/');
+    for (let i = 0; i < toks.length - 3; i += 1) {
+      const t = toks[i];
+      if (t.type !== 'id' || toks[i + 1].val !== '=') continue;
+      const prev = i > 0 ? toks[i - 1] : null;
+      if (prev && (prev.val === '.' || prev.val === '?.')) continue;
+      const varName = t.val;
+      let depth = 0, hasTopAnd = false, hasTopTernary = false, hasTopOr = false;
+      let j = i + 2;
+      const rhsToks = [];
+      for (; j < toks.length; j += 1) {
+        const v = toks[j].val;
+        if (v === '(' || v === '[' || v === '{') depth += 1;
+        else if (v === ')' || v === ']' || v === '}') { if (depth === 0) break; depth -= 1; }
+        else if (depth === 0 && (v === ',' || v === ';')) break;
+        else if (depth === 0 && v === '&&') hasTopAnd = true;
+        else if (depth === 0 && v === '?') hasTopTernary = true;
+        else if (depth === 0 && v === '||') hasTopOr = true;
+        rhsToks.push(toks[j]);
+      }
+      if (!hasTopAnd || hasTopTernary || hasTopOr) continue;
+      const rhsStr = rhsToks.map((x) => x.val).join(' ');
+      if (/^! !/.test(rhsStr)) continue;
+      for (let k = j; k < Math.min(toks.length - 3, j + 80); k += 1) {
+        if (toks[k].type === 'id' && toks[k].val === varName && toks[k + 1]?.val === '=') break;
+        if (toks[k].type !== 'id' || toks[k].val !== varName) continue;
+        const prevK = toks[k - 1];
+        if (prevK && (prevK.val === '.' || prevK.val === '?.')) continue;
+        if (toks[k + 1]?.val !== '?.') continue;
+        const n2 = toks[k + 2], n3 = toks[k + 3];
+        if (n2?.val === '(' || (n2?.type === 'id' && n3?.val === '(')) {
+          violations.push(`${rel}: ${varName} = ${rhsStr.slice(0, 70)} -> ${varName}?.${n2.val === '(' ? '(' : `${n2.val}(`}`);
+          break;
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Found && + ?.method() false-short-circuit bugs:\n${violations.join('\n')}`);
 });

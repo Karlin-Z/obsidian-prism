@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -13,7 +14,7 @@ const cdp = require('../cdp.js');
 const { PrismDaemon } = await import('../sidecars/daemon/main.mjs');
 
 test('ui-runtime isolates sidebar hover mutations (0 sync/icon cascade), detects stop-button SVGs, guards flattenCss on CSS Nesting, throttles wakeWinBlur, and avoids 5s darkAura poll drift', () => {
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const uiSrc = readUiRuntimeSource();
   let moCb = null;
   let pollCb = null;
   let timerSeq = 1;
@@ -237,7 +238,7 @@ test('ui-runtime isolates sidebar hover mutations (0 sync/icon cascade), detects
 test('style.css excludes hover-card-popup from backdrop-filter and enforces Light Mode contrast & mascot clearance', () => {
   const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   assert.ok(
-    css.includes('.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]),.surface-glass:not([data-hover-card-popup]),'),
+    css.includes('.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]),.surface-glass:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]),'),
     'style.css must exclude [data-hover-card-popup] from backdrop-filter on both .agy-overlay and .surface-glass'
   );
   assert.match(css, /padding-bottom:76px\s*!important;?/, 'conversation viewport must reserve 76px bottom clearance for dual mascots');
@@ -416,7 +417,7 @@ test('PR #76 real sidebar-split, 2-level Base UI HoverCard portal isolation, hos
 
   // 2) ui-runtime: 2-level Base UI HoverCard portals, data-state/class/aria-expanded flips, and sibling hover buttons trigger 0 runSync
   {
-    const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+    const uiSrc = readUiRuntimeSource();
     let moCb = null, now = 2000;
     const html = mkEl('html', { 'data-ag-cs-style': '1' });
     const body = mkEl('body');

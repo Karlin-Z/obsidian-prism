@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -634,13 +635,13 @@ test('4. upstream-client: mounting emits 0 global window resize events; dragging
   assert.equal(fiberWalkSteps, fiberAfterDown, 'Dragging (pointermove + rAF visual) must perform 0 React Fiber walks');
   assert.equal(panel._qsaCalls, qsaAfterDown, 'Dragging must perform 0 full-panel querySelectorAll scans');
   assert.equal(commitCalls, 0, 'Dragging must not commit before pointerup');
-  assert.equal(valEl.textContent, 'High', 'Lightweight value label must update across tier jumps during drag');
+  assert.equal(valEl.textContent, '高', 'Lightweight value label must update across tier jumps during drag (zh-CN locale)');
 
   // Pointerup triggers single commit & deferred heavy _syncAgDom
   track.dispatchEvent({ type: 'pointerup', button: 0, clientX: 206, pointerId: 1 });
   assert.equal(commitCalls, 1, 'pointerup must commit once');
   assert.equal(selected, optHigh);
-  assert.equal(effSpan.textContent, 'High', 'Heavy _syncAgDom must sync menu row effort label on pointerup');
+  assert.equal(effSpan.textContent, '高', 'Heavy _syncAgDom must sync menu row effort label on pointerup (zh-CN locale)');
 
   inst.stop();
 });
@@ -1100,10 +1101,10 @@ test('8. P2-1/P1-3/P1-5 regressions: drag translate3d uses trackEl.clientWidth u
   ctl.destroy();
 
   // (c) P1-5: ui-runtime.js triggers W.__agPrismThought?.scan?.() on sidebar/history/overlay flags (flags.s || flags.g || flags.o) when getTranslateTitles() is active
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const uiSrc = readUiRuntimeSource();
   assert.match(
     uiSrc,
-    /\(\(flags\.s\s*\|\|\s*flags\.g\s*\|\|\s*flags\.o\)\s*&&\s*W\.__agPrismThought\?\.getTranslateTitles\?\.\(\)\)/,
+    /\(\((?:flags\.)?s\s*\|\|\s*(?:flags\.)?g\s*\|\|\s*(?:flags\.)?o\)\s*&&\s*W\.__agPrismThought\?\.getTranslateTitles\?\.\(\)\)/,
     'ui-runtime.js must trigger thought title scan incrementally on flags.s || flags.g || flags.o when getTranslateTitles() is enabled'
   );
 });

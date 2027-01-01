@@ -28,7 +28,7 @@
     var DEFAULT_MAX_CONTEXT_TOKENS = 524288;
     var EFFORT_MEMORY_KEY = 'ag.prism.effortMemory.v1';
     var EFFORT_MEMORY_CAP = 64;
-    var EFFORT_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+    var EFFORT_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'ultra', 'max'];
     var EFFORT_VALID_MAP = Object.create(null);
     for (var ei = 0; ei < EFFORT_ORDER.length; ei += 1) {
       EFFORT_VALID_MAP[EFFORT_ORDER[ei]] = true;
@@ -41,6 +41,7 @@
       medium: 'Medium',
       high: 'High',
       xhigh: 'Extra',
+      ultra: 'Ultra',
       max: 'Max',
     };
 
@@ -48,13 +49,10 @@
       /(?:gemini|hydrogen|helium|carbon|neon|argon|flash|claude|sonnet|opus|haiku|gpt|openai|o1|o3|o4|codex|orchestrator|编排|调度器)/i;
 
     var EXCLUDED_FAMILY_RE =
-      /\b(?:orchestrator|claude|anthropic|sonnet|opus|haiku|gpt|openai|codex|deepseek|llama|mistral|qwen)\b|\bo[134](?:-[a-z0-9]+)?\b|编排|调度器/i;
+      /\b(?:orchestrator|flash|banana|image|imagen|claude|anthropic|sonnet|opus|haiku|gpt|openai|codex|deepseek|llama|mistral|qwen)\b|\bo[134](?:-[a-z0-9]+)?\b|编排|调度器/i;
 
-    var ZH_EFFORT_PAREN_RE =
-      /\s*[（(]\s*(超高|极高|超深|高思考|中思考|低思考|极低|最低|深度思考|思考中?|中等|高|中|低|自动|关闭)\s*[)）]\s*$/;
-
-    var EN_EFFORT_PAREN_RE =
-      /\s*\(\s*(off|minimal|low|medium|med|high|xhigh|extra(?:\s+high)?|max|auto)(?:\s+thinking)?\s*\)\s*$/i;
+    var ZH_EFFORT_PAREN_RE=/\s*[（(]\s*(超高|极高|極高|特高|很高|超深|极致思考|極致思考|极致|極致|高思考|中思考|中等思考|低思考|极低|極低|最小|最低|极简|極簡|最高|最大|极限|極限|深度思考|思考中?|中等|高|中|低|自动|自動|关闭|關閉|不推理|无|無)\s*[)）]\s*$/;
+    var EN_EFFORT_PAREN_RE=/\s*\(\s*(off|minimal|low|medium|med|high|xhigh|extra(?:\s+high)?|ultra|max|auto)(?:\s+thinking)?\s*\)\s*$/i;
 
     var suppressedTooltipRecords = typeof WeakMap === 'function' ? new WeakMap() : null;
     var suppressedTooltipList = [];
@@ -76,177 +74,30 @@
       return null;
     }
 
-    function normalizeEffortToken(raw) {
-      var w = String(raw || '').trim().toLowerCase();
-      if (w === 'extra' || w === 'extrahigh' || w === 'extra high') return 'xhigh';
-      if (w === 'med') return 'medium';
-      if (w === '超高' || w === '极高' || w === '超深') return 'xhigh';
-      if (w === '中' || w === '中等' || w === '中思考') return 'medium';
-      if (w === '低' || w === '低思考' || w === '极低' || w === '最低') return 'low';
-      if (w === '关闭') return 'off';
-      if (w === '高' || w === '高思考' || w === '深度思考' || w === '思考中' || w === '思考') return 'high';
-      return EFFORT_VALID_MAP[w] ? w : '';
-    }
+    function normalizeEffortToken(raw){var w=String(raw||'').trim().toLowerCase();if(/^(?:极致|極致|极致思考|極致思考)$/.test(w))return 'ultra';if(/^(?:extra|extrahigh|extra high|超高|极高|極高|特高|很高|超深)$/.test(w))return 'xhigh';if(/^(?:最高|最大|极限|極限)$/.test(w))return 'max';if(/^(?:med|中|中等|中思考|中等思考)$/.test(w))return 'medium';if(/^(?:极低|極低|最小|最低|极简|極簡)$/.test(w))return 'minimal';if(/^(?:低|低思考|低推理)$/.test(w))return 'low';if(/^(?:关闭|關閉|关|關|不推理|无|無)$/.test(w))return 'off';if(/^(?:高|高思考|深度思考|思考中|思考)$/.test(w))return 'high';return EFFORT_VALID_MAP[w]?w:'';}
+    var PURE_BRAND_RE=/^(?:(?:google|gemini|v?\d+(?:\.\d+)*)(?:[\s-]+|$))+$/i;
+    function stripEffortBaseName(rawLabel,rt){var clean=String(rawLabel||'').replace(/^.*?(?:\bcurrent:|当前[:：]|目前[:：])\s*/i,'').replace(/\s*[.。·•]\s*(?:applies\s+to|适用于|適用於).*$/i,'').trim(),cat=resolveModelCatalogModule(rt);if(cat&&typeof cat.stripEffortSuffixFromLabel==='function'){var r=cat.stripEffortSuffixFromLabel(clean);if(r&&typeof r.baseName==='string'&&r.baseName.trim())return r.baseName.trim();}var zm=ZH_EFFORT_PAREN_RE.exec(clean);if(zm)clean=clean.slice(0,zm.index).trim();else{var em=EN_EFFORT_PAREN_RE.exec(clean);if(em)clean=clean.slice(0,em.index).trim();else{var b=/\s+(extra\s+high|xhigh|extra|ultra|max|high|medium|med|low|minimal|off|超高思考|极高思考|極高思考|极致思考|極致思考|特高|超高|极高|極高|很高|超深|极致|極致|最高|最大|极限|極限|高思考|高|中等思考|中思考|中等|中|低思考|低|极低|極低|最小|最低|极简|極簡|关闭|關閉|不推理|无|無)\s*$/i.exec(clean);if(b){var cb=clean.slice(0,b.index).trim();if(!(/^ultra$/i.test(b[1])&&(!cb||PURE_BRAND_RE.test(cb))))clean=cb;}}}return clean||String(rawLabel||'').trim();}
 
-    function stripEffortBaseName(rawLabel, rt) {
-      var clean = String(rawLabel || '').replace(/^.*?\bcurrent:\s*/i, '').trim();
-      var cat = resolveModelCatalogModule(rt);
-      if (cat && typeof cat.stripEffortSuffixFromLabel === 'function') {
-        var res = cat.stripEffortSuffixFromLabel(clean);
-        if (res && typeof res.baseName === 'string' && res.baseName.trim()) {
-          clean = res.baseName.trim();
-        }
-      }
-      var zm = ZH_EFFORT_PAREN_RE.exec(clean);
-      if (zm) {
-        clean = clean.slice(0, zm.index).trim();
-      } else {
-        var em = EN_EFFORT_PAREN_RE.exec(clean);
-        if (em) {
-          clean = clean.slice(0, em.index).trim();
-        } else {
-          var bare = /\s+(extra\s+high|xhigh|extra|max|high|medium|med|low|minimal|off)\s*$/i.exec(clean);
-          if (bare) clean = clean.slice(0, bare.index).trim();
-        }
-      }
-      return clean || String(rawLabel || '').trim();
-    }
-
-    /* ── Shared Effort Memory (ag.prism.effortMemory.v1) ────────────────────── */
-
-    function resolveStorage(rt) {
-      try {
-        if (rt && rt.localStorage && typeof rt.localStorage.getItem === 'function') {
-          return rt.localStorage;
-        }
-      } catch (e) {}
-      try {
-        if (typeof globalThis === 'object' && globalThis && globalThis.localStorage) {
-          return globalThis.localStorage;
-        }
-      } catch (e2) {}
-      try {
-        if (typeof localStorage !== 'undefined' && localStorage) return localStorage;
-      } catch (e3) {}
-      return null;
-    }
-
-    function isEffortMemoryEnabled(doc, opts) {
-      if (opts && (opts.effortMemory === 'off' || opts.effortMemory === false || opts.rememberEffort === false)) {
-        return false;
-      }
-      try {
-        var de = doc && doc.documentElement;
-        if (de && typeof de.getAttribute === 'function') {
-          if (de.getAttribute('data-ag-cs-effort-memory') === 'off') return false;
-        }
-      } catch (e) {}
-      return true;
-    }
-
-    function sanitizeEffortBucket(src) {
-      var out = Object.create(null);
-      if (!src || typeof src !== 'object') return out;
-      var keys = Object.keys(src);
-      var count = 0;
-      for (var i = 0; i < keys.length && count < EFFORT_MEMORY_CAP; i += 1) {
-        var k = String(keys[i] || '').trim();
-        var v = normalizeEffortToken(src[keys[i]]);
-        if (k && v) {
-          out[k] = v;
-          count += 1;
-        }
-      }
-      return out;
-    }
-
-    function trimEffortBucket(obj) {
-      var out = Object.create(null);
-      var keys = Object.keys(obj || {});
-      var start = Math.max(0, keys.length - EFFORT_MEMORY_CAP);
-      for (var i = start; i < keys.length; i += 1) {
-        var k = String(keys[i] || '').trim();
-        var v = normalizeEffortToken(obj[keys[i]]);
-        if (k && v) out[k] = v;
-      }
-      return out;
-    }
-
-    function readSharedEffortMemory(rt, doc, opts) {
-      var enabled = isEffortMemoryEnabled(doc, opts);
-      var empty = { v: 1, enabled: enabled, models: Object.create(null), orch: Object.create(null) };
-      if (!enabled) return empty;
-      var storage = resolveStorage(rt);
-      if (!storage) return empty;
-      try {
-        var raw = storage.getItem(EFFORT_MEMORY_KEY);
-        if (!raw) return empty;
-        var parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          empty.models = sanitizeEffortBucket(parsed.models);
-          empty.orch = sanitizeEffortBucket(parsed.orch);
-        }
-      } catch (e) {}
-      return empty;
-    }
-
-    function writeSharedEffortMemory(rt, doc, keyOrPatch, effort, isOrch, opts) {
-      var effOpts =
-        keyOrPatch && typeof keyOrPatch === 'object' && typeof effort === 'object' && effort !== null
-          ? effort
-          : opts;
-      if (!isEffortMemoryEnabled(doc, effOpts)) return false;
-      var storage = resolveStorage(rt);
-      if (!storage || typeof storage.setItem !== 'function') return false;
-
-      var cur = readSharedEffortMemory(rt, doc, effOpts);
-      if (keyOrPatch && typeof keyOrPatch === 'object') {
-        if (keyOrPatch.models && typeof keyOrPatch.models === 'object') {
-          var mKeys = Object.keys(keyOrPatch.models);
-          for (var mi = 0; mi < mKeys.length; mi += 1) {
-            var mk = String(mKeys[mi] || '').trim();
-            var mv = normalizeEffortToken(keyOrPatch.models[mKeys[mi]]);
-            if (mk && mv) {
-              delete cur.models[mk];
-              cur.models[mk] = mv;
-            }
-          }
-        }
-        if (keyOrPatch.orch && typeof keyOrPatch.orch === 'object') {
-          var oKeys = Object.keys(keyOrPatch.orch);
-          for (var oi = 0; oi < oKeys.length; oi += 1) {
-            var ok = String(oKeys[oi] || '').trim();
-            var ov = normalizeEffortToken(keyOrPatch.orch[oKeys[oi]]);
-            if (ok && ov) {
-              delete cur.orch[ok];
-              cur.orch[ok] = ov;
-            }
-          }
-        }
-      } else {
-        var baseKey = stripEffortBaseName(keyOrPatch, rt);
-        var normEff = normalizeEffortToken(effort);
-        if (!baseKey || !normEff) return false;
-        var bucket = isOrch ? cur.orch : cur.models;
-        if (bucket[baseKey] === normEff) return true;
-        delete bucket[baseKey];
-        bucket[baseKey] = normEff;
-      }
-
-      try {
-        storage.setItem(
-          EFFORT_MEMORY_KEY,
-          JSON.stringify({
-            v: 1,
-            models: trimEffortBucket(cur.models),
-            orch: trimEffortBucket(cur.orch),
-          })
-        );
-        return true;
-      } catch (e) {
-        return false;
-      }
-    }
+    /* ── Shared Effort Memory (localStorage + effortMemoryMap) ── */
+    var CFG_EFF_RE=/^(?:low|medium|high|xhigh|ultra|max)$/,BAD_K=/^(?:__proto__|constructor|prototype)$/,CTRL_K=/[\x00-\x1f\x7f]/,lastCfgWm=typeof WeakMap==='function'?new WeakMap():null,lastCfgFb='';
+    var pendCfgWm=typeof WeakMap==='function'?new WeakMap():null,pendDocWm=typeof WeakMap==='function'?new WeakMap():null,pendCfgFb=null;
+    function gLC(rt){return lastCfgWm&&rt&&typeof rt==='object'?lastCfgWm.get(rt)||'':lastCfgFb;}
+    function sLC(rt,s){if(lastCfgWm&&rt&&typeof rt==='object')lastCfgWm.set(rt,s);else lastCfgFb=s;}
+    function okK(k){return Boolean(k&&k.length<=120&&!BAD_K.test(k)&&!CTRL_K.test(k));}
+    function rdCM(rt,o){if(o&&o.effortMemoryMap&&typeof o.effortMemoryMap==='object'&&!Array.isArray(o.effortMemoryMap))return o.effortMemoryMap;try{var a=rt&&(rt.__agPrism||rt.__agClaudeStyle),s=a&&typeof a.getState==='function'?a.getState():null,c=s&&s.cfg?s.cfg.effortMemoryMap:null;return c&&typeof c==='object'&&!Array.isArray(c)?c:null;}catch(e){return null;}}
+    function sameFlatMap(a,b){if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)||Array.isArray(b))return false;var ak=Object.keys(a),bk=Object.keys(b);if(ak.length!==bk.length)return false;for(var i=0;i<ak.length;i++)if(a[ak[i]]!==b[ak[i]])return false;return true;}
+    function isEffortOverlayOpen(doc){if(!doc)return false;try{var de=doc.documentElement;if(de&&typeof de.getAttribute==='function'&&de.getAttribute('data-ag-pp-open')==='1')return true;if(typeof doc.querySelector==='function'&&doc.querySelector('[data-testid="model-selector-panel"]'))return true;}catch(e){}return false;}
+    function detachPendingEffortEntry(entry){if(!entry)return;if(pendCfgWm&&entry.rt&&typeof entry.rt==='object'&&pendCfgWm.get(entry.rt)===entry)pendCfgWm.delete(entry.rt);if(pendDocWm&&entry.doc&&typeof entry.doc==='object'&&pendDocWm.get(entry.doc)===entry)pendDocWm.delete(entry.doc);if(pendCfgFb===entry)pendCfgFb=null;try{if(entry.onHide&&entry.rt&&typeof entry.rt.removeEventListener==='function')entry.rt.removeEventListener('pagehide',entry.onHide);}catch(e){}}
+    function commitEffortCfg(rt,f,j){try{if(j===gLC(rt))return;if(sameFlatMap(f,rdCM(rt))){sLC(rt,j);return;}var a=rt&&(rt.__agPrism||rt.__agClaudeStyle);if(a&&typeof a.saveSettingsBatch==='function'){a.saveSettingsBatch({effortMemoryMap:f});sLC(rt,j);return;}var sn=rt&&rt.__agPrismSetting;if(typeof sn==='function'){sn(JSON.stringify({id:'em-'+Date.now(),key:'effortMemoryMap',value:f}));sLC(rt,j);}}catch(e){}}
+    function flushPendingEffortMemory(rt,doc){var entry=(rt&&typeof rt==='object'&&pendCfgWm&&pendCfgWm.get(rt))||(doc&&typeof doc==='object'&&pendDocWm&&pendDocWm.get(doc))||(!pendCfgWm?pendCfgFb:null);if(!entry)return false;detachPendingEffortEntry(entry);var cur=resolveStorage(entry.rt)?readSharedEffortMemory(entry.rt,entry.doc):null,hasCur=cur&&(Object.keys(cur.models).length||Object.keys(cur.orch).length),flat=hasCur?toFlat(cur.models,cur.orch):entry.flat;commitEffortCfg(entry.rt,flat,hasCur?JSON.stringify(flat):entry.json);return true;}
+    function toFlat(m1,m2){var e=[],out={};function p(src,pf){if(!src||typeof src!=='object')return;for(var i=0,ks=Object.keys(src);i<ks.length;i++){var k=String(ks[i]||'').trim().replace(/^orch:/i,''),fk=pf?'orch:'+k:k,v=normalizeEffortToken(src[ks[i]]);if(okK(k)&&okK(fk)&&CFG_EFF_RE.test(v))e.push([fk,v]);}}p(m1,0);p(m2,1);for(var j=Math.max(0,e.length-32);j<e.length;j++)out[e[j][0]]=e[j][1];return out;}
+    function wrCM(rt,m1,m2,doc){try{var f=toFlat(m1,m2),j=JSON.stringify(f),dKey=doc||(rt&&rt.document)||null,existing=(rt&&typeof rt==='object'&&pendCfgWm&&pendCfgWm.get(rt))||(dKey&&typeof dKey==='object'&&pendDocWm&&pendDocWm.get(dKey))||(!pendCfgWm?pendCfgFb:null);if(isEffortOverlayOpen(dKey)){if(j===gLC(rt)){if(existing)detachPendingEffortEntry(existing);return;}if(existing&&existing.rt===rt){existing.flat=f;existing.json=j;if(dKey&&dKey!==existing.doc){if(pendDocWm&&existing.doc&&pendDocWm.get(existing.doc)===existing)pendDocWm.delete(existing.doc);existing.doc=dKey;if(pendDocWm&&typeof dKey==='object')pendDocWm.set(dKey,existing);}return;}if(existing)detachPendingEffortEntry(existing);var entry={rt:rt,doc:dKey,flat:f,json:j,onHide:null};entry.onHide=function(){flushPendingEffortMemory(rt,entry.doc);};if(pendCfgWm&&rt&&typeof rt==='object')pendCfgWm.set(rt,entry);else pendCfgFb=entry;if(pendDocWm&&dKey&&typeof dKey==='object')pendDocWm.set(dKey,entry);try{if(rt&&typeof rt.addEventListener==='function')rt.addEventListener('pagehide',entry.onHide);}catch(e2){}return;}if(existing)detachPendingEffortEntry(existing);commitEffortCfg(rt,f,j);}catch(e){}}
+    function resolveStorage(rt){try{if(rt&&rt.localStorage&&typeof rt.localStorage.getItem==='function')return rt.localStorage;}catch(e){}try{if(typeof globalThis==='object'&&globalThis&&globalThis.localStorage)return globalThis.localStorage;}catch(e2){}try{if(typeof localStorage!=='undefined'&&localStorage)return localStorage;}catch(e3){}return null;}
+    function isEffortMemoryEnabled(doc,opts){if(opts&&(opts.effortMemory==='off'||opts.effortMemory===false||opts.rememberEffort===false))return false;try{var de=doc&&doc.documentElement;if(de&&typeof de.getAttribute==='function'&&de.getAttribute('data-ag-cs-effort-memory')==='off')return false;}catch(e){}return true;}
+    function mgB(src,dst,cap,flat,oDst){if(!src||typeof src!=='object')return;for(var i=0,ks=Object.keys(src),n=0;i<ks.length&&n<cap;i++){var k=String(ks[i]||'').trim(),v=normalizeEffortToken(src[ks[i]]);if(!okK(k)||!v)continue;if(flat&&k.indexOf('orch:')===0){var ok=k.slice(5).trim();if(okK(ok))oDst[ok]=v;}else{dst[k]=v;n++;}}}
+    function trimEffortBucket(obj){var out=Object.create(null),ks=Object.keys(obj||{});for(var i=Math.max(0,ks.length-EFFORT_MEMORY_CAP);i<ks.length;i++){var k=String(ks[i]||'').trim(),v=normalizeEffortToken(obj[ks[i]]);if(okK(k)&&v)out[k]=v;}return out;}
+    function readSharedEffortMemory(rt,doc,opts){var en=isEffortMemoryEnabled(doc,opts),em={v:1,enabled:en,models:Object.create(null),orch:Object.create(null)};if(!en)return em;var cm=rdCM(rt,opts);if(cm){mgB(cm,em.models,64,1,em.orch);if(!gLC(rt))sLC(rt,JSON.stringify(toFlat(em.models,em.orch)));}var st=resolveStorage(rt);if(!st)return em;try{var p=JSON.parse(st.getItem(EFFORT_MEMORY_KEY)||'null');if(p&&typeof p==='object'){mgB(p.models,em.models,EFFORT_MEMORY_CAP,0,null);mgB(p.orch,em.orch,EFFORT_MEMORY_CAP,0,null);}}catch(e){}return em;}
+    function writeSharedEffortMemory(rt,doc,kP,ef,isO,opts){var eo=kP&&typeof kP==='object'&&typeof ef==='object'&&ef!==null?ef:opts;if(!isEffortMemoryEnabled(doc,eo))return false;var st=resolveStorage(rt);if(!st||typeof st.setItem!=='function')return false;var cur=readSharedEffortMemory(rt,doc,eo);if(kP&&typeof kP==='object'){['models','orch'].forEach(function(b){var s=kP[b];if(s&&typeof s==='object')Object.keys(s).forEach(function(k){var kk=String(k||'').trim(),v=normalizeEffortToken(s[k]);if(okK(kk)&&v){delete cur[b][kk];cur[b][kk]=v;}});});}else{var bk=stripEffortBaseName(kP,rt),ne=normalizeEffortToken(ef);if(!okK(bk)||!ne)return false;var bu=isO?cur.orch:cur.models;if(bu[bk]===ne)return true;delete bu[bk];bu[bk]=ne;}var nm=trimEffortBucket(cur.models),no=trimEffortBucket(cur.orch);try{st.setItem(EFFORT_MEMORY_KEY,JSON.stringify({v:1,models:nm,orch:no}));wrCM(rt,nm,no,doc);return true;}catch(e){return false;}}
 
     function getRememberedEffort(rt, doc, modelKey, isOrch, opts) {
       var mem = readSharedEffortMemory(rt, doc, opts);
@@ -301,6 +152,7 @@
           }
         }
       } catch (e) {}
+      if (!open) flushPendingEffortMemory(null, doc);
     }
 
     function dispatchNonBubblingPointerLeave(btn, doc) {
@@ -1410,6 +1262,7 @@
     }
 
     function formatOrchAuxCompactBadge(auxIdOrText, fallbackTitle) {
+      if (String(auxIdOrText || '').indexOf('el-var:') === 0 && fallbackTitle) return '0·' + String(fallbackTitle).trim().slice(0, 6);
       var probe = (String(auxIdOrText || '') + ' ' + String(fallbackTitle || '')).toLowerCase();
       if (/\bopus\b|claude-opus/.test(probe)) return '0·Op';
       if (/\bsonnet\b|claude-sonnet/.test(probe)) return '0·Sn';
@@ -1693,6 +1546,7 @@
       normalizeEffortToken: normalizeEffortToken,
       readSharedEffortMemory: readSharedEffortMemory,
       writeSharedEffortMemory: writeSharedEffortMemory,
+      flushPendingEffortMemory: flushPendingEffortMemory,
       getRememberedEffort: getRememberedEffort,
       isInsideExcludedZone: isInsideExcludedZone,
       isInsideExcludedZoneForMenuScan: isInsideExcludedZoneForMenuScan,

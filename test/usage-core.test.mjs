@@ -1166,7 +1166,7 @@ test('PR #19: isMainEntry handles Windows Junction / symlinked CLI entrypoints i
   }
 });
 
-test('PR #22: usage rollup disk cache uses ~/.gemini/config, enforces non-symlink/4MB/1200/0o600, supports v1 compat & cold-restart 0-RPC hit', async () => {
+test('PR #22: usage rollup disk cache uses ~/.gemini/config, enforces non-symlink/4MB/4000/0o600, supports v1 compat & cold-restart 0-RPC hit', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
@@ -1251,8 +1251,8 @@ test('PR #22: usage rollup disk cache uses ~/.gemini/config, enforces non-symlin
     if (process.platform !== 'win32') {
       assert.equal(st.mode & 0o777, 0o600, 'POSIX cache file mode must be 0o600');
     }
-    const cacheSrc = fs.readFileSync(new URL('../src/daemon/telemetry-cache.mjs', import.meta.url), 'utf8');
-    assert.match(cacheSrc, /writeFileAtomicSync\(cacheFile,\s*serialized,\s*\{\s*mode:\s*0o600\s*\}\)/, 'Must write cache via writeFileAtomicSync with mode 0o600');
+    const cacheSrc = fs.readFileSync(new URL('../src/daemon/telemetry-cache-wal.mjs', import.meta.url), 'utf8');
+    assert.match(cacheSrc, /writeFileAtomicSyncFn\(cacheFile,\s*payload\.serialized,\s*\{\s*mode:\s*0o600\s*\}\)/, 'Must write cache via writeFileAtomicSync with mode 0o600');
 
     // 3. Cold restart: Daemon #2 serves list-summaries & fetch-batch with 0 trajectory RPCs
     const daemon2 = new PrismDaemon({ rootDir: repoRoot, usageCachePath: explicitPath, silent: true });
@@ -1316,11 +1316,11 @@ test('PR #22: usage rollup disk cache uses ~/.gemini/config, enforces non-symlin
     const daemonBig = new PrismDaemon({ rootDir: repoRoot, usageCachePath: bigPath, silent: true });
     assert.equal(daemonBig._loadUsageDiskCache().size, 0, 'Oversize (>4MB) cache file must be ignored');
 
-    // 6. > 1200 records per scope trimmed to newest 1200 on flush
-    const capPath = path.join(tmpCfg, 'cap-1200.json');
+    // 6. > 4000 records per scope trimmed to newest 4000 on flush
+    const capPath = path.join(tmpCfg, 'cap-4000.json');
     const daemonCap = new PrismDaemon({ rootDir: repoRoot, usageCachePath: capPath, silent: true });
     const makeUuid = (i) => `22222222-2222-4222-8222-${String(i).padStart(12, '0')}`;
-    for (let i = 0; i < 1250; i++) {
+    for (let i = 0; i < 4050; i++) {
       const id = makeUuid(i);
       daemonCap._putUsageDiskCache(id, 2, 1700000000 + i, {
         cascadeId: id,
@@ -1333,8 +1333,8 @@ test('PR #22: usage rollup disk cache uses ~/.gemini/config, enforces non-symlin
     daemonCap._flushUsageDiskCache();
     const savedCap = JSON.parse(fs.readFileSync(capPath, 'utf8'));
     const savedKeys = Object.keys(savedCap.scopes.local);
-    assert.equal(savedKeys.length, 1200, 'Per-scope cache must trim to at most 1200 records');
-    assert.ok(savedCap.scopes.local[makeUuid(1249)], 'Newest record must be retained');
+    assert.equal(savedKeys.length, 4000, 'Per-scope cache must trim to at most 4000 records');
+    assert.ok(savedCap.scopes.local[makeUuid(4049)], 'Newest record must be retained');
     assert.equal(savedCap.scopes.local[makeUuid(0)], undefined, 'Oldest records must be evicted');
 
     // 7. Symlink target refused on both read and write (victim untouched)
@@ -2768,7 +2768,7 @@ test('PR #33 hardening: renderer-rpc-adapter O(1) 1024 cap truncation, recency o
   assert.equal(norm.trajectorySummaries[mkGuid(7)].lastModifiedTime, new Date(baseSec * 1000).toISOString());
 });
 
-test('PR #33 hardening: home-studio-panel BigInt safety in >1200 cache trim, JSON.stringify replacer, delta gmCount, and liveQuotaSnap.conversations', async () => {
+test('PR #33 hardening: home-studio-panel BigInt safety in >4000 cache trim, JSON.stringify replacer, delta gmCount, and liveQuotaSnap.conversations', async () => {
   const homeStudioPanel = require('../home-studio-panel.js');
   const prevWin = globalThis.window;
   const prevDoc = globalThis.document;
@@ -2783,9 +2783,9 @@ test('PR #33 hardening: home-studio-panel BigInt safety in >1200 cache trim, JSO
   const dKey = usageCore.homeDayKey(new Date(baseSec * 1000));
 
   try {
-    // Seed 1202 existing cache entries so flushing exercises the >1200 sort & slice path
+    // Seed 4002 existing cache entries so flushing exercises the >4000 sort & slice path
     const initialCache = {};
-    for (let i = 0; i < 1202; i += 1) {
+    for (let i = 0; i < 4002; i += 1) {
       initialCache[`old-${i}`] = {
         cascadeId: `old-${i}`,
         stepCount: 2,
@@ -2819,7 +2819,7 @@ test('PR #33 hardening: home-studio-panel BigInt safety in >1200 cache trim, JSO
           scopeKey: 'local',
           summaries: [
             // ISO string in lastModifiedTime + BigInt stepCount
-            { id: 'old-1201', stepCount: 10n, lastModifiedTime: new Date((baseSec + 100) * 1000).toISOString(), workspace: 'proj-a' },
+            { id: 'old-4001', stepCount: 10n, lastModifiedTime: new Date((baseSec + 100) * 1000).toISOString(), workspace: 'proj-a' },
             // BigInt raw fields seeded via bridge record (tests JSON.stringify BigInt replacer & hasRealUsage)
             { id: 'big-raw-1', stepCount: 4n, lastModifiedSec: BigInt(baseSec + 300), workspace: 'proj-a' },
           ],
@@ -2852,13 +2852,13 @@ test('PR #33 hardening: home-studio-panel BigInt safety in >1200 cache trim, JSO
           ],
         }),
         fetchBatch: async (items) => {
-          const hitOld = items.find((x) => x.id === 'old-1201');
+          const hitOld = items.find((x) => x.id === 'old-4001');
           if (hitOld) deltaReqOffset = hitOld.gmOffset;
           return {
             ok: true,
             scopeKey: 'local',
             records: items.map((it) =>
-              it.id === 'old-1201'
+              it.id === 'old-4001'
                 ? {
                     id: it.id,
                     mode: 'delta',
@@ -2903,7 +2903,7 @@ test('PR #33 hardening: home-studio-panel BigInt safety in >1200 cache trim, JSO
       runGuardedMut: (fn) => fn(),
     });
 
-    // Test >1200 sort & trim with an actual BigInt lastModifiedSec entry inside usageRecords
+    // Test >4000 sort & trim with an actual BigInt lastModifiedSec entry inside usageRecords
     const savedBridge = globalThis.window.__agPrismUsageBridge;
     globalThis.window.__agPrismUsageBridge = {
       isOnline: () => true,
@@ -2911,7 +2911,7 @@ test('PR #33 hardening: home-studio-panel BigInt safety in >1200 cache trim, JSO
         ok: true,
         scopeKey: 'local',
         summaries: [
-          ...Array.from({ length: 1202 }, (_, i) => ({ id: `old-${i}`, stepCount: 2, lastModifiedSec: baseSec - 5000 + i, workspace: 'proj-a' })),
+          ...Array.from({ length: 4002 }, (_, i) => ({ id: `old-${i}`, stepCount: 2, lastModifiedSec: baseSec - 5000 + i, workspace: 'proj-a' })),
           { id: 'big-sort-top', stepCount: 4n, lastModifiedSec: BigInt(baseSec + 9999), workspace: 'proj-a' },
         ],
         records: [
@@ -2950,12 +2950,12 @@ test('PR #33 hardening: home-studio-panel BigInt safety in >1200 cache trim, JSO
     ctlTrim.flushUsageCacheNow();
     const rawTrimmed = storeMem.get('test:bigint:trim') || '{}';
     const trimmed = JSON.parse(rawTrimmed);
-    assert.equal(ctlTrim.getUsageRecordsCount(), 1200, 'Cache flush must trim >1200 entries (including BigInt lastModifiedSec) down to 1200');
+    assert.equal(ctlTrim.getUsageRecordsCount(), 4000, 'Cache flush must trim >4000 entries (including BigInt lastModifiedSec) down to 4000');
     assert.ok(rawTrimmed.length < 80 * 1024, `Tiered localStorage payload must stay < 80 KB (got ${rawTrimmed.length} chars)`);
     assert.equal(trimmed['old-0'], undefined, 'Oldest entry must be evicted');
     assert.equal(trimmed['big-sort-top'].lastModifiedSec, baseSec + 9999, 'BigInt lastModifiedSec entry must sort to top and serialize cleanly');
     const aggTrim = usageCore.aggregateUsageRollup(Object.values(trimmed), 'all', 0.07, true);
-    assert.equal(aggTrim.tokens, 1200 * 150, 'Hot + cold folded records must preserve 100% of historical tokens');
+    assert.equal(aggTrim.tokens, 4000 * 150, 'Hot + cold folded records must preserve 100% of historical tokens');
     globalThis.window.__agPrismUsageBridge = savedBridge;
 
     // Now test BigInt liveQuotaSnap.conversations + BigInt JSON replacer (0 batch trajectory scan)

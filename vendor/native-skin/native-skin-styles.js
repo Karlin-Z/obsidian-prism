@@ -7,6 +7,7 @@
   if (!G) return;
 
   const STYLE_ID = 'ag-prism-native-skin-css';
+  const STATIC_CARD_EXCL = ':not([role="radio"],[role="checkbox"],[role="option"],[role="tab"],[role="switch"],button,[data-checked],[aria-checked],[aria-selected],[aria-pressed])';
 
   const NATIVE_SKIN_CSS = [
     'html[data-ag-prism-native-skin="1"]{',
@@ -25,9 +26,10 @@
     '&:not([data-ag-ns-palette="host"]) [data-testid="settings-sidebar"] :is(button,a,[role="tab"],[data-testid^="settings-nav-item-"]):hover{background:var(--ag-cs-hover-wash,var(--secondary));color:var(--foreground);}',
     '& [data-testid="settings-sidebar"] :is(button,a,[role="tab"],[data-testid^="settings-nav-item-"]):is([aria-current="page"],[aria-selected="true"],[data-active="true"],[data-selected="true"]){background:var(--ag-ns-nav-bg);color:var(--ag-ns-nav-fg);font-weight:600;box-shadow:none;}',
     '&:not([data-ag-ns-palette="host"]) [data-testid="settings-main-scroller"]{background:var(--content,var(--background));color:var(--foreground);}',
-    '& [data-testid="settings-main-scroller"] :is(.rounded-xl,.rounded-lg,.bg-card,[data-testid="settings-app-version-card"],[data-testid="api-keys-section"],[data-testid^="voice-settings-"],[data-testid^="settings-"][data-testid$="-card"],[data-testid^="settings-"][data-testid$="-section"]){border-radius:var(--ag-ns-rc);box-shadow:none;}',
-    '&:not([data-ag-ns-palette="host"]) [data-testid="settings-main-scroller"] :is(.rounded-xl,.bg-card,[data-testid="settings-app-version-card"],[data-testid="api-keys-section"],[data-testid^="voice-settings-"],[data-testid^="settings-"][data-testid$="-card"],[data-testid^="settings-"][data-testid$="-section"]){background:var(--_k0,var(--card));border:1px solid var(--_kb,var(--border));color:var(--foreground);}',
-    '& [data-testid="settings-main-scroller"] :is(.rounded-xl,.bg-card) :is(.rounded-xl,.bg-card){border-color:transparent;background:transparent;box-shadow:none;}',
+    '& [data-testid="settings-main-scroller"] :is(.rounded-xl,.rounded-lg,.bg-card,[data-testid="settings-app-version-card"],[data-testid="api-keys-section"],[data-testid^="voice-settings-"],[data-testid^="settings-"][data-testid$="-card"],[data-testid^="settings-"][data-testid$="-section"])' + STATIC_CARD_EXCL + '{border-radius:var(--ag-ns-rc);box-shadow:none;}',
+    '&:not([data-ag-ns-palette="host"]) [data-testid="settings-main-scroller"] :is(.rounded-xl,.bg-card,[data-testid="settings-app-version-card"],[data-testid="api-keys-section"],[data-testid^="voice-settings-"],[data-testid^="settings-"][data-testid$="-card"],[data-testid^="settings-"][data-testid$="-section"])' + STATIC_CARD_EXCL + '{background:var(--_k0,var(--card));border:1px solid var(--_kb,var(--border));color:var(--foreground);}',
+    '& [data-testid="settings-main-scroller"] :is(.rounded-xl,.bg-card) :is(.rounded-xl,.bg-card)' + STATIC_CARD_EXCL + '{border-color:transparent;background:transparent;box-shadow:none;}',
+    '& [data-testid="settings-main-scroller"] [role="radiogroup"] [role="radio"].rounded-xl{border-radius:var(--ag-ns-rc);}',
     '& :is([data-testid="settings-search-input"],[data-testid="settings-main-scroller"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),[data-testid="settings-main-scroller"] select,[data-testid="settings-main-scroller"] textarea,[data-testid="settings-main-scroller"] [role="combobox"]){border-radius:var(--ag-ns-ri);box-shadow:none;transition:border-color .14s ease,box-shadow .14s ease;}',
     '&:not([data-ag-ns-palette="host"]) :is([data-testid="settings-search-input"],[data-testid="settings-main-scroller"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),[data-testid="settings-main-scroller"] select,[data-testid="settings-main-scroller"] textarea,[data-testid="settings-main-scroller"] [role="combobox"]){background:var(--_k1,var(--muted));border:1px solid var(--_kb,var(--border));color:var(--foreground);}',
     '& [data-testid="settings-search-input"]::placeholder{color:var(--placeholder,var(--muted-foreground));}',

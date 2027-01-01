@@ -1,21 +1,47 @@
 // Obsidian Prism 存储健康体检、目录索引信号融合与离线归档调度引擎（Tier 1，无原型 Mixin，由 UpdateStorageSubsystem 组合调用）
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { normalizeRendererSummaries } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
 import * as conversationArchive from '../../sidecars/daemon/conversation-archive.mjs';
-import { collectStorageHealthExtrasAsync, buildStorageHealthBase, awaitWatcherHandoffClaim } from '../../sidecars/daemon/brain-archive.mjs';
-import { getGoMemLimitStatus } from '../../sidecars/daemon/gomemlimit-service.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { GUID_RE, resolvePortFileCandidates, discoverActivePort } from './constants.mjs';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
 import { resolveUsageScopeKey, hasRealUsageRecord, evalRendererRpcOnEntry } from './telemetry-scope.mjs';
+import {
+  resolveWatcherPidFilePath,
+  resolveWatcherExePath,
+  resolveUsableOneShotWatcherExe,
+  isLocalWatcherAlive,
+  isWindowsHostSidecarJobObject,
+  attachWatcherFastFailMonitor,
+} from './online-archive-fallback.mjs';
+import {
+  getCachedStorageHealthIfFresh,
+  recordStorageHealthCache,
+  runPrepareRestoreStep,
+  syncCatalogIndexForStorageAction,
+  collectStorageMemoryStats,
+  runStorageDetailStep,
+  runPrepareArchiveStep,
+  runArchiveAndRestartStep,
+} from './storage-guard-action-steps.mjs';
+export {
+  resolveWatcherPidFilePath,
+  resolveWatcherExePath,
+  resolveUsableOneShotWatcherExe,
+  isLocalWatcherAlive,
+  isWindowsHostSidecarJobObject,
+};
 import serviceLocale from '../utils/service-locale.cjs';
 import storageMessages from '../utils/service-messages-storage.cjs';
 
 const { resolveServiceLocale } = serviceLocale;
 const { getStorageMessage } = storageMessages;
+
+const lazyMod = (load) => { let m, p; return () => m ? Promise.resolve(m) : (p ||= load().then((x) => (m = x), (e) => { p = null; throw e; })); };
+const loadRendererRpcAdapter = lazyMod(() => import('../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs'));
+const loadBrainArchive = lazyMod(() => import('../../sidecars/daemon/brain-archive.mjs'));
+const loadGoMemLimitService = lazyMod(() => import('../../sidecars/daemon/gomemlimit-service.mjs'));
 
 function resolveGuardActionLang(upd, rawInput = null) {
   return resolveServiceLocale({
@@ -213,9 +239,13 @@ export async function checkActiveHostIdleState(upd, _testOverrides = null) {
   for (const entry of localEntries) {
     try {
       const val = await evalRendererRpcOnEntry(entry, 'CheckHostIdleState', {}, 4000, { useSend: true });
-      if (val && val.ok && val.data && val.data.idle === false) {
-        return val.data;
+      if (val && val.ok === true && val.data && typeof val.data.idle === 'boolean') {
+        if (val.data.idle === false) {
+          return val.data;
+        }
+        continue;
       }
+      return { idle: false, runningCount: 0, domBusy: false, reason: 'probe-unverified' };
     } catch {
       return { idle: false, runningCount: 0, domBusy: false, reason: 'probe-failed' };
     }
@@ -270,60 +300,6 @@ export async function snapshotUsageBeforeArchive(upd, candidateItems = [], { max
   return { fetched, flushed: true };
 }
 
-function resolveLocalPrismFile(name, { platform = process.platform, env = process.env, homeDir = os.homedir() } = {}) {
-  if (platform === 'win32') {
-    const base = typeof env?.LOCALAPPDATA === 'string' && env.LOCALAPPDATA.trim() ? env.LOCALAPPDATA.trim() : path.join(homeDir, 'AppData', 'Local');
-    return path.join(base, 'obsidian-prism', name);
-  }
-  return platform === 'darwin' && name === '.watch.pid' ? path.join(homeDir, 'Library', 'Application Support', 'obsidian-prism', name) : '';
-}
-
-export const resolveWatcherPidFilePath = (opts = {}) => resolveLocalPrismFile('.watch.pid', opts);
-export const resolveWatcherExePath = (opts = {}) =>
-  typeof opts?.watcherExePath === 'string' ? opts.watcherExePath.trim() : resolveLocalPrismFile('obsidian-prism-watcher.exe', opts);
-
-function resolveUsableOneShotWatcherExe(_testOverrides = null) {
-  const platform = _testOverrides?.platform || process.platform;
-  if (platform !== 'win32') return '';
-  const exePath = resolveWatcherExePath({ platform, env: _testOverrides?.env || process.env, homeDir: _testOverrides?.homeDir || os.homedir(), watcherExePath: _testOverrides?.watcherExePath });
-  if (!exePath) return '';
-  if (_testOverrides?.watcherExeExists === true) return exePath;
-  try {
-    if (!fs.existsSync(exePath)) return '';
-    const st = assertNotSymlinkSync(exePath, 'watcher exe');
-    return st && st.isFile() && st.size > 0 ? exePath : '';
-  } catch { return ''; }
-}
-
-export function isLocalWatcherAlive(_testOverrides = null) {
-  if (typeof _testOverrides?.watcherAlive === 'boolean') return _testOverrides.watcherAlive;
-  if (typeof _testOverrides?.watcherAlive === 'function') return Boolean(_testOverrides.watcherAlive());
-  // 既有单测注入 spawnHook 但未显式指定 watcherAlive 时走回退 spawn，避免受本机真实 Watcher 干扰
-  if (typeof _testOverrides?.spawnHook === 'function') return false;
-  const pidFile = typeof _testOverrides?.watcherPidFile === 'string'
-    ? _testOverrides.watcherPidFile.trim()
-    : resolveWatcherPidFilePath({ platform: _testOverrides?.platform || process.platform, env: _testOverrides?.env || process.env, homeDir: _testOverrides?.homeDir || os.homedir() });
-  if (!pidFile || !fs.existsSync(pidFile)) return false;
-  try {
-    const st = assertNotSymlinkSync(pidFile, 'watcher pid');
-    if (!st || !st.isFile() || st.size > 64) return false;
-    const raw = fs.readFileSync(pidFile, 'utf8').trim();
-    if (!/^\d+$/.test(raw)) return false;
-    const pid = parseInt(raw, 10);
-    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
-    const killFn = typeof _testOverrides?.killFn === 'function' ? _testOverrides.killFn : process.kill;
-    try { killFn(pid, 0); return true; } catch (err) { return err?.code === 'EPERM'; }
-  } catch { return false; }
-}
-
-export function isWindowsHostSidecarJobObject(_testOverrides = null) {
-  if ((_testOverrides?.platform || process.platform) !== 'win32') return false;
-  if (typeof _testOverrides?.inHostJobObject === 'boolean') return _testOverrides.inHostJobObject;
-  const argv = Array.isArray(_testOverrides?.execArgv) ? _testOverrides.execArgv : process.execArgv || [];
-  if (argv.some((a) => /sidecar_sdk/i.test(String(a || '')))) return true;
-  return /^(?:antigravity|agy)\.exe$/i.test(path.win32.basename(String(_testOverrides?.execPath || process.execPath || '')));
-}
-
 export function scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverrides = null) {
   const payload = {
     ...taskPayload,
@@ -353,7 +329,9 @@ export function scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverride
         if (!child) throw new Error('spawn returned null');
         if (typeof child.on === 'function') child.on('error', () => {});
         if (typeof child.unref === 'function') child.unref();
-        return { spawned: true, method: 'watcher-oneshot-handoff', taskId: handed.payload.id, pendingFile: handed.filePath, watcherExe, pid: child.pid || null };
+        const resObj = { spawned: true, method: 'watcher-oneshot-handoff', taskId: handed.payload.id, pendingFile: handed.filePath, watcherExe, pid: child.pid || null };
+        Object.defineProperty(resObj, '_child', { value: child, enumerable: false });
+        return resObj;
       } catch {
         try { if (handed?.filePath && fs.existsSync(handed.filePath)) fs.unlinkSync(handed.filePath); } catch {}
         if (handed) try { arch.clearActiveArchiveTask?.(payload.archiveDir); } catch {}
@@ -368,15 +346,22 @@ export function scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverride
 
 export async function scheduleOfflineArchiveTaskAndAwaitClaim(upd, arch, taskPayload, _testOverrides = null) {
   const res = scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverrides);
-  if (!res?.spawned || (res.method !== 'watcher-handoff' && res.method !== 'watcher-oneshot-handoff')) return res;
-  const shouldVerifyClaim = !_testOverrides || _testOverrides.verifyWatcherClaim === true || Number.isFinite(_testOverrides.watcherClaimTimeoutMs) || typeof _testOverrides.onPendingWritten === 'function';
+  if (!res?.spawned) return res?.code === 'WATCHER_REQUIRED_WIN32_SIDECAR' ? { ...res, fallbackOnline: true } : res;
+  if (res.method !== 'watcher-handoff' && res.method !== 'watcher-oneshot-handoff') return res;
+  const shouldVerifyClaim = res.method === 'watcher-oneshot-handoff' && Boolean(res._child) || !_testOverrides || _testOverrides.verifyWatcherClaim === true || Number.isFinite(_testOverrides.watcherClaimTimeoutMs) || typeof _testOverrides.onPendingWritten === 'function';
   if (!shouldVerifyClaim || _testOverrides?.verifyWatcherClaim === false) return res;
-  const claim = await awaitWatcherHandoffClaim({
-    arch, archiveDir: taskPayload.archiveDir, taskId: res.taskId, pendingFile: res.pendingFile,
-    timeoutMs: _testOverrides?.watcherClaimTimeoutMs ?? 6500, pollMs: _testOverrides?.watcherClaimPollMs ?? 100,
-    lang: resolveGuardActionLang(upd, { lang: taskPayload.lang }), onPendingWritten: _testOverrides?.onPendingWritten || null,
-  });
-  return claim.claimed ? { ...res, claimed: true } : { ...res, spawned: false, ok: false, claimed: false, code: claim.code, error: claim.error };
+  const mon = res.method === 'watcher-oneshot-handoff' && res._child ? attachWatcherFastFailMonitor(res._child) : null;
+  try {
+    const { awaitWatcherHandoffClaim } = await loadBrainArchive();
+    const claim = await awaitWatcherHandoffClaim({
+      arch, archiveDir: taskPayload.archiveDir, taskId: res.taskId, pendingFile: res.pendingFile,
+      timeoutMs: _testOverrides?.watcherClaimTimeoutMs ?? 6500, pollMs: _testOverrides?.watcherClaimPollMs ?? 100,
+      lang: resolveGuardActionLang(upd, { lang: taskPayload.lang }), onPendingWritten: _testOverrides?.onPendingWritten || null,
+      shouldAbort: mon?.shouldAbort || null,
+    });
+    if (claim.claimed) return { ...res, claimed: true };
+    return { ...res, spawned: false, ok: false, claimed: false, code: claim.code, error: claim.error, ...(claim.aborted ? { fallbackOnline: true, fastFailed: true } : {}) };
+  } finally { mon?.cleanup?.(); }
 }
 
 export function resolveCdpQuitTarget(upd, _testOverrides = null) {
@@ -466,167 +451,54 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
     }
     acquiredArchiveLock = true;
   }
+
   try {
     const arch = conversationArchive;
     const now = Number.isFinite(_testOverrides?.now) ? _testOverrides.now : Date.now();
     const forceFresh = Boolean(rawInput?.force);
     const labels = typeof arch.getStorageWorkbenchLabels === 'function' ? arch.getStorageWorkbenchLabels(reqLang) : null;
-    const fmtBatches = (list) =>
-      list.map((b) => [
-        b.batchName,
-        `${b.batchName} (${b.movedCount || 0}/${Number(b.movedMb) >= 1024 ? `${(Number(b.movedMb) / 1024).toFixed(2)} GB` : `${Math.round(Number(b.movedMb) || 0)} MB`})`,
-      ]);
     const convDir = _testOverrides?.convDir || arch.getDefaultConversationsDir();
     const archiveDir = _testOverrides?.archiveDir || arch.getDefaultArchiveDir();
+
     let convDirMtimeMs = 0;
     try { convDirMtimeMs = (await fs.promises.stat(convDir)).mtimeMs || 0; } catch {}
-    if (action === 'storage-health' && !forceFresh && upd._storageHealthCache) {
-      const sameConvDir = convDirMtimeMs > 0 && upd._storageHealthConvMtimeMs === convDirMtimeMs && !upd._storageHealthCache.warn;
-      const idleStreak = sameConvDir ? Math.max(0, Number(upd._storageHealthIdleStreak) || 0) : 0;
-      const effectiveTtlMs = sameConvDir ? Math.min(30 * 60 * 1000, 300000 * Math.pow(2, Math.min(3, idleStreak))) : 300000;
-      if (now - upd._storageHealthAt < effectiveTtlMs) return upd._storageHealthCache;
-    }
+
+    const cachedHealth = getCachedStorageHealthIfFresh(upd, { action, forceFresh, convDirMtimeMs, now });
+    if (cachedHealth) return cachedHealth;
 
     if (action === 'prepare-restore') {
-      const batches = (typeof arch.listArchiveBatchesAsync === 'function' ? await arch.listArchiveBatchesAsync(archiveDir) : arch.listArchiveBatches(archiveDir)).slice(0, 12);
-      const batchRes = resolveValidatedArchiveBatch(batches, rawInput, { reqLang, requireNonEmpty: false });
-      if (!batchRes.ok) {
-        return {
-          ...batchRes.errorResult,
-          action,
-          ...(batchRes.errorResult.code === 'BATCH_NOT_FOUND' && labels ? { labels } : {}),
-        };
-      }
-      const matched = batchRes.batch;
-      const scriptPath = path.join(upd.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-      const helpers = arch.writeHelperScripts({ scriptPath, archiveDir, restoreBatch: matched.batchName, writeArchiveScript: false, writeRestoreScript: true, lang: reqLang });
-      const chipText = labels?.restoreReadyTpl ? labels.restoreReadyTpl.replace('{0}', matched.batchName).replace('{1}', helpers.restoreScriptPath) : `${matched.batchName}: ${helpers.restoreScriptPath}`;
-      return {
-        ok: true, action, batchName: matched.batchName, batches, wbB: fmtBatches(batches), ...helpers, chipText, clipPath: helpers.restoreScriptPath,
-        ...(labels ? { labels, wbL: [labels.summary, labels.archiveOldMain, labels.restoreBtn, labels.refreshBtn] } : {}),
-      };
+      const stepRes = await runPrepareRestoreStep({
+        upd, arch, action, archiveDir, rawInput, reqLang, labels, resolveValidatedArchiveBatch,
+      });
+      return stepRes;
     }
 
-    let liveSummaries = null;
-    let visibleMainIds = [];
-    let pageSubagents = [];
-    if (typeof arch.awaitCatalogIndexQueueAsync === 'function') await arch.awaitCatalogIndexQueueAsync(archiveDir);
-    const existingIdx = typeof arch.loadCatalogIndexAsync === 'function' ? await arch.loadCatalogIndexAsync(archiveDir) : arch.loadCatalogIndex(archiveDir);
-    const parsedUpdatedAt = existingIdx?.updatedAt ? Date.parse(existingIdx.updatedAt) : NaN;
-    const idxAgeMs = Number.isFinite(parsedUpdatedAt) ? Math.max(0, now - parsedUpdatedAt) : Infinity;
-    const bootSessions = upd?.getSessions?.();
-    const hasActiveBootOrHealSession = bootSessions
-      ? Array.from(bootSessions.values()).some((s) => s && !s.session?.closed && (s.sidebarHostVerified === false || s._healing === true || s._applyingChannels === true || Number(s._coldBootUntilMs || 0) > now))
-      : false;
-    const inColdBootDefer = action === 'storage-health' && !forceFresh && !rawInput?.bypassColdDefer && (rawInput?.deferColdStart === true || hasActiveBootOrHealSession);
-    const mustRefreshIndex = !inColdBootDefer && (action === 'prepare-archive' || action === 'archive-and-restart' || forceFresh || !existingIdx || idxAgeMs > 1800000 || (action === 'storage-health' && !upd._lastStorageIndexRefreshAt));
+    await syncCatalogIndexForStorageAction({
+      upd, arch, convDir, archiveDir, action, forceFresh, rawInput, now,
+      collectArchiveExtraSignalsAsync, rememberVisibleMainIds, loadRendererRpcAdapter,
+    });
 
-    if (mustRefreshIndex) {
-      const warmReaderSums = upd.telemetry?.getWarmReaderSummaries?.();
-      upd.telemetry?.beginActivity?.();
-      try {
-        const client = await upd.telemetry.ensureLsClient();
-        const raw = await client.call('GetAllCascadeTrajectories', { excludeSubtrajectories: false, maxEntries: 4096, includeVisibleMainIds: true });
-        if (raw?.trajectorySummaries && Object.keys(raw.trajectorySummaries).length > 0) liveSummaries = raw.trajectorySummaries;
-        if (Array.isArray(raw?.visibleMainIds) && raw.visibleMainIds.length > 0) {
-          visibleMainIds = raw.visibleMainIds;
-          rememberVisibleMainIds(upd, visibleMainIds);
-        }
-        if (Array.isArray(raw?.discoveredSubagentIds) && raw.discoveredSubagentIds.length > 0) {
-          pageSubagents = raw.discoveredSubagentIds;
-          upd.telemetry.rememberDiscoveredSubagentList(pageSubagents, 'local');
-        }
-      } catch {
-      } finally {
-        upd.telemetry?.endActivity?.();
-      }
-      if (!liveSummaries && warmReaderSums && Object.keys(warmReaderSums).length > 0) liveSummaries = warmReaderSums;
-      const extraSignals = await collectArchiveExtraSignalsAsync(upd, convDir, visibleMainIds, pageSubagents);
-      const hasSignalData = Boolean(liveSummaries && Object.keys(liveSummaries).length > 0) || extraSignals.protectedMainIds.size > 0 || extraSignals.discoveredSubagents.size > 0;
-      if (hasSignalData) {
-        try {
-          if (typeof arch.saveCatalogIndexAsync === 'function') await arch.saveCatalogIndexAsync(archiveDir, liveSummaries || {}, { mergeExisting: true, extraSignals });
-          else arch.saveCatalogIndex(archiveDir, liveSummaries || {}, { mergeExisting: true, extraSignals });
-          upd._lastStorageIndexRefreshAt = now;
-        } catch {}
-      }
-    } else {
-      if (!inColdBootDefer) {
-        try {
-          const sessions = upd.getSessions();
-          if (sessions && typeof sessions.values === 'function') {
-            let localEntry = null;
-            for (const entry of sessions.values()) {
-              if (!entry || entry.session?.closed || typeof entry.session?.send !== 'function') continue;
-              if (resolveUsageScopeKey({ entry }) === 'local') { localEntry = entry; break; }
-            }
-            if (localEntry) {
-              const val = await evalRendererRpcOnEntry(localEntry, 'GetAllCascadeTrajectories', { includeVisibleMainIds: true, signalsOnly: true }, 2500, { useSend: true }).catch(() => null);
-              if (val && val.ok && val.data) {
-                const normSig = normalizeRendererSummaries(val.data);
-                if (Array.isArray(normSig?.visibleMainIds) && normSig.visibleMainIds.length > 0) {
-                  visibleMainIds = normSig.visibleMainIds;
-                  rememberVisibleMainIds(upd, visibleMainIds);
-                }
-                if (Array.isArray(normSig?.discoveredSubagentIds) && normSig.discoveredSubagentIds.length > 0) {
-                  pageSubagents = normSig.discoveredSubagentIds;
-                  upd.telemetry.rememberDiscoveredSubagentList(pageSubagents, 'local');
-                }
-              }
-            }
-          }
-        } catch {}
-      }
-      const extraSignals = await collectArchiveExtraSignalsAsync(upd, convDir, visibleMainIds, pageSubagents);
-      const prevEntries = existingIdx?.entries || {};
-      let hasUnsavedDelta = false;
-      for (const cid of extraSignals.discoveredSubagents.keys()) {
-        if (extraSignals.protectedMainIds.has(cid) || extraSignals.chapterTitleIds.has(cid)) continue;
-        if (!prevEntries[cid] || prevEntries[cid].subagent !== true) { hasUnsavedDelta = true; break; }
-      }
-      if (!hasUnsavedDelta) {
-        for (const mid of extraSignals.protectedMainIds) {
-          if (!prevEntries[mid] || prevEntries[mid].protectedMain !== true) { hasUnsavedDelta = true; break; }
-        }
-      }
-      if (hasUnsavedDelta) {
-        try {
-          if (typeof arch.saveCatalogIndexAsync === 'function') await arch.saveCatalogIndexAsync(archiveDir, {}, { mergeExisting: true, extraSignals });
-          else arch.saveCatalogIndex(archiveDir, {}, { mergeExisting: true, extraSignals });
-          upd._lastStorageIndexRefreshAt = now;
-        } catch {}
-      }
-    }
-
-    let lsMemoryMb = null;
-    let prefetchedAgyFamilyStats = null;
-    if (Number.isFinite(_testOverrides?.lsMemoryMb)) {
-      lsMemoryMb = Number(_testOverrides.lsMemoryMb);
-    } else if (typeof _testOverrides?.getMemoryStats === 'function') {
-      const mem = await _testOverrides.getMemoryStats();
-      if (mem?.ok && Number.isFinite(mem.totalMb)) lsMemoryMb = mem.totalMb;
-    } else if (!_testOverrides?.convDir) {
-      if (!Number.isFinite(Number(_testOverrides?.agyFamilyMb)) && typeof _testOverrides?.getAgyFamilyMemoryStats !== 'function' && typeof arch.getCombinedMemoryStatsAsync === 'function') {
-        const combined = await arch.getCombinedMemoryStatsAsync();
-        if (combined?.ls?.ok && Number.isFinite(combined.ls.totalMb) && combined.ls.totalMb > 0) lsMemoryMb = combined.ls.totalMb;
-        if (combined?.agyFamily) prefetchedAgyFamilyStats = combined.agyFamily;
-      } else {
-        const mem = await arch.getLanguageServerMemoryStatsAsync();
-        if (mem?.ok && Number.isFinite(mem.totalMb) && mem.totalMb > 0) lsMemoryMb = mem.totalMb;
-      }
-    }
-
-    const subagentHours = Number.isFinite(Number(rawInput?.subagentMaxAgeHours)) ? Number(rawInput.subagentMaxAgeHours) : arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS;
+    const { lsMemoryMb, prefetchedAgyFamilyStats } = await collectStorageMemoryStats({ arch, _testOverrides });
+    const subagentHours = Number.isFinite(Number(rawInput?.subagentMaxAgeHours))
+      ? Number(rawInput.subagentMaxAgeHours)
+      : arch.AUTO_ARCHIVE_SUBAGENT_MAX_AGE_HOURS;
     const scanArgs = { convDir, archiveDir, summaries: null, subagentMaxAgeHours: subagentHours, lsMemoryMb, now };
     const scan = typeof arch.scanConversationStorageAsync === 'function'
       ? await arch.scanConversationStorageAsync(scanArgs)
       : (await arch.awaitCatalogIndexQueueAsync?.(archiveDir), arch.scanConversationStorage(scanArgs));
-    const batches = typeof arch.listArchiveBatchesAsync === 'function' ? await arch.listArchiveBatchesAsync(archiveDir) : arch.listArchiveBatches(archiveDir);
+    const batches = typeof arch.listArchiveBatchesAsync === 'function'
+      ? await arch.listArchiveBatchesAsync(archiveDir)
+      : arch.listArchiveBatches(archiveDir);
     const recentBatches = batches.slice(0, 12);
+
     const cachedBrain =
       action === 'archive-and-restart' && !forceFresh && upd._storageHealthCache && now - (upd._storageHealthAt || 0) < 120000
         ? { brainMb: upd._storageHealthCache.brainMb, brainCount: upd._storageHealthCache.brainCount }
         : null;
+    const [{ collectStorageHealthExtrasAsync, buildStorageHealthBase }, { getGoMemLimitStatus }] = await Promise.all([
+      loadBrainArchive(),
+      loadGoMemLimitService(),
+    ]);
     const extras = await collectStorageHealthExtrasAsync({
       convDir, scanTotalMb: scan.totalMb, lsMemoryMb: scan.lsMemoryMb, _testOverrides, cachedBrain,
       getAgyFamilyMemoryStats: prefetchedAgyFamilyStats ? async () => prefetchedAgyFamilyStats : arch.getAgyFamilyMemoryStatsAsync,
@@ -640,139 +512,24 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
     });
 
     if (action === 'storage-detail') {
-      const topConsumers = Array.isArray(scan.topConsumers) ? scan.topConsumers : [];
-      const detailObj = { ...base, subagentMaxAgeHours: subagentHours, topConsumers, batches: recentBatches };
-      const detailText =
-        typeof arch.formatStorageDetailReport === 'function' ? arch.formatStorageDetailReport(detailObj, reqLang) : '';
-      return {
-        ...detailObj,
-        detailText,
-        wbB: fmtBatches(recentBatches),
-        ...(labels ? { labels, wbL: [labels.summary, labels.archiveOldMain, labels.restoreBtn, labels.refreshBtn] } : {}),
-      };
+      return runStorageDetailStep({ arch, base, scan, subagentHours, recentBatches, labels, reqLang });
     }
-
     if (action === 'prepare-archive') {
-      const mode = rawInput?.mode === 'subagents+old-main' || rawInput?.oldMain === true ? 'subagents+old-main' : 'subagents';
-      if (mode === 'subagents+old-main' && rawInput?.confirm !== true) {
-        return { ok: false, action, error: 'confirmation_required', mode };
-      }
-      const snapshotTargets =
-        mode === 'subagents+old-main'
-          ? [...(scan.archivableSubagents || []), ...(scan.archivableOldMain || [])]
-          : [...(scan.archivableSubagents || [])];
-      if (snapshotTargets.length > 0 && !_testOverrides?.skipUsageSnapshot) {
-        await snapshotUsageBeforeArchive(upd, snapshotTargets).catch(() => {});
-      }
-      const scriptPath = path.join(upd.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-      const helpers = arch.writeHelperScripts({
-        scriptPath,
-        archiveDir,
-        mode,
-        subagentMaxAgeHours: subagentHours,
-        writeArchiveScript: true,
-        writeRestoreScript: mode !== 'subagents+old-main',
-        lang: reqLang,
+      const stepRes = await runPrepareArchiveStep({
+        upd, arch, action, base, scan, archiveDir, subagentHours, recentBatches, rawInput, reqLang, labels,
+        _testOverrides, snapshotUsageBeforeArchive,
       });
-      upd.invalidateStorageHealthCache();
-      const fmtMbChip = (v) => (Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(2)} GB` : `${Math.round(Number(v) || 0)} MB`);
-      const totalArchCount = (base.archivableSubagentCount || 0) + (base.archivableOldMainCount || 0);
-      const totalArchMb = (Number(base.archivableSubagentMb) || 0) + (Number(base.archivableOldMainMb) || 0);
-      const extraChip =
-        mode === 'subagents+old-main'
-          ? labels?.oldMainReadyTpl
-            ? labels.oldMainReadyTpl
-                .replace('{0}', String(totalArchCount))
-                .replace('{1}', fmtMbChip(totalArchMb))
-                .replace('{2}', helpers.archiveScriptPath)
-            : `${totalArchCount} (${fmtMbChip(totalArchMb)}) · ${helpers.archiveScriptPath}`
-          : undefined;
-      return {
-        ...base,
-        ...helpers,
-        wbB: fmtBatches(recentBatches),
-        ...(extraChip ? { chipText: extraChip, clipPath: helpers.archiveScriptPath } : {}),
-        ...(labels ? { labels, wbL: [labels.summary, labels.archiveOldMain, labels.restoreBtn, labels.refreshBtn] } : {}),
-      };
+      return stepRes;
     }
-
     if (action === 'archive-and-restart') {
-      if (_testOverrides?.forceBusy !== true) {
-        const idleState = await checkActiveHostIdleState(upd, _testOverrides);
-        if (!idleState?.idle) {
-          return {
-            ok: false,
-            action,
-            code: 'HOST_BUSY',
-            error: getStorageMessage('hostBusyArchive', reqLang),
-            idleState,
-          };
-        }
-      }
-      const snapRes =
-        scan.archivableSubagents?.length > 0 && !_testOverrides?.skipUsageSnapshot
-          ? await snapshotUsageBeforeArchive(upd, scan.archivableSubagents, { maxFetch: 24, timeoutMs: 6000 }).catch(() => ({ fetched: 0, flushed: false }))
-          : { fetched: 0, flushed: true };
-      upd.telemetry.flushUsageDiskCache();
-
-      const cdp = upd.getCdp();
-      let host = null;
-      if (typeof _testOverrides?.detectHost === 'function') {
-        host = await _testOverrides.detectHost();
-      } else if (typeof cdp?.detectRunningAntigravityHost === 'function') {
-        try { host = await cdp.detectRunningAntigravityHost(); } catch {}
-      }
-
-      const cdpTarget = resolveCdpQuitTarget(upd, _testOverrides);
-      const spawnRes = await scheduleOfflineArchiveTaskAndAwaitClaim(upd, arch, {
-        action: 'archive-and-restart',
-        convDir,
-        archiveDir,
-        hostPid: host?.pid || 0,
-        ownDaemonPid: process.pid,
-        cdpPort: cdpTarget.cdpPort,
-        cdpBrowserWsPath: cdpTarget.cdpBrowserWsPath,
-        exePath: host?.exePath || '',
-        gracefulQuit: true,
-        relaunch: true,
-        includeBrain: rawInput?.includeBrain !== false,
-        mode: 'subagents',
-        subagentMaxAgeHours: subagentHours,
-        settleMs: 4000,
-        lang: reqLang,
-      }, _testOverrides);
-      if (spawnRes?.spawned) {
-        upd._autoArchiveExitRan = true;
-        if (!_testOverrides) upd._archiveScheduledAt = Date.now();
-      }
-      upd.invalidateStorageHealthCache();
-      return {
-        ...base,
-        ok: Boolean(spawnRes?.spawned),
-        ...(spawnRes?.spawned
-          ? {}
-          : {
-              code: spawnRes?.code || 'SPAWN_FAILED',
-              error: spawnRes?.error || 'Failed to launch detached archive task',
-              ...(spawnRes?.watcherRequired ? { watcherRequired: true } : {}),
-            }),
-        scheduled: Boolean(spawnRes?.spawned),
-        method: spawnRes?.method || 'custom',
-        snapshottedUsageCount: snapRes.fetched || 0,
-      };
+      const stepRes = await runArchiveAndRestartStep({
+        upd, arch, action, base, scan, convDir, archiveDir, subagentHours, rawInput, reqLang, _testOverrides,
+        checkActiveHostIdleState, snapshotUsageBeforeArchive, readStorageGuardState, getAutoArchiveOnExitSetting,
+        resolveCdpQuitTarget, scheduleOfflineArchiveTaskAndAwaitClaim,
+      });
+      return stepRes;
     }
-
-    const unchangedHealthy =
-      convDirMtimeMs > 0 &&
-      upd._storageHealthConvMtimeMs === convDirMtimeMs &&
-      !base.warn;
-    upd._storageHealthConvMtimeMs = convDirMtimeMs;
-    upd._storageHealthIdleStreak = unchangedHealthy
-      ? Math.min(3, (Number(upd._storageHealthIdleStreak) || 0) + 1)
-      : 0;
-    upd._storageHealthCache = base;
-    upd._storageHealthAt = now;
-    return base;
+    return recordStorageHealthCache(upd, { base, convDirMtimeMs, now });
   } catch (err) {
     return { ok: false, action, error: sanitizeSecretText(err?.message || err) };
   } finally {

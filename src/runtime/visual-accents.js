@@ -295,17 +295,17 @@ push(`${warmLightAcc} ${runRow}[data-selected="true"]`, `${BI}${RG}54% 130% at 0
 push(`${warmLightAcc} ${gRun}`, `${BI}${v('run-wash')}${I};${BS}${IS}#FFFDF9,inset 0 0 0 1px ${cm('20%', '#2A20141C')},0 2px 8px -4px #2A201420${I}`);
 }
 }
-const chipSel = DT('step-plan-chip'), askRoSel = DT('ask-question-entry-readonly'), ovRevSel = DT('overview-panel-row-review-detail'), ovDecSel = DT('overview-decorator-row');
+const chipSel = DT('step-plan-chip'), askRoSel = DT('ask-question-entry-readonly'), ovDecSel = DT('overview-decorator-row');
 pushRoot(chipSel, `border:1px solid ${T};${TR}background-color ${PEASE},border-color ${PEASE},box-shadow ${PEASE},color ${PEASE}`);
 pushRoot(`${chipSel}>svg circle:last-child`, `stroke:var(--primary)${I}`);
 pushRoot(`${chipSel}:is(:hover,[aria-expanded="true"],[data-state="open"])`, `${BC}${v('twbd')}${I};${BS}${IS}${v('rtop')},inset 0 0 0 1px ${cmP('20%')}${I}`);
 pushRoot(`${chipSel}:is([aria-expanded="true"],[data-state="open"])`, `background-color:${v('rhov')}${I}`);
 pushRoot(askRoSel, `${BC}${v('twbd')}${I};${BS}${IS}${v('rtop')},0 1px 2px ${cmP('8%')}${I};${TR}border-color ${PEASE},box-shadow ${PEASE}`);
-push(`${R} ${ovRevSel},${R} ${ovDecSel}`, `border-radius:8px;${TR}background-color ${PEASE},box-shadow ${PEASE}`);
-push(`${R} ${ovRevSel}:hover,${R} ${ovDecSel}:hover`, `background-color:${v('rhov')}${I};${BI}${LG}90deg,${cmP('9%')} 0%,${T} 72%)${I};${BS}${IS}${v('rtop')},inset 0 0 0 1px ${v('twbd')}${I}`);
+push(`${R} ${ovDecSel}`, `border-radius:8px;${TR}background-color ${PEASE},box-shadow ${PEASE}`);
+push(`${R} ${ovDecSel}:hover`, `background-color:${v('rhov')}${I};${BI}${LG}90deg,${cmP('9%')} 0%,${T} 72%)${I};${BS}${IS}${v('rtop')},inset 0 0 0 1px ${v('twbd')}${I}`);
 pushRoot('.agy-sheet .rounded-xl.bg-card:not([data-ag-cs-overview-shell="1"]):not(.animate-overview-panel)', `border-radius:12px${I};${BG}var(--_k0)${I};border:1px solid var(--_kb)${I}`);
 const pRoot = `${R}:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])`, rRoot = `${R}:not([data-ag-cs-ignore-rm="1"])`;
-const trSels = [...(emitBub ? [`${bub}::before`, `${bub}::after`] : []), ...(emitDuo ? [`${opt}::after`] : []), chipSel, askRoSel, ovRevSel, ovDecSel];
+const trSels = [...(emitBub ? [`${bub}::before`, `${bub}::after`] : []), ...(emitDuo ? [`${opt}::after`] : []), chipSel, askRoSel, ovDecSel];
 const trSel = (rt) => trSels.map((s) => `${rt} ${s}`).join(',');
 const mCss = (rt, prop, extra) => {
 const svg = emitDuo ? `${active ? '&' : rt} .ag-prism-va-svg{filter:none${I};${prop}${I}}` : '';
@@ -343,7 +343,9 @@ const st = { status: 'active', bubbleStyle: CL, permTone: 'off', mountedIcons: 0
 let unsub = null, rootObs = null, scanT = 0, selfMut = !1, popBound = !1, lastCssSig = '', lastCfg = o.config && typeof o.config === 'object' ? o.config : {};
 function rOpt(){
 const h=doc?.documentElement||null,g=(a,k,f)=>lowStr(ga(h,`data-ag-cs-${a}`)||lastCfg?.[k]||f),tA=lowStr(ga(h,ROOT_ATTR_FILTER[0]));
-const theme=tA==='light'||tA==='dark'?tA:(/(?:^|\s)(?:theme-light|light-theme|light)(?:\s|$)/.test(isStr(doc?.body?.className)?doc.body.className:'')||lowStr(lastCfg?.themeOverride)==='light'?'light':'dark');
+const htb=win?.__agPrismHostThemeBridge||(typeof globalThis!=='undefined'?globalThis.__agPrismHostThemeBridge:null);
+const htbDk=htb?.isAvailable?.(doc,win)?htb.getResolvedDark?.(doc,win):null;
+const theme=tA==='light'||tA==='dark'?tA:(typeof htbDk==='boolean'?(htbDk?'dark':'light'):(/(?:^|\s)(?:theme-light|light-theme|light)(?:\s|$)/.test(isStr(doc?.body?.className)?doc.body.className:'')?'light':'dark'));
 return{theme,palette:g('palette','palette','obsidian'),lightPreset:g('light-preset','lightPreset','crystal'),accent:g('accent','accentTone','follow'),bubbleStyle:st.bubbleStyle,permTone:st.permTone};
 }
 function eSty(){
@@ -354,12 +356,12 @@ if(!el&&isFn(doc.createElement)){el=doc.createElement('style');el.id=STYLE_ID;sa
 if(el&&(sig!==lastCssSig||!el.textContent)){el.textContent=buildVisualAccentsCss(opt);lastCssSig=sig;}
 return el;
 }
-const isGone=()=>st.status==='destroyed',isBor=()=>ga(doc?.documentElement,'data-ag-theme-id')==='borealis',duoOn=()=>st.permTone===DU&&!isBor();
+const isGone=()=>st.status==='destroyed',isExt=()=>{const t=ga(doc?.documentElement,'data-ag-theme-id');return Boolean(t&&t!==CL);},duoOn=()=>st.permTone===DU&&!isExt();
 function aRO(){
 if(rootObs||st.status!=='active'||!doc?.documentElement)return;
 const MO=win?.MutationObserver||(typeof MutationObserver!=='undefined'?MutationObserver:null);
 if(!isFn(MO))return;
-try{rootObs=new MO(()=>{if(st.status==='active'){if(isBor())return clearIcons();eSty();if(duoOn())sScan();}});rootObs.observe(doc.documentElement,{attributes:!0,attributeFilter:ROOT_ATTR_FILTER});}catch{rootObs=null;}
+try{rootObs=new MO(()=>{if(st.status==='active'){if(isExt()){clearIcons();rmNode(doc?.getElementById?.(STYLE_ID));lastCssSig='';return;}eSty();if(duoOn())sScan();}});rootObs.observe(doc.documentElement,{attributes:!0,attributeFilter:ROOT_ATTR_FILTER});}catch{rootObs=null;}
 }
 const dRO=()=>{if(rootObs){try{rootObs.disconnect?.();}catch{}rootObs=null;}};
 const saDiff=(n,k,val)=>{if(ga(n,k)!==val)sa(n,k,val);};
@@ -449,7 +451,7 @@ function sync(nextCfg){
 const cfg=nextCfg&&typeof nextCfg==='object'?nextCfg:{};
 lastCfg=cfg;
 const nb=normalizeBubbleStyle(cfg.userBubbleStyle),np=normalizePermTone(cfg.permissionIconTone);
-if((nb===CL&&np==='off')||isBor()){destroy();return getStatus();}
+if((nb===CL&&np==='off')||isExt()){destroy();return getStatus();}
 st.status='active';st.bubbleStyle=nb;st.permTone=np;eSty();aRO();
 const html=doc?.documentElement;
 if(nb===CL)ra(html,ATTR_BUBBLE);else saDiff(html,ATTR_BUBBLE,nb);

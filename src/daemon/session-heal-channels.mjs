@@ -99,8 +99,22 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
     if (id === 'hostI18n') {
       const enabled = orch.isChannelEnabled(spec, cfg);
       const expectedMode = cfg?.hostLocalization === 'on' ? 'on' : cfg?.hostLocalization === 'off' ? 'off' : 'auto';
-      const shouldPauseIso = expectedMode === 'off' && cfg?.compatSeeded !== true;
       const sig = enabled ? orch.getChannelCfgSig(spec, cfg) : '';
+      if (probe.nativeHostI18nActive === true) {
+        entry.nativeHostI18nActive = true;
+        entry.hostI18nSkippedByNativeI18n = true;
+        entry.hostI18nSkippedByLiveCfg = true;
+        entry.lastHostI18nSig = sig;
+        hostI18nMeta = { expectedMode, shouldPauseIso: false, skippedSameSig: true, hashMismatch: false, needsIsoSync: false, nativeHostI18nActive: true };
+        items.push({ spec, enabled, hasOnDisk: enabled, needsHeal: false, needsCleanup: false, hashMismatch: false, hostI18nMeta });
+        continue;
+      }
+      if (entry.nativeHostI18nActive || entry.hostI18nSkippedByNativeI18n) {
+        entry.nativeHostI18nActive = false;
+        entry.hostI18nSkippedByNativeI18n = false;
+        entry.hostI18nSkippedByLiveCfg = false;
+      }
+      const shouldPauseIso = expectedMode === 'off' && cfg?.compatSeeded !== true;
       const skippedSameSig = Boolean(entry.hostI18nSkippedByLiveCfg && entry.lastHostI18nSig === sig);
       const uncheckedIsoCtxs =
         shouldPauseIso && !entry.isolatedHostI18nPaused

@@ -150,6 +150,20 @@ export function getAutoUpdateSetting(upd) {
   }
 }
 
+export function getThemeAutoUpdateSetting(upd) {
+  try {
+    const cdp = upd.getCdp();
+    return (typeof cdp?.readConfig === 'function' ? cdp.readConfig() : null)?.themeAutoUpdate !== false;
+  } catch { return true; }
+}
+
+export function runThemeAutoUpdateCheck(upd, { allowInTest = false } = {}) {
+  if ((!allowInTest && isAutomatedTestRuntime()) || !upd?.rootDir) return Promise.resolve({ ok: true, skipped: true, updated: [], available: [] });
+  const dlcOpts = upd.channelOrchestrator?._deps?.dlcOpts || {};
+  const dlcService = upd._testDlcService || createDlcManagerService({ baseDir: upd.rootDir, ...dlcOpts });
+  return checkAndAutoUpdateThemes({ dlcService, readConfig: () => upd.getCdp?.()?.readConfig?.() || {}, baseDir: upd.rootDir, dlcOpts, onThemeUpdated: async () => { await upd.channelOrchestrator?.broadcastConfigRefresh?.(); }, log: (m) => upd.log?.(m) });
+}
+
 export async function inspectGitRepoState(upd, { fetchRemote = false } = {}) {
   const repoDir = upd.resolveGitRepoDir();
   const cdp = upd.getCdp();
@@ -530,17 +544,7 @@ export async function runUpdateCheck(upd, { force = false, manual = false, allow
           };
         }
       }
-      if (!isAutomatedTestRuntime() && upd.rootDir) {
-        const dlcOpts = upd.channelOrchestrator?._deps?.dlcOpts || {};
-        void checkAndAutoUpdateThemes({
-          dlcService: createDlcManagerService({ baseDir: upd.rootDir, ...dlcOpts }),
-          readConfig: () => upd.getCdp?.()?.readConfig?.() || {},
-          baseDir: upd.rootDir,
-          dlcOpts,
-          onThemeUpdated: async () => { await upd.channelOrchestrator?.broadcastConfigRefresh?.(); },
-          log: (m) => upd.log?.(m),
-        }).catch(() => {});
-      }
+      void runThemeAutoUpdateCheck(upd).catch(() => {});
       return channelStillCurrent ? upd._lastUpdateState || combined : combined;
     } finally {
       if (upd._updateCheckInFlight === p) {

@@ -75,7 +75,7 @@
     const isDead = () => dead || extDead();
 
     const pending = new Map(), cache = new Map(), inflight = new Map(), animTimers = new Set(), focusRafs = new Set(), openBoxes = new Set();
-    let hoverTmr = 0, syncTmr = 0, reqSeq = 1, allowNative = false, styleEl = null, selfApi = null, basketUnsub = null, basketAcquired = false;
+    let hoverTmr = 0, syncTmr = 0, reqSeq = 1, styleEl = null, selfApi = null, basketUnsub = null, basketAcquired = false;
     const stats = { inlineDiffToggleCount: 0 };
     const mk = (t, c, x, ...ks) => { const e = doc.createElement(t); if (c) e.className = c; if (x != null) e.textContent = String(x); for (const k of ks) if (k) e.appendChild(k); return e; };
     const byId = (id) => (isFn(doc?.getElementById) ? doc.getElementById(id) : null);
@@ -181,7 +181,7 @@
         const wsRoot = payload.workspaceRoot || (isFn(bridge.readWorkspaceRoot) ? bridge.readWorkspaceRoot() : '') || '';
         const chk = await requestCheckPath(payload.uri, wsRoot);
         if (!chk?.ok || chk.sensitive === true || chk.allowed !== true) {
-          return { ok: false, error: chk?.sensitive || chk?.code === 'blocked_sensitive' ? 'blocked_sensitive' : (chk?.code || 'blocked') };
+          return { ok: false, error: chk?.sensitive || chk?.code === 'blocked_sensitive' ? 'blocked_sensitive' : (chk?.code || chk?.error || 'blocked') };
         }
       }
       try {
@@ -351,7 +351,7 @@
       if (!payload.lines.length && !canLs && !canRpc) return false;
 
       const stepStats = { additions: payload.additions || 0, deletions: payload.deletions || 0, isCreated: Boolean(payload.isCreated) };
-      const openSb = () => { allowNative = true; try { badgeEl.click?.(); } finally { allowNative = false; } };
+      const openSb = () => { sa(badgeEl, 'data-ag-bypass-inline-diff', '1'); try { badgeEl.click?.(); } finally { ra(badgeEl, 'data-ag-bypass-inline-diff'); } };
       let curLines = [], curMode = '', curTotalStats = null, expanded = false, expandedGaps = {}, didFocus = false, initAnchor = null, softWrap = false;
 
       const body = mk('div', P + 'body'), bodyWrap = mk('div', P + 'body-wrap', null, body);
@@ -434,9 +434,15 @@
         if (adapted && adapted.lines.length > 0) {
           curLines = adapted.lines; curMode = resp.mode || adapted.mode || 'git-diff'; curTotalStats = { ...resp, ...adapted }; draw(defer);
         } else {
-          const kind = resp?.mode === 'binary' ? 'binary' : (resp?.error === 'blocked_sensitive' || resp?.sensitive === true) ? 'sensitive' : 'empty';
+          const err = String(resp?.error || resp?.reason || '');
+          const kind = resp?.mode === 'binary' ? 'binary'
+            : (err === 'blocked_sensitive' || resp?.sensitive === true) ? 'sensitive'
+            : err === 'not_found' ? 'notFound'
+            : err === 'symlink_blocked' ? 'symlink'
+            : /^(?:timeout|busy|rpc-error|internal_error|read_failed|access_denied)$/i.test(err) ? 'loadFailed'
+            : 'empty';
           bar.syncMeta(payload.fileName, payload.additions, payload.deletions, '');
-          renderDiffBody({ doc, tr, getBasket, bodyEl: body, bodyWrap, cardEl: card, lines: [], stateKind: kind, metaMode: '', totalStats: null, opts: { boxEl: box } });
+          renderDiffBody({ doc, tr, getBasket, bodyEl: body, bodyWrap, cardEl: card, lines: [], stateKind: kind, metaMode: '', totalStats: null, opts: { boxEl: box, onOpenSb: openSb } });
         }
       };
 
@@ -452,7 +458,7 @@
         const eid = reqSeq++; box._agDiffReqId = eid;
         resolveViaLsWithPrivacyGate(payload).then((lsRes) => {
           if (isDead() || box.isConnected === false || box._agDiffReqId !== eid) return;
-          if (lsRes && (lsRes.ok || lsRes.error === 'blocked_sensitive')) { mut(() => applyResp(lsRes, false)); return; }
+          if (lsRes && (lsRes.ok || /^(?:blocked|symlink_blocked|invalid_uri|timeout|rpc-error)/i.test(String(lsRes.error || '')))) { mut(() => applyResp(lsRes, false)); return; }
           if (canRpc) {
             const req = requestDaemon(payload.uri, stepStats, false);
             if (!req) { mut(() => applyResp(null, false)); return; }
@@ -507,7 +513,7 @@
     const onClick = (ev) => {
       try {
         const t = ev?.target; if (isDead() || !t?.closest) return;
-        if (!allowNative && !cl(t, _C + 'box')) { const db = resolveBadge(t); if (db && toggleInlineDiffPreview(db)) { stopEv(ev); return; } }
+        if (!cl(t, _C + 'box, [data-ag-bypass-inline-diff="1"]')) { const db = resolveBadge(t); if (db && toggleInlineDiffPreview(db)) { stopEv(ev); return; } }
         if (cl(t, 'button, [role="button"]')) { if (syncTmr) clearTimeout(syncTmr); syncTmr = setTimeout(() => { syncTmr = 0; if (!isDead()) syncChips(); }, 24); }
       } catch {}
     };

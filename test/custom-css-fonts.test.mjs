@@ -7,7 +7,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { openExternalFileSafe, handleCustomCssOpen, handleCustomCssCreateTemplate, handleCustomCssStatus, handleCustomCssSettingAction } from '../src/daemon/custom-css-loader.mjs';
+import { openExternalFileSafe, handleCustomCssOpen, handleCustomCssCreateTemplate, handleCustomCssStatus, handleCustomCssSettingAction, createConfigDirWatchHandler } from '../src/daemon/custom-css-loader.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -21,8 +21,8 @@ const customAssetsClient = require(path.join(ROOT, 'vendor', 'custom-assets', 'c
 const customAssetsI18n = require(path.join(ROOT, 'vendor', 'custom-assets', 'custom-assets-i18n.js'));
 const terminalFontSync = require(path.join(ROOT, 'vendor', 'custom-assets', 'terminal-font-sync.js'));
 
-const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
-const NON_CJK_6_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
+const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru'];
+const NON_CJK_6_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru'];
 const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 const FORBIDDEN_TERM_RE = /八方旅人|octopath/i;
 
@@ -1162,4 +1162,175 @@ test('Ch19 font payload excludes unrelated preferences and preserves font choice
   assert.equal(first, unrelated);
   assert.ok(!first.includes('unusedFixture'));
   assert.ok(first !== buildCustomAssetsChannel({ ...base, uiFontCustom: 'AnotherFixtureFont' }));
+});
+
+test('Issue #541: non-dev watch handler hot-reloads custom.css (explicit & empty filename), checks aiWatchFiles on empty filename, and respects customCss=off', async () => {
+  await withTempDirAsync(async (dir) => {
+    const cfgPath = path.join(dir, 'config.json');
+    const cssPath = path.join(dir, 'custom.css');
+    const llmPath = path.join(dir, 'llm-profiles.json');
+    fs.writeFileSync(cfgPath, '{"customCss":"on"}', 'utf8');
+    fs.writeFileSync(cssPath, '.a{color:red}', 'utf8');
+    fs.writeFileSync(llmPath, '[]', 'utf8');
+
+    let running = true;
+    let cssEnabled = 'on';
+    let cssReloads = [];
+    let aiReloads = 0;
+    const ch = {
+      isWatchedConfigUnchangedPeek: () => true,
+      refreshCustomAssetsChannel: async (opts) => { cssReloads.push(opts); return { ok: true }; },
+    };
+    const handler = createConfigDirWatchHandler({
+      watchTargetDir: dir,
+      configPath: cfgPath,
+      aiWatchFiles: new Set(['llm-profiles.json', 'obsidian-prism-thought.json']),
+      ch,
+      getCdp: () => ({ readConfig: () => ({ customCss: cssEnabled }) }),
+      isRunning: () => running,
+      scheduleAiReload: () => { aiReloads += 1; },
+      debounceMs: 25,
+    });
+    try {
+      // 1) Spurious unchanged events do not reload
+      assert.equal(handler.handleNonDev('custom.css'), false);
+      assert.equal(handler.handleNonDev(''), false);
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(cssReloads.length, 0);
+      assert.equal(aiReloads, 0);
+
+      // 2) Explicit custom.css edit (including uppercase filename on Windows) triggers debounced forceEval
+      fs.writeFileSync(cssPath, '.a{color:blue}', 'utf8');
+      assert.equal(handler.handleNonDev('custom.css'), false);
+      fs.writeFileSync(cssPath, '.a{color:green}', 'utf8');
+      assert.equal(handler.handleNonDev('custom.css'), false);
+      await new Promise((r) => setTimeout(r, 70));
+      assert.equal(cssReloads.length, 1);
+      assert.deepEqual(cssReloads[0], { forceEval: true });
+
+      // 3) Empty filename fallback detects custom.css edit & aiWatchFiles edit
+      fs.writeFileSync(cssPath, '.a{color:cyan}', 'utf8');
+      const now = Date.now() + 2000;
+      fs.utimesSync(cssPath, now / 1000, now / 1000);
+      assert.equal(handler.handleNonDev(''), false);
+      await new Promise((r) => setTimeout(r, 70));
+      assert.equal(cssReloads.length, 2);
+
+      fs.writeFileSync(llmPath, '[{"id":"1"}]', 'utf8');
+      const t2 = Date.now() + 4000;
+      fs.utimesSync(llmPath, t2 / 1000, t2 / 1000);
+      assert.equal(handler.handleNonDev(''), false);
+      assert.equal(aiReloads, 1);
+
+      // 4) customCss='off' skips refresh
+      cssEnabled = 'off';
+      fs.writeFileSync(cssPath, '.a{color:yellow}', 'utf8');
+      assert.equal(handler.handleNonDev('custom.css'), false);
+      await new Promise((r) => setTimeout(r, 70));
+      assert.equal(cssReloads.length, 2);
+
+      // 5) dispose cancels pending debounce timer
+      cssEnabled = 'on';
+      fs.writeFileSync(cssPath, '.a{color:pink}', 'utf8');
+      handler.handleNonDev('custom.css');
+      handler.dispose();
+      await new Promise((r) => setTimeout(r, 70));
+      assert.equal(cssReloads.length, 2);
+      running = false;
+    } finally {
+      handler.dispose();
+    }
+  });
+});
+
+test('Issue #600: customCss="on" with all fonts="default" never overrides UI/chat/code font tokens unless custom.css declares that domain variable', () => {
+  const defaultCfg = { customCss: 'on', uiFont: 'default', chatFont: 'default', codeFont: 'default', terminalFont: 'default' };
+
+  // 1) Pure custom.css without --ag-prism-*-font declarations (even mentioned inside a comment) -> 0 font bridge rules
+  const commentOnlyCss = '/* --ag-prism-ui-font: Inter; --ag-prism-chat-font: Georgia; --ag-prism-code-font: Fira Code; */\n.demo{color:red;}';
+  assert.equal(customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, commentOnlyCss), '');
+
+  const env = createMockDom();
+  try {
+    customAssetsClient.sync(defaultCfg, { status: 'active', css: '.demo{color:red;}' }, env.doc);
+    assert.equal(env.doc.getElementById(customAssetsClient.UI_FONT_STYLE_ID), null, 'Pure custom.css must not inject #ag-prism-ui-font-style');
+    assert.equal(env.doc.getElementById(customAssetsClient.USER_CSS_STYLE_ID)?.textContent, '.demo{color:red;}');
+
+    // 2) Single-domain declaration: UI font only
+    const uiOnly = customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, ':root{--ag-prism-ui-font:"MiSans";}');
+    assert.ok(uiOnly.includes('--font-sans:var(--ag-prism-ui-font,'), 'UI var declaration must enable UI font bridge');
+    assert.ok(uiOnly.includes('font-family:codicon !important;'), 'UI font bridge must preserve icon immunity');
+    assert.equal(uiOnly.includes('[data-testid="planner-response-text"]'), false, 'UI-only var must not inject chat prose override');
+    assert.equal(uiOnly.includes('--ag-cs-mono-stack'), false, 'UI-only var must not inject code mono stack override');
+
+    // 3) Single-domain declaration: chat font only
+    const chatOnly = customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, ':root{--ag-prism-chat-font:"Lora";}');
+    assert.ok(chatOnly.includes('[data-testid="planner-response-text"]'), 'Chat var declaration must enable chat prose bridge');
+    assert.equal(chatOnly.includes('--ag-sb-font-display'), false, 'Chat-only var must not override global UI display font');
+    assert.equal(chatOnly.includes('--ag-cs-mono-stack'), false, 'Chat-only var must not override code mono stack');
+
+    // 4) Single-domain declaration: code font only
+    const codeOnly = customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, ':root{--ag-prism-code-font:"Iosevka";}');
+    assert.ok(codeOnly.includes('--ag-cs-mono-stack:var(--ag-prism-code-font,'), 'Code var declaration must enable code mono stack');
+    assert.ok(codeOnly.includes('.monaco-editor .view-lines'), 'Code var declaration must bind code surfaces');
+    assert.equal(codeOnly.includes('--ag-sb-font-display'), false, 'Code-only var must not override UI font');
+    assert.equal(codeOnly.includes('[data-testid="planner-response-text"]'), false, 'Code-only var must not override chat font');
+
+    // 5) Explicit non-default fonts continue working cleanly
+    const explicitUi = customAssetsClient.buildGlobalFontBridgeCss({ ...defaultCfg, uiFont: 'inter' }, '.demo{color:blue;}');
+    assert.ok(explicitUi.includes("var(--ag-prism-ui-font, 'Inter'"), 'Explicit uiFont must activate UI bridge');
+    assert.equal(explicitUi.includes('--ag-cs-mono-stack:var(--ag-prism-code-font,'), false, 'Explicit uiFont without code var must not overwrite --ag-cs-mono-stack');
+  } finally {
+    customAssetsClient.destroy(env.doc);
+  }
+});
+
+test('Blind-review [P1-11]: CSS state-machine comment/string/url stripper and zero self-referential --font-sans cycle on chat-only var', () => {
+  const defaultCfg = { customCss: 'on', uiFont: 'default', chatFont: 'default', codeFont: 'default', terminalFont: 'default' };
+
+  // 1) Quoted "/*" and "*/" in content strings must NOT swallow real --ag-prism-ui-font declaration between them
+  const quotedSlashStar = '.a::before{content:"/*"} :root{--ag-prism-ui-font:Inter;} .b::after{content:"*/"}';
+  const uiBridge = customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, quotedSlashStar);
+  assert.ok(uiBridge.includes('--font-sans:var(--ag-prism-ui-font,'), 'Quoted "/*" must not truncate real --ag-prism-ui-font declaration');
+
+  // 2) Escaped quote inside string followed by real declaration works cleanly
+  const escapedQuote = '.a::before{content:"a\\"/*b"} :root{--ag-prism-code-font:"JetBrains Mono";}';
+  const codeBridge = customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, escapedQuote);
+  assert.ok(codeBridge.includes('--ag-cs-mono-stack:var(--ag-prism-code-font,'), 'Escaped quote inside string must not desync parser');
+
+  // 3) Var names inside quoted strings, url(...), or unclosed comments to EOF must NOT trigger false-positive font bridge
+  assert.equal(
+    customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, '.a::before{content:"--ag-prism-ui-font:x"}'),
+    '',
+    'Quoted string containing --ag-prism-ui-font: must not trigger font bridge'
+  );
+  assert.equal(
+    customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, '.a{background:url(data:text/plain,/*--ag-prism-ui-font:x*/--ag-prism-chat-font:y)}'),
+    '',
+    'url(...) payload containing font var names must not trigger font bridge'
+  );
+  assert.equal(
+    customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, '.a{color:red} /* --ag-prism-ui-font: Inter; --ag-prism-chat-font: Lora;'),
+    '',
+    'Unclosed /* comment to EOF must not trigger font bridge'
+  );
+
+  // 4) Single --ag-prism-chat-font declaration with uiFont=default must NOT emit W3C self-referential --font-sans:var(--ag-prism-chat-font,var(--font-sans))
+  const chatOnly = customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, '.scoped{--ag-prism-chat-font:"Lora";}');
+  assert.ok(chatOnly.includes('font-family:var(--ag-prism-chat-font,var(--font-sans));'), 'Chat-only bridge must set font-family cleanly');
+  assert.equal(
+    chatOnly.includes('--font-sans:var(--ag-prism-chat-font,var(--font-sans))'),
+    false,
+    'Chat-only bridge with uiFont=default must NEVER emit self-referential --font-sans cycle'
+  );
+
+  // 5) [R2-P2-7]: Invalid unquoted url(a'b) must NOT swallow to EOF and hide subsequent --ag-prism-ui-font declarations
+  const unquotedQuoteUrl = ".x{background:url(a'b)} :root{--ag-prism-ui-font:Inter;}";
+  const recoveredUi = customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, unquotedQuoteUrl);
+  assert.ok(recoveredUi.includes('--font-sans:var(--ag-prism-ui-font,'), 'Unquoted url(a\'b) must stop at ")" instead of swallowing to EOF');
+  assert.equal(
+    customAssetsClient.buildGlobalFontBridgeCss(defaultCfg, ".x{background:url('https://x.test/) --ag-prism-ui-font:Fake;')}"),
+    '',
+    'Valid quoted url(...) containing ")" and font var text must still be stripped cleanly'
+  );
 });

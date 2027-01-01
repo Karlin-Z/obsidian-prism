@@ -19,7 +19,7 @@ const CODEX_MEDIA_BINDING = '__agPrismCodexMediaRpc';
 const VISUAL_CAPTURE_BINDING = '__agPrismVisualCaptureRpc';
 const THEME_ASSET_BINDING = '__agPrismThemeAssetCall';
 
-const CANONICAL_LANG_VALUES = Object.freeze(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR']);
+const CANONICAL_LANG_VALUES = Object.freeze(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru']);
 const ON_OFF_VALUES = Object.freeze(['on', 'off']);
 const AUTO_ON_OFF_VALUES = Object.freeze(['auto', 'on', 'off']);
 
@@ -95,6 +95,79 @@ function normalizeHiddenDockTabs(raw) {
   return DOCK_TAB_ORDER.filter((t) => seen.has(t)).join(',');
 }
 
+const EFFORT_MEMORY_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+const MAX_EFFORT_MEMORY_KEYS = 32;
+const MAX_THEME_PREFS_THEMES = 16;
+const MAX_THEME_PREFS_KEYS_PER_THEME = 32;
+const MAX_THEME_PREFS_BYTES_PER_THEME = 4096;
+const MAX_THEME_PREF_STRING_LEN = 120;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+function isPlainRecordObject(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const proto = Object.getPrototypeOf(raw);
+  return proto === Object.prototype || proto === null;
+}
+
+function isForbiddenProtoKey(key) {
+  return key === '__proto__' || key === 'constructor' || key === 'prototype';
+}
+
+function validateEffortMemoryMap(raw) {
+  if (!isPlainRecordObject(raw)) return null;
+  if (Object.prototype.hasOwnProperty.call(raw, '__proto__')) return null;
+  const keys = Object.keys(raw);
+  if (keys.length > MAX_EFFORT_MEMORY_KEYS) return null;
+  const out = {};
+  for (const key of keys) {
+    if (isForbiddenProtoKey(key)) return null;
+    if (typeof key !== 'string' || key.length < 1 || key.length > 120 || CONTROL_CHAR_RE.test(key)) return null;
+    const val = raw[key];
+    if (typeof val !== 'string' || !EFFORT_MEMORY_LEVELS.has(val)) return null;
+    out[key] = val;
+  }
+  return out;
+}
+
+function validateSingleThemePrefBucket(raw) {
+  if (!isPlainRecordObject(raw)) return null;
+  if (Object.prototype.hasOwnProperty.call(raw, '__proto__')) return null;
+  const keys = Object.keys(raw);
+  if (keys.length > MAX_THEME_PREFS_KEYS_PER_THEME) return null;
+  const out = {};
+  for (const key of keys) {
+    if (isForbiddenProtoKey(key)) return null;
+    if (typeof key !== 'string' || key.length < 1 || key.length > 64 || CONTROL_CHAR_RE.test(key)) return null;
+    const val = raw[key];
+    if (typeof val === 'boolean') {
+      out[key] = val;
+    } else if (typeof val === 'number' && Number.isFinite(val)) {
+      out[key] = val;
+    } else if (typeof val === 'string' && val.length <= MAX_THEME_PREF_STRING_LEN && !val.includes('\0')) {
+      out[key] = val;
+    } else {
+      return null;
+    }
+  }
+  if (Buffer.byteLength(JSON.stringify(out), 'utf8') > MAX_THEME_PREFS_BYTES_PER_THEME) return null;
+  return out;
+}
+
+function validateThemePrefs(raw) {
+  if (!isPlainRecordObject(raw)) return null;
+  if (Object.prototype.hasOwnProperty.call(raw, '__proto__')) return null;
+  const themeIds = Object.keys(raw);
+  if (themeIds.length > MAX_THEME_PREFS_THEMES) return null;
+  const out = {};
+  for (const themeId of themeIds) {
+    if (isForbiddenProtoKey(themeId) || !THEME_ID_RE.test(themeId)) return null;
+    const bucket = validateSingleThemePrefBucket(raw[themeId]);
+    if (!bucket) return null;
+    out[themeId] = bucket;
+  }
+  return out;
+}
+
 function validateFeaturesConfig(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out = {};
@@ -145,6 +218,9 @@ const CONFIG_SCHEMA = {
   ripple: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', aliasOf: 'homeRipple' }),
   composerRestyle: Object.freeze({ type: 'boolean', default: true, aliasPair: 'composer', aliasKind: 'boolOnOff' }),
   composer: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', aliasOf: 'composerRestyle' }),
+  composerPrismRim: Object.freeze({ type: 'enum', values: Object.freeze(['on', 'silver', 'off']), default: 'on', dockOnly: true }),
+  spinnerTone: Object.freeze({ type: 'enum', values: Object.freeze(['classic', 'camp']), default: 'classic', dockOnly: true }),
+  titlebarIconBlend: Object.freeze({ type: 'boolean', default: true, stringBoolMode: 'notOff', dockOnly: true }),
   placeholderStyle: Object.freeze({ type: 'enum', values: Object.freeze(['studio', 'host']), default: 'studio', aliasPair: 'promptStyle', aliasKind: 'string' }),
   promptStyle: Object.freeze({ type: 'enum', values: Object.freeze(['studio', 'host']), default: 'studio', aliasOf: 'placeholderStyle' }),
   mascot: Object.freeze({ type: 'enum', values: Object.freeze(['crab', 'minis', 'quad', 'quad-minis', 'dual', 'off']), default: 'crab', customValidate: normalizeMascotConfigValue }),
@@ -163,7 +239,8 @@ const CONFIG_SCHEMA = {
   cornerStyle: Object.freeze({ type: 'enum', values: Object.freeze(['sharp', 'balanced', 'soft']), default: 'balanced' }),
   chatFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'system-sans', 'noto-sans', 'inter', 'harmony', 'custom']), default: 'default' }),
   chatFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160 }),
-  uiFontSize: Object.freeze({ type: 'enum', values: Object.freeze(['default', '12px', '14px', '16px']), default: 'default', dockOnly: true }),
+  chatFontWeight: Object.freeze({ type: 'enum', values: Object.freeze(['standard', 'medium']), default: 'standard', dockOnly: true }),
+  uiFontSize: Object.freeze({ type: 'enum', values: Object.freeze(['default', '12px', '14px', '16px', '18px']), default: 'default', dockOnly: true }),
   codeFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'jetbrains', 'cascadia', 'sfmono', 'custom']), default: 'default' }),
   codeFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160 }),
   codeLigatures: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
@@ -211,6 +288,9 @@ const CONFIG_SCHEMA = {
   sideStage: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true, dockOnly: true }),
   sideStageMiniPod: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'off', coerceBoolToOnOff: true, dockOnly: true }),
   nativeSkin: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true, dockOnly: true }),
+  convReorder: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true, dockOnly: true }),
+  effortMemoryMap: Object.freeze({ type: 'object', default: Object.freeze({}), inValidators: false, dockOnly: true, customValidate: validateEffortMemoryMap }),
+  themePrefs: Object.freeze({ type: 'object', default: Object.freeze({}), inValidators: false, dockOnly: true, customValidate: validateThemePrefs }),
 };
 Object.defineProperty(CONFIG_SCHEMA, 'features', {
   value: Object.freeze({ type: 'object', optional: true, inValidators: false, customValidate: validateFeaturesConfig }),
@@ -371,6 +451,20 @@ function reconcileConfigAliases(raw) {
     }
   }
 
+  if (has('composerPrismRim')) {
+    const rawPr = out.composerPrismRim;
+    if (rawPr === true) {
+      out.composerPrismRim = 'on';
+    } else if (rawPr === false) {
+      out.composerPrismRim = 'off';
+    } else if (typeof rawPr === 'string') {
+      const lowPr = rawPr.trim().toLowerCase();
+      if (lowPr === 'true' || lowPr === 'on' || lowPr === 'rainbow') out.composerPrismRim = 'on';
+      else if (lowPr === 'silver') out.composerPrismRim = 'silver';
+      else if (lowPr === 'false' || lowPr === 'off') out.composerPrismRim = 'off';
+    }
+  }
+
   for (const [key, mode] of STRING_BOOL_COERCIONS) {
     if (has(key) && typeof out[key] === 'string') {
       out[key] =
@@ -439,6 +533,16 @@ function reconcileConfigAliases(raw) {
           : '';
       out[listKey] = strVal.replace(/[\0\r\n]/g, '').slice(0, maxLen);
     }
+  }
+
+  if (has('effortMemoryMap')) {
+    const cleanMap = validateEffortMemoryMap(out.effortMemoryMap);
+    if (cleanMap !== null) out.effortMemoryMap = cleanMap;
+  }
+
+  if (has('themePrefs')) {
+    const cleanPrefs = validateThemePrefs(out.themePrefs);
+    if (cleanPrefs !== null) out.themePrefs = cleanPrefs;
   }
 
   if (rawPerfAuto) _autoPerfModeConfigs.add(out);
@@ -533,6 +637,8 @@ module.exports = {
   normalizeThemeId,
   normalizeHiddenDockTabs,
   validateFeaturesConfig,
+  validateEffortMemoryMap,
+  validateThemePrefs,
   validateConfigEntry,
   isPerformanceModeExplicit,
   wasPerformanceModeAuto,

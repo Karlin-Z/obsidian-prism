@@ -76,30 +76,40 @@ export function syncBundleForConfigRefresh(orch, preCfg, persistentSpecs, isEnab
   }
 
   const cacheOpts = orch.getChannelCacheOpts(true);
+  const isEffortMapOnly = changedKeys.size === 1 && changedKeys.has('effortMemoryMap');
   let builtAny = false;
   if (cacheOpts && !cacheOpts.deferCacheWrite) cacheOpts.deferCacheWrite = true;
-  orch.injectExpr = cacheOpts ? cdp.buildInjectExpression(currentCfg, cacheOpts) : cdp.buildInjectExpression(currentCfg);
-  const m = typeof orch.injectExpr === 'string' ? orch.injectExpr.match(/"codeHash":"([^"]+)"/) : null;
-  orch.codeHash = m ? m[1] : '';
-  if (cacheOpts) builtAny = true;
+  const useStatEpoch = typeof cdp?.beginStatEpoch === 'function' && typeof cdp?.endStatEpoch === 'function';
+  if (useStatEpoch) cdp.beginStatEpoch();
+  try {
+    const ch1Opts = isEffortMapOnly
+      ? (cacheOpts ? { ...cacheOpts, noDiskCache: true } : { deferCacheWrite: true, noDiskCache: true })
+      : cacheOpts;
+    orch.injectExpr = ch1Opts ? cdp.buildInjectExpression(currentCfg, ch1Opts) : cdp.buildInjectExpression(currentCfg);
+    const m = typeof orch.injectExpr === 'string' ? orch.injectExpr.match(/"codeHash":"([^"]+)"/) : null;
+    orch.codeHash = m ? m[1] : '';
+    if (cacheOpts && !isEffortMapOnly) builtAny = true;
 
-  if (changedKeys.has('language') || changedKeys.has('lang') || changedKeys.has('hostLocalization') || changedKeys.has('compatSeeded')) {
-    orch.swarmManager?.resetCompiledCache?.();
-    orch.setChannelExpr?.('settings', '');
-  }
-
-  for (const spec of persistentSpecs) {
-    if (!shouldRebuildSpecOnDiff(orch, spec, currentCfg, changedKeys)) continue;
-    if (!isEnabledFn(orch, spec, currentCfg) && spec.id !== 'omni' && (!spec.tracksSkippedNonHost || spec.id === 'composerDrafts')) {
-      orch.setChannelExpr?.(spec.id, '');
-      if (spec.id === 'composerDrafts') {
-        const wasOn = Boolean(orch._lastBroadcastCfg && (orch._lastBroadcastCfg.composerDrafts === 'on' || orch._lastBroadcastCfg.composerDrafts === true));
-        try { orch.releaseComposerDraftsOnOff?.({ purge: wasOn }); } catch {}
-      }
-      continue;
+    if (changedKeys.has('language') || changedKeys.has('lang') || changedKeys.has('hostLocalization') || changedKeys.has('compatSeeded')) {
+      orch.swarmManager?.resetCompiledCache?.();
+      orch.setChannelExpr?.('settings', '');
     }
-    orch.buildChannelExpr(spec, currentCfg, cacheOpts, { allowSidebarWithoutReadConfig: true });
-    if (cacheOpts) builtAny = true;
+
+    for (const spec of persistentSpecs) {
+      if (!shouldRebuildSpecOnDiff(orch, spec, currentCfg, changedKeys)) continue;
+      if (!isEnabledFn(orch, spec, currentCfg) && spec.id !== 'omni' && (!spec.tracksSkippedNonHost || spec.id === 'composerDrafts')) {
+        orch.setChannelExpr?.(spec.id, '');
+        if (spec.id === 'composerDrafts') {
+          const wasOn = Boolean(orch._lastBroadcastCfg && (orch._lastBroadcastCfg.composerDrafts === 'on' || orch._lastBroadcastCfg.composerDrafts === true));
+          try { orch.releaseComposerDraftsOnOff?.({ purge: wasOn }); } catch {}
+        }
+        continue;
+      }
+      orch.buildChannelExpr(spec, currentCfg, cacheOpts, { allowSidebarWithoutReadConfig: true });
+      if (cacheOpts) builtAny = true;
+    }
+  } finally {
+    if (useStatEpoch) cdp.endStatEpoch();
   }
 
   if (builtAny && orch.isRunning?.()) orch.scheduleBundleCacheFlush?.();

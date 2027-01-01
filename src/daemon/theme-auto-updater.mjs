@@ -45,7 +45,24 @@ export async function checkAndAutoUpdateThemes({
   const canAutoApply = () => readConfig()?.themeAutoUpdate !== false;
   let state;
   try {
-    state = await dlcService.getDlcState({ ...dlcOpts, showDownloadableContent: true });
+    // Local-only O(1) precheck: skip remote manifest fetch entirely when no DLC-source theme is installed.
+    const localState = await dlcService.getDlcState({ ...dlcOpts, showDownloadableContent: false });
+    if (localState?.ok && localState.remoteFetched === true) {
+      state = localState;
+    } else if (localState?.ok) {
+      const localList = Array.isArray(localState.installed)
+        ? localState.installed
+        : (Array.isArray(localState.packs) ? localState.packs.filter((p) => p?.installed) : []);
+      const hasDlcTheme = localList.some(
+        (p) => p && p.kind === 'theme' && p.installed !== false && p.source !== 'standalone' && p.source !== 'dev-local'
+      );
+      if (!hasDlcTheme) {
+        return { ok: true, skipped: true, reason: 'no_dlc_theme_installed', updated: [], available: [] };
+      }
+      state = await dlcService.getDlcState({ ...dlcOpts, showDownloadableContent: true });
+    } else {
+      return { ok: true, offline: true, updated: [], available: [] };
+    }
   } catch (err) {
     return { ok: false, error: String(err?.message || 'dlc_state_failed'), updated: [], available: [] };
   }

@@ -11,6 +11,7 @@ import {
   normalizeRendererSummaries,
   normalizeRendererTrajectory,
 } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
+import { cacheableTrajectory, reuseTrajectory } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-normalizers.mjs';
 import { quotaAccountHash, QUOTA_ACCOUNT_ROUTE_STORAGE } from './quota-guard.mjs';
 import { FORBIDDEN_SCOPE_SEGMENTS, RPC_ROUTE_STORAGE } from './constants.mjs';
 import serviceLocale from '../utils/service-locale.cjs';
@@ -368,6 +369,7 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
         let heavyTotalGm = null;
         let heavyGmSteps = 0;
         let gmOffset = 0;
+        let reachedEnd = false;
         for (let gmPage = 0; gmPage < 64; gmPage += 1) {
           const page = await tel
             .invokeRendererLsRpc(
@@ -383,29 +385,50 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
           if (page?.numTotalSteps !== undefined && page?.numTotalSteps !== null) {
             heavyGmSteps = Math.max(heavyGmSteps, Number(page.numTotalSteps) || 0);
           }
-          if (!Array.isArray(chunk) || chunk.length === 0) break;
-          heavyGms.push(...chunk);
-          gmOffset += chunk.length;
-          if (heavyTotalGm !== null && gmOffset >= heavyTotalGm) break;
+          const rawStep = page?.rawCount !== undefined && page?.rawCount !== null ? Number(page.rawCount) : (Array.isArray(chunk) ? chunk.length : 0);
+          if (!Number.isFinite(rawStep) || rawStep <= 0) {
+            if (heavyTotalGm === null || gmOffset >= heavyTotalGm) reachedEnd = true;
+            break;
+          }
+          if (Array.isArray(chunk) && chunk.length > 0) heavyGms.push(...chunk);
+          gmOffset += rawStep;
+          if (heavyTotalGm !== null && gmOffset >= heavyTotalGm) {
+            reachedEnd = true;
+            break;
+          }
         }
         const base = existingHit?.data && typeof existingHit.data === 'object' ? existingHit.data : null;
         const baseGms = Array.isArray(base?.trajectory?.generatorMetadata) ? base.trajectory.generatorMetadata : [];
         const gms = heavyGms.length > 0 ? heavyGms : baseGms;
-        const heavySteps = Number(peek?.stepCount ?? Math.max(heavyGmSteps, Number(base?.numTotalSteps ?? trajOpts?.summary?.stepCount ?? 0) || 0)) || 0;
+        const keepForkSliced = Boolean(base?.trajectory?._forkSliced === true && heavyGms.length === 0 && baseGms.length > 0);
+        const forkBase = Math.max(0, Number(base?.trajectory?._forkBase ?? base?.forkBase ?? trajOpts?.summary?.forkBase ?? 0) || 0);
+        const baseSteps = Math.max(0, Number(base?.numTotalSteps || 0) || 0);
+        const rawHeavySteps = Number(peek?.stepCount ?? Math.max(heavyGmSteps, Number(base?.numTotalSteps ?? trajOpts?.summary?.stepCount ?? 0) || 0)) || 0;
+        const heavySteps = keepForkSliced
+          ? (forkBase > 0 ? Math.max(baseSteps, Math.max(0, rawHeavySteps - forkBase)) : baseSteps)
+          : rawHeavySteps;
+        const nextTraj = {
+          ...(base?.trajectory || {}),
+          cascadeId,
+          steps: [],
+          generatorMetadata: gms,
+        };
+        if (keepForkSliced) {
+          nextTraj._forkSliced = true;
+          if (forkBase > 0) nextTraj._forkBase = forkBase;
+        } else {
+          delete nextTraj._forkSliced;
+          delete nextTraj._forkBase;
+        }
         return {
           ...(base || {}),
           heavyCircuitOpen: true,
           status: peek?.status ?? base?.status ?? trajOpts?.summary?.status ?? '',
           numTotalSteps: heavySteps,
-          numTotalGeneratorMetadata: heavyGms.length > 0 ? (heavyTotalGm ?? heavyGms.length) : (base?.numTotalGeneratorMetadata ?? gms.length),
+          numTotalGeneratorMetadata: heavyGms.length > 0 ? (reachedEnd ? heavyGms.length : (heavyTotalGm ?? heavyGms.length)) : (base?.numTotalGeneratorMetadata ?? gms.length),
           ...(peek?.contextWindowUsage ? { contextWindowUsage: peek.contextWindowUsage } : {}),
           ...(Array.isArray(peek?.compactedAtStepIndices) ? { compactedAtStepIndices: peek.compactedAtStepIndices } : {}),
-          trajectory: {
-            ...(base?.trajectory || {}),
-            cascadeId,
-            steps: [],
-            generatorMetadata: gms,
-          },
+          trajectory: nextTraj,
         };
       }
       if (!bypassCache) {
@@ -463,11 +486,11 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
             cachedHit.at = Date.now();
             cachedHit.peekAt = cachedHit.at;
             if (sumStamp) cachedHit.sumStamp = sumStamp;
-            return cachedHit.data;
+            return reuseTrajectory(cachedHit.data, data);
           }
           if (tel._scopedTrajInFlight.get(cacheKey) === req && data && data.unchanged !== true) {
             tel._scopedTrajCache.delete(cacheKey);
-            tel._scopedTrajCache.set(cacheKey, { at: Date.now(), peekAt: Date.now(), data, sumStamp });
+            tel._scopedTrajCache.set(cacheKey, { at: Date.now(), peekAt: Date.now(), data: cacheableTrajectory(data), sumStamp });
             while (tel._scopedTrajCache.size > 32) {
               tel._scopedTrajCache.delete(tel._scopedTrajCache.keys().next().value);
             }
@@ -501,6 +524,13 @@ export async function evalRendererRpcOnEntry(entry, method, body = {}, timeoutMs
         { expression, awaitPromise: true, returnByValue: true },
         timeoutMs
       );
+      if (evalRes?.exceptionDetails) {
+        const desc =
+          evalRes.exceptionDetails.exception?.description ||
+          evalRes.exceptionDetails.text ||
+          'Runtime.evaluate exception';
+        throw new Error(desc);
+      }
       return evalRes?.result?.value;
     }
     return entry.session.evaluate(expression, true, timeoutMs);
@@ -609,6 +639,7 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       if (method === 'GetUserStatus') {
         const normalized = normalizeRendererUserStatus(raw);
         entry.quotaAccountHash = quotaAccountHash(normalized.userStatus.email);
+        entry.quotaEpoch = normalized.quotaEpoch;
         const labels = extractModelLabelMap(normalized);
         if (labels.size > 0) {
           if (!tel._rendererModelLabels) tel._rendererModelLabels = new Map();
@@ -659,7 +690,12 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
         return normalized;
       }
       if (method === 'GetCascadeTrajectory') {
-        return normalizeRendererTrajectory(raw, body?.cascadeId, tel._rendererModelLabels || null);
+        const normalized = normalizeRendererTrajectory(raw, body?.cascadeId, tel._rendererModelLabels || null);
+        if (normalized._rxQuota) {
+          if (!entry.quotaAccountHash || normalized._rxQuota.epoch !== entry.quotaEpoch) delete normalized._rxQuota;
+          else normalized._rxQuota.accountHash = entry.quotaAccountHash;
+        }
+        return normalized;
       }
       return raw;
     } catch (err) {

@@ -18,7 +18,7 @@
   const WP_CONV_D1 = `${WP_1}[data-ag-prism-wp-scene="conv"]`;
   const WP_CLEAR_CONV_D = `${WP_1}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"]`;
   const WP_CLEAR_IMM = `${WP_6}[data-ag-wp-surface="clear"][data-ag-wp-mood="immersive"]`;
-  const WP_BLEED_CLEAR = `${WP_4}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"]:not([data-ag-wp-split-panes="1"],[data-ag-wp-admire="1"],[data-ag-prism-wp-peek="1"])`;
+  const WP_BLEED_CLEAR = `${WP_4}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"]:not([data-ag-wp-split-panes="1"],[data-ag-wp-admire="1"],[data-ag-prism-wp-peek="1"],[data-ag-wp-no-bleed="1"])`;
   const WP_SMOKED_D = `${WP_6}[data-ag-wp-surface="smoked"]`;
   const WP_SMOKED_CONV = `${WP_2}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="smoked"]`;
   const WP_SMOKED_CONV_D = `${WP_2}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="smoked"]`;

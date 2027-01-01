@@ -18,8 +18,8 @@ const partitionsHost = require(path.join(ROOT, 'vendor', 'project-partitions', '
 const i18nExtBeta4 = require(path.join(ROOT, 'src', 'runtime', 'i18n-ext-beta4.js'));
 const settingsExtBeta4 = require(path.join(ROOT, 'src', 'runtime', 'settings-ext-beta4.js'));
 
-const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
-const NON_CJK_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
+const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru'];
+const NON_CJK_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru'];
 const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 
 function createPartitionsMiniDom({ projects = [], summaries = {}, multiConvoLayout = null } = {}) {
@@ -2038,4 +2038,589 @@ test('readProjects excludes internal sidecar and outside-of-project entries, and
     globalThis.window = origW;
     globalThis.document = origD;
   }
+});
+
+test('PR #519: single outer partition guide line sits before collapsed padding:0 override with clean inner indentation', () => {
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-ui.js'), 'utf8');
+  const cssMatch = uiSrc.match(/const PARTITIONS_CSS = '([^']*)';/);
+  assert.ok(cssMatch, 'PARTITIONS_CSS must exist in partitions-ui.js');
+  const css = cssMatch[1];
+
+  const outerRule = '.ag-prism-part-section>.ag-prism-part-grid>.ag-prism-part-grid-inner{margin-left:15px;padding-left:4px;border-left:1px solid color-mix(in srgb,var(--foreground,#94a3b8) 11%,transparent);}';
+  const collapsedRule = '.ag-prism-part-grid[data-collapsed="1"]>.ag-prism-part-grid-inner{padding:0;}';
+  const outerIdx = css.indexOf(outerRule);
+  const collapsedIdx = css.indexOf(collapsedRule);
+  assert.ok(outerIdx > -1, 'outer partition guide line rule must be present');
+  assert.ok(collapsedIdx > outerIdx, 'collapsed padding:0 rule must follow outer guide rule so folded sections leave zero residual height');
+  assert.ok(css.includes('.ag-prism-part-proj-btn{width:100%;min-height:28px;height:28px;padding:4px 50px 4px 5px;'));
+
+  const convListRule = (css.match(/\.ag-prism-part-conv-list\{[^}]*\}/) || [])[0] || '';
+  assert.equal(convListRule, '.ag-prism-part-conv-list{margin-left:7px;padding:1px 0 2px;gap:1px;}');
+  assert.equal(convListRule.includes('border-left'), false, 'inner conversation list must not render a second vertical guide line');
+  assert.ok(css.includes('.ag-prism-part-conv-row{position:relative;width:100%;min-height:29px;padding:5px 8px 5px 11px;'));
+  assert.ok(css.includes('.ag-pp-ce{flex:1 1 auto;min-width:0;min-height:29px;padding:3px 8px 3px 11px;}'));
+  assert.ok(css.includes('.ag-prism-part-empty-conv{padding-left:11px;}'));
+  assert.ok(css.includes('.ag-prism-part-more-convs{padding:3px 8px 3px 11px;'));
+  assert.equal(/:has\(/.test(css), false, 'PARTITIONS_CSS must contain zero :has()');
+  assert.equal(/[^\x00-\x7F]/.test(css), false, 'PARTITIONS_CSS must remain pure ASCII');
+});
+
+test('[TH-001][TH-003] project-partitions extracts cloud/remote_control/ssh metadata, renders dual-state open/closed SVGs, and overrides stale notFullyIdle via agentMgr', () => {
+  const cloudProj = {
+    id: 'proj-cloud',
+    name: 'CloudRepo',
+    backendType: 2,
+    locationId: 'loc-cloud-1',
+    projectResources: { resources: [{ type: { case: 'remoteResource', value: { type: 'github/repo', uri: 'https://github.com/org/repo' } } }] },
+  };
+  const rcProj = { id: 'proj-rc', name: 'RemoteBox', backendType: 4, locationId: 'loc-rc-1' };
+  const sshProj = { id: 'proj-ssh', name: 'SshBox', projectResources: { resources: [{ type: { case: 'folderUri', value: 'vscode-remote://ssh-remote+devbox/home/dev/app' } }] } };
+  const localProj = { id: 'proj-loc', name: 'LocalApp', projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///D:/Work/LocalApp' } }] } };
+  const pms = {
+    cloudProjectIds: new Set(['proj-cloud']),
+    remoteControlProjectIds: new Set(['proj-rc']),
+    enterpriseProjectIds: new Set(),
+  };
+
+  assert.deepEqual(partitionsHost.resolveProjectRemoteMeta(cloudProj, pms), {
+    projectIcon: 'cloud', locationId: 'loc-cloud-1', remoteKind: 'cloud', remoteProvider: 'github',
+  });
+  assert.deepEqual(partitionsHost.resolveProjectRemoteMeta(rcProj, pms), {
+    projectIcon: 'remote_control', locationId: 'loc-rc-1', remoteKind: 'remote_control', remoteProvider: '',
+  });
+  assert.deepEqual(partitionsHost.resolveProjectRemoteMeta(sshProj, pms), {
+    projectIcon: 'folder', locationId: '', remoteKind: 'ssh', remoteProvider: '',
+  });
+  assert.deepEqual(partitionsHost.resolveProjectRemoteMeta(localProj, pms), {
+    projectIcon: 'folder', locationId: '', remoteKind: '', remoteProvider: '',
+  });
+
+  // [TH-003] agentMgr.peek(cid).getState().status === 1 overrides stale notFullyIdle: true
+  const agentMgr = {
+    peek: (cid) => ({
+      getState: () => (cid === 'conv-cloud-done' ? { status: 1, fullyIdle: true } : { status: 2, fullyIdle: false }),
+    }),
+  };
+  assert.equal(partitionsHost.isLiveAgentIdle(agentMgr, 'conv-cloud-done'), true);
+  assert.equal(partitionsHost.isLiveAgentIdle(agentMgr, 'conv-cloud-run'), false);
+  const summaries = {
+    'conv-cloud-done': { trajectoryType: 4, summary: 'Finished Cloud', cloud: true, notFullyIdle: true, status: 1, trajectoryMetadata: { projectId: 'proj-cloud' }, lastModifiedTime: { seconds: 1700000100n } },
+    'conv-cloud-run': { trajectoryType: 4, summary: 'Active Cloud', cloud: true, notFullyIdle: true, status: 2, trajectoryMetadata: { projectId: 'proj-cloud' }, lastModifiedTime: { seconds: 1700000200n } },
+  };
+  const dom = createPartitionsMiniDom({ projects: [cloudProj, rcProj, sshProj, localProj], summaries });
+  // Attach cloudProjectIds / remoteControlProjectIds and agentMgr onto the mock Fiber
+  const rootFiber = dom.doc.getElementById('root').__reactContainer$test.current;
+  rootFiber.child.memoizedProps.value.core.projectManagementService.cloudProjectIds = pms.cloudProjectIds;
+  rootFiber.child.memoizedProps.value.core.projectManagementService.remoteControlProjectIds = pms.remoteControlProjectIds;
+  rootFiber.child.child = { memoizedProps: { value: agentMgr } };
+
+  const origW = globalThis.window, origD = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  let ctrl = null;
+  try {
+    ctrl = partitionsFactory.mountProjectPartitions({ root: dom.win, doc: dom.doc, config: { projectPartitions: 'on', language: 'en' } });
+    const partId = ctrl.createPartition('Remote').partition.id;
+    for (const pid of ['proj-cloud', 'proj-rc', 'proj-ssh', 'proj-loc']) ctrl.assignProjectToPartition(pid, partId);
+    ctrl.renderPartitions();
+
+    const getProjPaths = (pid) => {
+      const box = dom.sidebar.querySelector(`.ag-prism-part-project[data-project-id="${pid}"]`);
+      const btn = box?.querySelector('.ag-prism-part-proj-btn');
+      const iconWrap = box?.querySelector('.ag-prism-part-proj-icon');
+      const paths = [...(iconWrap?.querySelectorAll('path') || [])].map((p) => p.getAttribute('d')).join('|');
+      return { box, btn, iconWrap, paths };
+    };
+
+    const cloudClosed = getProjPaths('proj-cloud');
+    assert.equal(cloudClosed.btn.getAttribute('data-project-icon'), 'cloud');
+    assert.equal(cloudClosed.btn.getAttribute('data-ag-remote-kind'), 'cloud');
+    assert.equal(cloudClosed.btn.getAttribute('data-ag-remote-provider'), 'github');
+    assert.equal(cloudClosed.btn.getAttribute('data-location-id'), 'loc-cloud-1');
+    assert.equal(cloudClosed.iconWrap.getAttribute('data-ag-icon-state'), 'closed');
+
+    const rcClosed = getProjPaths('proj-rc');
+    assert.equal(rcClosed.btn.getAttribute('data-ag-remote-kind'), 'remote_control');
+    const sshClosed = getProjPaths('proj-ssh');
+    assert.equal(sshClosed.btn.getAttribute('data-ag-remote-kind'), 'ssh');
+
+    // Expand all three remote projects -> unmistakable open SVG paths distinct from closed silhouettes!
+    for (const pid of ['proj-cloud', 'proj-rc', 'proj-ssh']) ctrl.toggleProjectExpanded(pid, true);
+    ctrl.renderPartitions();
+
+    const cloudOpen = getProjPaths('proj-cloud');
+    const rcOpen = getProjPaths('proj-rc');
+    const sshOpen = getProjPaths('proj-ssh');
+    assert.equal(cloudOpen.iconWrap.getAttribute('data-ag-icon-state'), 'open');
+    assert.notEqual(cloudOpen.paths, cloudClosed.paths, 'Cloud expanded icon MUST differ from collapsed silhouette');
+    assert.notEqual(rcOpen.paths, rcClosed.paths, 'Remote-control expanded icon MUST differ from collapsed silhouette');
+    assert.notEqual(sshOpen.paths, sshClosed.paths, 'SSH expanded icon MUST differ from collapsed silhouette');
+
+    // Verify [TH-003] conv-cloud-done has NO running spinner while conv-cloud-run stays running
+    const doneRow = dom.sidebar.querySelector('.ag-prism-part-conv-row[data-cascade-id="conv-cloud-done"]');
+    const runRow = dom.sidebar.querySelector('.ag-prism-part-conv-row[data-cascade-id="conv-cloud-run"]');
+    assert.ok(doneRow && runRow, 'Both cloud conversations must render under CloudRepo');
+    assert.equal(doneRow.getAttribute('data-ag-cs-row-running'), null, 'Stale notFullyIdle cloud chat must clear spinner when agentMgr reports IDLE');
+    assert.equal(doneRow.querySelector('.ag-prism-part-spinner'), null, 'Stale notFullyIdle cloud chat must render 0 spinner dots');
+    assert.equal(runRow.getAttribute('data-ag-cs-row-running'), '1', 'Actually running cloud chat must retain running state');
+    assert.ok(runRow.querySelector('.ag-prism-part-spinner'), 'Actually running cloud chat must render spinner dots');
+  } finally {
+    ctrl?.destroy?.();
+    globalThis.window = origW;
+    globalThis.document = origD;
+  }
+});
+
+test('Battle A PR #539: scrollMargin handles below-pinned/virtual/external-pill offsets, guarded trailing sync & off-screen expand inheritance', async () => {
+  const dom = createPartitionsMiniDom({ projects: [{ id: 'proj-off', name: 'OffscreenProj', path: '/off' }], summaries: {} });
+  const { doc, win, sidebar } = dom;
+  const rootEl = doc.createElement('div');
+  rootEl.className = 'ag-prism-partitions-root';
+  rootEl.offsetHeight = 120;
+  rootEl.offsetTop = 20;
+
+  // 1) below-pinned trailing mount (!canvas) -> 0
+  sidebar.appendChild(rootEl);
+  assert.equal(partitionsHost.measurePartitionMarginOffset(sidebar, rootEl), 0, 'below-pinned trailing mount with no canvas returns 0');
+
+  // 2) virtual-after-projects mount -> Math.round(boxH)
+  rootEl.setAttribute('data-ag-part-anchor', 'virtual-after-projects');
+  assert.equal(partitionsHost.measurePartitionMarginOffset(sidebar, rootEl), 120, 'virtual-after-projects returns rounded boxH');
+
+  // 3) before-canvas skips external theme-pack owned pill sibling and returns canvas.offsetTop - rootEl.offsetTop
+  rootEl.removeAttribute('data-ag-part-anchor');
+  const extPill = doc.createElement('div');
+  extPill.setAttribute('data-ag-prism-theme-pack-owned', '1');
+  extPill.offsetTop = 140;
+  const canvas = doc.createElement('div');
+  canvas.offsetTop = 176;
+  sidebar.appendChild(extPill);
+  sidebar.appendChild(canvas);
+  assert.equal(partitionsHost.measurePartitionMarginOffset(sidebar, rootEl), 156, 'must skip external theme-pack pill sibling to measure true canvas offset');
+
+  // 4) isTransitionGuarded() schedules trailing pendingMarginTm resync once guard clears
+  let guarded = true, marginSets = 0;
+  const virt = {
+    options: { scrollMargin: 10 },
+    setOptions(next) { this.options = next; marginSets += 1; },
+    getMeasurements() {},
+    maybeNotify() {},
+  };
+  sidebar.__reactFiber$t = {
+    return: {
+      memoizedProps: { items: [], scrollMargin: 10 },
+      memoizedState: { memoizedState: { current: virt }, next: null },
+    },
+  };
+  const origW = globalThis.window, origD = globalThis.document;
+  globalThis.window = win;
+  globalThis.document = doc;
+  win.__agPrismDomBus = { isTransitionGuarded: () => guarded };
+  const store = {
+    getState: () => ({ sidebar: { collapsedProjects: new Set(['other-proj']), expandedProjects: { 'proj-off': true } }, trajectorySummaries: { summaries: {} } }),
+    subscribe: () => () => {},
+  };
+  const services = { core: { projectManagementService: { projectsStateProvider: { getState: () => [{ id: 'proj-off', name: 'OffscreenProj', path: '/off' }] } } } };
+  const bridge = partitionsHost.createHostBridge({ win, doc, hostStore: store, hostServices: services });
+  let ctrl = null;
+  try {
+    assert.equal(bridge.syncScrollMargin(sidebar, rootEl), 0, 'guarded call defers immediately');
+    assert.equal(marginSets, 0);
+    guarded = false;
+    await new Promise((r) => setTimeout(r, 170));
+    assert.ok(marginSets >= 1, 'trailing pendingMarginTm must resync scrollMargin after transition guard clears');
+    assert.equal(virt.options.scrollMargin, 166, 'base(10) + measured offset(156) applied after guard ends');
+
+    // 5) Off-screen virtualized project (no DOM project-header) inherits expanded state from Redux via isNativeProjectExpanded
+    const sbRow = sidebar.querySelector('[data-sidebar-section-drop-id="proj-off"]');
+    if (sbRow) sbRow.remove();
+    assert.equal(bridge.isNativeProjectExpanded('proj-off'), true, 'collapsedProjects Set without proj-off means expanded');
+    ctrl = partitionsFactory.mountProjectPartitions({ root: win, doc, hostStore: store, hostServices: services, config: { projectPartitions: 'on', language: 'en' } });
+    const partId = ctrl.createPartition('Work').partition.id;
+    ctrl.assignProjectToPartition('proj-off', partId);
+    ctrl.renderPartitions();
+    const projBox = sidebar.querySelector('.ag-prism-part-project[data-project-id="proj-off"] .ag-prism-part-proj-icon');
+    assert.equal(projBox?.getAttribute('data-ag-icon-state'), 'open', 'assignProjectToPartition must inherit off-screen expanded state');
+  } finally {
+    ctrl?.destroy?.();
+    bridge.dispose();
+    delete win.__agPrismDomBus;
+    globalThis.window = origW;
+    globalThis.document = origD;
+  }
+});
+
+test('Ch17 project menu Show in File Explorer routes local projects through __agPrismOmni.revealInFolder and falls back to native onRevealClick only for remote/no-omni', () => {
+  const localProj = {
+    id: 'proj-local-rev',
+    name: 'LocalRepo',
+    projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///D:/Work/LocalRepo' } }] },
+  };
+  const cloudProj = {
+    id: 'proj-cloud-rev',
+    name: 'CloudRepo',
+    backendType: 2,
+    projectResources: { resources: [{ type: { case: 'remoteResource', value: { type: 'github/repo', uri: 'https://github.com/org/repo' } } }] },
+  };
+  const dom = createPartitionsMiniDom({ projects: [localProj, cloudProj] });
+  const nativeReveals = [];
+  const omniReveals = [];
+
+  for (const [idx, pid] of [[0, 'proj-local-rev'], [1, 'proj-cloud-rev']]) {
+    const row = dom.nativeProjectRows[idx];
+    const moreBtn = row.querySelector('button[aria-haspopup="menu"]');
+    moreBtn.__reactFiber$test.return.memoizedProps.onRevealClick = () => { nativeReveals.push(pid); };
+  }
+
+  dom.win.__agPrismOmni = { revealInFolder: (p, uri) => { omniReveals.push([p, uri]); return true; } };
+  const ctrl = partitionsFactory.mountProjectPartitions({
+    root: dom.win, doc: dom.doc, hostStore: dom.hostStore, hostServices: dom.hostServices,
+    config: { projectPartitions: 'on', language: 'en' },
+  });
+  try {
+    const partId = ctrl.createPartition('Workspace').partition.id;
+    ctrl.assignProjectToPartition('proj-local-rev', partId);
+    ctrl.assignProjectToPartition('proj-cloud-rev', partId);
+    ctrl.renderPartitions();
+
+    // 1) Local project clicks Reveal -> goes through omni.revealInFolder, 0 native onRevealClick calls
+    const localMore = dom.sidebar.querySelector('.ag-prism-part-project[data-project-id="proj-local-rev"] .ag-prism-part-proj-actions button');
+    localMore.click();
+    const localItems = Array.from(dom.doc.body.querySelectorAll('.ag-prism-part-project-menu .ag-prism-part-popup-item'));
+    const localRevealBtn = localItems.find((b) => b.textContent.includes(partitionsFactory.I18N.en.revealInExplorer));
+    assert.ok(localRevealBtn, 'local project menu must include Show in File Explorer');
+    localRevealBtn.click();
+    assert.deepEqual(omniReveals, [['file:///D:/Work/LocalRepo', 'file:///D:/Work/LocalRepo']]);
+    assert.deepEqual(nativeReveals, [], 'local project reveal must bypass host onRevealClick bomb');
+
+    // 2) Cloud/remote project falls back to native callback (no local directory URI)
+    const cloudMore = dom.sidebar.querySelector('.ag-prism-part-project[data-project-id="proj-cloud-rev"] .ag-prism-part-proj-actions button');
+    cloudMore.click();
+    const cloudItems = Array.from(dom.doc.body.querySelectorAll('.ag-prism-part-project-menu .ag-prism-part-popup-item'));
+    const cloudRevealBtn = cloudItems.find((b) => b.textContent.includes(partitionsFactory.I18N.en.revealInExplorer));
+    assert.ok(cloudRevealBtn);
+    cloudRevealBtn.click();
+    assert.deepEqual(nativeReveals, ['proj-cloud-rev']);
+    assert.equal(omniReveals.length, 1);
+
+    // 3) Without __agPrismOmni, local project safely falls back to native onRevealClick
+    delete dom.win.__agPrismOmni;
+    localMore.click();
+    const fallbackItems = Array.from(dom.doc.body.querySelectorAll('.ag-prism-part-project-menu .ag-prism-part-popup-item'));
+    fallbackItems.find((b) => b.textContent.includes(partitionsFactory.I18N.en.revealInExplorer)).click();
+    assert.deepEqual(nativeReveals, ['proj-cloud-rev', 'proj-local-rev']);
+  } finally {
+    ctrl.destroy();
+    delete dom.win.__agPrismOmni;
+  }
+});
+
+test('readProjects preserves user automation sidecar projects while excluding hidden internal plugin sidecars', () => {
+  const projects = [
+    { id: 'proj-normal', name: 'NormalApp', projectResources: { resources: [] } },
+    {
+      id: 'auto-folder',
+      name: 'daily-students-git-sync',
+      sidecar: { $typeName: 'exa.project_pb.SidecarProjectConfig', sidecarId: 'daily-students-git-sync' },
+      projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///workspace/students' } }] },
+    },
+    {
+      id: 'auto-git',
+      name: 'weekly-frontend-libs-check',
+      sidecar: { $typeName: 'exa.project_pb.SidecarProjectConfig', sidecarId: 'weekly-frontend-libs-check' },
+      projectResources: { resources: [{ type: { case: 'gitFolder', value: { folderUri: 'file:///workspace/hub' } } }] },
+    },
+    {
+      id: 'auto-folderless',
+      name: 'daily-brief',
+      sidecar: { $typeName: 'exa.project_pb.SidecarProjectConfig', sidecarId: 'daily-brief' },
+      projectResources: { resources: [] },
+    },
+    {
+      id: 'sidecar-daemon',
+      name: 'obsidian-prism/daemon',
+      sidecar: { $typeName: 'exa.project_pb.SidecarProjectConfig', sidecarId: 'obsidian-prism/daemon' },
+      projectResources: { resources: [] },
+    },
+    {
+      id: 'sidecar-swarm',
+      name: 'swarm/swarm_board',
+      sidecar: { $typeName: 'exa.project_pb.SidecarProjectConfig', sidecarId: 'swarm/swarm_board' },
+      projectResources: { resources: [] },
+    },
+    { id: 'outside-of-project', name: 'Outside of Project' },
+  ];
+  const dom = createPartitionsMiniDom({ projects, summaries: {} });
+  const origW = globalThis.window;
+  const origD = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  let ctrl = null;
+  try {
+    // 1) When native sidebar fiber items are available, nativeOrder is authoritative
+    const origFiber = dom.sidebar.__reactFiber$test;
+    dom.sidebar.__reactFiber$test = {
+      memoizedProps: {
+        onToggleCollapseSection: () => {},
+        items: [
+          { type: 'header', id: 'header-proj-normal' },
+          { type: 'header', id: 'header-auto-folder' },
+          { type: 'header', id: 'header-auto-git' },
+          { type: 'header', id: 'header-auto-folderless' },
+        ],
+      },
+      return: origFiber || null,
+    };
+
+    ctrl = partitionsFactory.mountProjectPartitions({
+      root: dom.win,
+      doc: dom.doc,
+      config: { projectPartitions: 'on', language: 'zh-CN' },
+    });
+    const partAuto = ctrl.createPartition('AutoTasks').partition.id;
+    ctrl.assignProjectToPartition('auto-folder', partAuto);
+    ctrl.assignProjectToPartition('auto-git', partAuto);
+    ctrl.assignProjectToPartition('auto-folderless', partAuto);
+    ctrl.renderPartitions();
+
+    const renderedIds = [...dom.sidebar.querySelectorAll('.ag-prism-part-project')].map((n) => n.getAttribute('data-project-id'));
+    assert.deepEqual(renderedIds, ['auto-folder', 'auto-git', 'auto-folderless'], 'all native-visible automation sidecars must render in partition');
+    assert.equal(dom.sidebar.querySelector('.ag-prism-part-sec-count')?.textContent, '3');
+
+    // 2) Fallback when nativeOrder is empty (e.g. native Projects collapsed): resource-backed & non-slash automations remain kept, plugin/slash sidecars stay excluded
+    dom.sidebar.__reactFiber$test = origFiber;
+    const bridge = partitionsHost.createHostBridge({ win: dom.win, doc: dom.doc });
+    const fallbackIds = bridge.readProjects().projects.map((p) => p.id);
+    assert.ok(fallbackIds.includes('proj-normal'));
+    assert.ok(fallbackIds.includes('auto-folder'), 'resource-backed automation sidecar must survive empty nativeOrder fallback');
+    assert.ok(fallbackIds.includes('auto-git'), 'gitFolder automation sidecar must survive empty nativeOrder fallback');
+    assert.ok(fallbackIds.includes('auto-folderless'), 'non-slash automation sidecar must survive empty nativeOrder fallback');
+    assert.equal(fallbackIds.includes('sidecar-daemon'), false, 'plugin sidecar obsidian-prism/daemon must stay excluded');
+    assert.equal(fallbackIds.includes('sidecar-swarm'), false, 'plugin sidecar swarm/swarm_board must stay excluded');
+    assert.equal(fallbackIds.includes('outside-of-project'), false, 'outside-of-project must stay excluded');
+    bridge.dispose();
+  } finally {
+    ctrl?.destroy?.();
+    globalThis.window = origW;
+    globalThis.document = origD;
+  }
+});
+
+test('virtualized-out project options menu resolves Pin, Settings, Reveal, and confirmed Delete fallbacks with safety guards', async () => {
+  const projects = [
+    {
+      id: 'proj-old',
+      name: 'OldProj',
+      projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///D:/Work/OldProj' } }] },
+    },
+    { id: 'proj-cloud', name: 'CloudProj', backendType: 2, projectResources: { resources: [] } },
+    { id: 'proj-ws', name: 'WsOnly', isWorkspaceOnly: true, projectResources: { resources: [] } },
+    { id: 'proj-ph', name: 'Placeholder', isPlaceholder: true, projectResources: { resources: [] } },
+    { id: 'default-cli-project', name: 'CLI', projectResources: { resources: [] } },
+  ];
+  const dom = createPartitionsMiniDom({ projects });
+  const origW = globalThis.window;
+  const origD = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+
+  for (const r of dom.nativeProjectRows) r.remove();
+
+  const pinCalls = [];
+  const enrichCalls = [];
+  const revealCalls = [];
+  const deleteCalls = [];
+  let isPinned = false;
+
+  dom.win.electronNative = { revealInFilePicker: (uri) => revealCalls.push(uri) };
+  const rootFiber = dom.doc.getElementById('root').__reactContainer$test.current;
+  const services = rootFiber.child.memoizedProps.value;
+  const router = rootFiber.child.sibling.memoizedProps.value;
+  const pms = services.core.projectManagementService;
+  pms.enrichProject = (id) => enrichCalls.push(id);
+  pms.deleteProject = (id) => { deleteCalls.push(id); return Promise.resolve(); };
+  dom.sidebar.__reactFiber$test = {
+    memoizedProps: {
+      onToggleCollapseSection() {},
+      items: [{ type: 'header', id: 'header-proj-old' }],
+      customHeaderRenderer(item) {
+        if (item?.id !== 'header-proj-old') return null;
+        return { props: { isPinned, onTogglePin: (id) => { pinCalls.push(id); isPinned = !isPinned; } } };
+      },
+    },
+  };
+
+  let ctrl = null;
+  try {
+    ctrl = partitionsFactory.mountProjectPartitions({ root: dom.win, doc: dom.doc, config: { projectPartitions: 'on', language: 'en' } });
+    const partId = ctrl.createPartition('Archive').partition.id;
+    ctrl.assignProjectToPartition('proj-old', partId);
+    ctrl.renderPartitions();
+
+    const getMenuLabels = () => [...dom.doc.querySelectorAll('.ag-prism-part-project-menu .ag-prism-part-popup-label')].map((n) => n.textContent);
+    const clickMenuItem = (label) => {
+      const item = [...dom.doc.querySelectorAll('.ag-prism-part-project-menu .ag-prism-part-popup-item')].find(
+        (b) => b.querySelector('.ag-prism-part-popup-label')?.textContent === label
+      );
+      assert.ok(item, `Expected menu item "${label}"`);
+      item.click();
+    };
+
+    const optBtn = dom.sidebar.querySelector('.ag-prism-part-project[data-project-id="proj-old"] .ag-prism-part-proj-actions button');
+    assert.ok(optBtn);
+
+    optBtn.click();
+    assert.deepEqual(getMenuLabels(), ['Copy Project Name', 'Pin', 'Project Settings', 'Show in File Explorer', 'Partition', 'Delete Project']);
+
+    clickMenuItem('Pin');
+    assert.deepEqual(pinCalls, ['proj-old']);
+    optBtn.click();
+    assert.ok(getMenuLabels().includes('Unpin'), 'Menu must reflect toggled pinned state');
+
+    clickMenuItem('Project Settings');
+    assert.deepEqual(enrichCalls, ['proj-old']);
+    assert.equal(dom.navCalls.length, 1);
+    assert.equal(dom.navCalls[0].unsafeRelative, 'path');
+    assert.deepEqual(dom.navCalls[0].search({ foo: 1 }), { foo: 1, settingsOpen: true, settingsProjectId: 'proj-old' });
+
+    optBtn.click();
+    clickMenuItem('Show in File Explorer');
+    assert.deepEqual(revealCalls, ['file:///D:/Work/OldProj']);
+
+    optBtn.click();
+    clickMenuItem('Delete Project');
+    assert.deepEqual(deleteCalls, [], 'Delete Project must open confirmation dialog first');
+    const confirmBtn = dom.doc.querySelector('.ag-prism-part-dialog-backdrop .ag-prism-part-btn-danger');
+    assert.ok(confirmBtn);
+    confirmBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(deleteCalls, ['proj-old']);
+    assert.equal(ctrl.getState().projectToPartition['proj-old'], undefined, 'Deleted project must be cleared from partition map');
+
+    const hb = partitionsHost.createHostBridge({
+      win: dom.win, doc: dom.doc, hostStore: dom.store, hostServices: services, hostRouter: router,
+    });
+    const byId = new Map(hb.readProjects().projects.map((p) => [p.id, p]));
+    const cloudCbs = hb.getNativeProjectCallbacks('proj-cloud', byId.get('proj-cloud'));
+    assert.equal(cloudCbs?.onRevealClick, null);
+    const wsCbs = hb.getNativeProjectCallbacks('proj-ws', byId.get('proj-ws'));
+    assert.equal(wsCbs?.onSettingsClick, null);
+    assert.equal(hb.getNativeProjectCallbacks('proj-ph', byId.get('proj-ph')), null);
+    assert.equal(hb.getNativeProjectCallbacks('default-cli-project', byId.get('default-cli-project')), null);
+    hb.dispose();
+  } finally {
+    ctrl?.destroy?.();
+    globalThis.window = origW;
+    globalThis.document = origD;
+  }
+});
+
+test('syncHiddenShowMore hides show-more rows only for partitioned projects and clears shift/hidden attrs on unassign or teardown', () => {
+  const uiMod = require(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-ui.js'));
+  const hostMod = require(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-host.js'));
+  assert.ok(uiMod.PARTITIONS_CSS.includes('[data-ag-pp-hidden-more="1"]'), 'PARTITIONS_CSS must collapse data-ag-pp-hidden-more rows');
+
+  const mkRow = (attrs = {}) => {
+    const map = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
+    return {
+      getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+      hasAttribute: (k) => map.has(k),
+      setAttribute: (k, v) => map.set(k, String(v)),
+      removeAttribute: (k) => map.delete(k),
+    };
+  };
+
+  const rAssignedGroup = mkRow({ 'data-index': '0', 'data-ag-pp-shift-item': '1' });
+  const rAssignedIdFallback = mkRow({ 'data-index': '1', 'data-ag-pp-shift-item': '1' });
+  const rUnassigned = mkRow({ 'data-index': '2', 'data-ag-pp-shift-item': '1' });
+  const rStandalone = mkRow({ 'data-index': '3' });
+  const rOwned = mkRow({ 'data-index': '0', 'data-ag-owned': '1' });
+  const rows = [rAssignedGroup, rAssignedIdFallback, rUnassigned, rStandalone, rOwned];
+
+  const items = [
+    { type: 'show-more', id: 'show-more-p1', groupId: 'p1', label: 'Show 40 more' },
+    { type: 'show-more', id: 'show-more-p2', label: 'Show 2 more' },
+    { type: 'show-more', id: 'show-more-p3', groupId: 'p3', label: 'Show 5 more' },
+    { type: 'show-more', id: 'show-more-standalone', groupId: 'standalone', label: 'Show 8 more' },
+  ];
+  const cv = mkRow({ 'data-ag-pp-virtual-host': '1' });
+  cv.children = rows;
+  const listEl = {
+    children: [cv],
+    __reactFiber$test: { memoizedProps: { items, onToggleCollapseSection() {} }, return: null },
+  };
+  const docRef = {
+    querySelectorAll: (sel) => (sel === '[data-ag-pp-hidden-more]' ? rows.filter((r) => r.hasAttribute('data-ag-pp-hidden-more')) : []),
+  };
+
+  hostMod.syncHiddenShowMore(listEl, { p1: 'part-a', p2: 'part-b' }, docRef);
+  assert.equal(rAssignedGroup.getAttribute('data-ag-pp-hidden-more'), '1');
+  assert.equal(rAssignedGroup.hasAttribute('data-ag-pp-shift-item'), false);
+  assert.equal(rAssignedIdFallback.getAttribute('data-ag-pp-hidden-more'), '1');
+  assert.equal(rAssignedIdFallback.hasAttribute('data-ag-pp-shift-item'), false);
+  assert.equal(rUnassigned.hasAttribute('data-ag-pp-hidden-more'), false);
+  assert.equal(rUnassigned.getAttribute('data-ag-pp-shift-item'), '1');
+  assert.equal(rStandalone.hasAttribute('data-ag-pp-hidden-more'), false);
+  assert.equal(rOwned.hasAttribute('data-ag-pp-hidden-more'), false);
+
+  hostMod.syncHiddenShowMore(listEl, { p2: 'part-b' }, docRef);
+  assert.equal(rAssignedGroup.hasAttribute('data-ag-pp-hidden-more'), false);
+  assert.equal(rAssignedIdFallback.getAttribute('data-ag-pp-hidden-more'), '1');
+
+  hostMod.syncHiddenShowMore(null, null, docRef);
+  assert.equal(rAssignedIdFallback.hasAttribute('data-ag-pp-hidden-more'), false);
+});
+
+test('measurePartitionMarginOffset clamps virtual-after-projects scrollMargin to clientHeight - anchorY so top pinned/Projects header never unmounts on tall expansion', () => {
+  const dom = createPartitionsMiniDom({ projects: [], summaries: {} });
+  const listEl = dom.sidebar;
+  const virtualCanvas = listEl.firstElementChild;
+  const rootEl = dom.doc.createElement('div');
+  rootEl.className = 'ag-prism-partitions-root';
+  rootEl.setAttribute('data-ag-part-anchor', 'virtual-after-projects');
+  rootEl.style.top = '346px';
+  Object.defineProperty(rootEl, 'offsetTop', { configurable: true, get: () => 346 });
+  let boxH = 947;
+  Object.defineProperty(rootEl, 'offsetHeight', { configurable: true, get: () => boxH });
+  virtualCanvas.appendChild(rootEl);
+
+  // Without viewport height (headless default clientHeight=0), falls back to raw boxH
+  assert.equal(partitionsHost.measurePartitionMarginOffset(listEl, rootEl), 947);
+
+  // With realistic sidebar viewport (clientHeight=732, anchorY=346 -> 9 pinned rows + Projects header):
+  // tall expansion (boxH=947) clamps to 732 - 346 = 386 so scrollTop=0 keeps index 11 main-section-header in range
+  let viewH = 732;
+  Object.defineProperty(listEl, 'clientHeight', { configurable: true, get: () => viewH });
+  assert.equal(partitionsHost.measurePartitionMarginOffset(listEl, rootEl), 386);
+
+  // Compact expansion (boxH=240 <= 386) preserves full boxH
+  boxH = 240;
+  assert.equal(partitionsHost.measurePartitionMarginOffset(listEl, rootEl), 240);
+
+  // Very tall pinned list (anchorY=800 >= clientHeight=732) clamps safely to 0
+  rootEl.style.top = '800px';
+  boxH = 500;
+  assert.equal(partitionsHost.measurePartitionMarginOffset(listEl, rootEl), 0);
+});
+
+test('Ch17 enforces the actual expression budget including 500 user mappings', () => {
+  const { createAddonChannelBuilders } = require('../src/channels/builders-addons.cjs');
+  let state = { version: 1, partitions: [{ id: 'p1', name: 'LocalMarker', collapsed: false }], projectToPartition: {}, expandedProjects: {} };
+  let compiled;
+  const api = createAddonChannelBuilders({
+    rootDir: ROOT, readConfig: () => ({}), readProjectPartitionsData: () => ({ exists: true, data: state }),
+    bundleCache: { getChannelMemCache: () => compiled, resolveChannelAssetsWithDiskCache(d) { return compiled = { ...d.compileFn(), sig: d.sig }; } },
+  });
+  const build = () => api.buildProjectPartitionsExpression({ projectPartitions: 'on' }, { noDiskCache: true });
+  assert.match(build(), /LocalMarker/);
+  for (let i = 0; i < 500; i++) {
+    const id = '10000000-0000-4000-8000-' + String(i).padStart(12, '0');
+    state.projectToPartition[id] = 'p1';
+    state.expandedProjects[id] = true;
+  }
+  const large = build();
+  assert.doesNotMatch(large, /LocalMarker/);
+  assert.ok(Buffer.byteLength(large) <= cdp.CHANNEL_REGISTRY.find(c => c.id === 'projectPartitions').budgetBytes);
+  assert.match(large, /use strict/);
+  new vm.Script(large);
 });

@@ -23,6 +23,8 @@ import {
   buildEffectiveCleanupExpr,
   removeChannelBinding,
   replaceEntryNewDocScript,
+  buildCh1NewDocPlan,
+  syncCh1NewDocScripts,
   syncPersistentNewDocScript,
   recordTrackableSkipOutcome,
   recordPersistentEvalOutcome,
@@ -37,6 +39,8 @@ export {
   ensureChannelBinding,
   removeChannelBinding,
   replaceEntryNewDocScript,
+  buildCh1NewDocPlan,
+  syncCh1NewDocScripts,
   syncPersistentNewDocScript,
   recordTrackableSkipOutcome,
   runBroadcastConfigRefresh,
@@ -213,7 +217,7 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
   });
 }
 
-async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
+export async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
   if (entry.session.closed) return;
   const cfgNow = getCurrentCfg();
   const id = spec.id;
@@ -221,6 +225,7 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
   if (f.skippedField && typeof entry[f.skippedField] !== 'boolean') entry[f.skippedField] = false;
   const hadBefore = Boolean((f.scriptField && entry[f.scriptField]) || (f.mountedField && entry[f.mountedField]) || (id === 'omni' && entry.lastOmniExpr));
 
+  if (id === 'hostI18n' && entry.nativeHostI18nActive) return;
   const hostI18nOffNow = isReverseHostI18nOff(cfgNow);
   if (id === 'hostI18n' && hostI18nOffNow && !entry.session.closed) {
     await orch.swarmManager.syncIsolatedHostI18n(entry, true);
@@ -312,8 +317,9 @@ export async function applyAllChannelsToEntry(orch, entry) {
 
     // Tier 1：Ch1 样式与运行期主框架零等待优先注入（与 newDoc 注册并发，不阻塞在后端服务/非首屏通道上）
     const sidebarDocument = entry.sidebarDocument;
+    const ch1NewDocPlan = buildCh1NewDocPlan(cdp, orch.injectExpr);
     const [, mainRes] = await Promise.all([
-      replaceEntryNewDocScript(entry, 'scriptId', orch.injectExpr),
+      syncCh1NewDocScripts(entry, orch.injectExpr, ch1NewDocPlan),
       entry.session.evaluate(orch.injectExpr, false, 8000),
     ]);
     orch.sessionRegistry.markSidebarHostVerified(entry, sidebarDocument, mainRes?.status === 'ok');
@@ -350,13 +356,28 @@ export async function applyAllChannelsToEntry(orch, entry) {
       orch.buildChannelExpr(omniSpec, getCurrentCfg());
     }
 
-    // Tier 2/3：关闭通道跳过清理，启用通道错峰分批（每批2个，让出32–40ms防t=0阻塞）
+    // Tier 2/3：同步批次预编译启用通道（共享单一 statEpoch 快照，绝不跨 await），再错峰分批注入
     const t2 = [], t3 = [], off = [];
     for (const s of PERSISTENT_SPECS) {
       if (s.id === 'themePack' && isPersistentChannelEnabled(orch, s, curBootCfg)) continue;
       if (!isPersistentChannelEnabled(orch, s, curBootCfg)) off.push(s);
       else if (isTier2PipelineSpec(s) && (s.id !== 'prismDock' || dockPinned)) t2.push(s);
       else t3.push(s);
+    }
+    const useEpoch = typeof cdp?.beginStatEpoch === 'function' && typeof cdp?.endStatEpoch === 'function';
+    if (!entry.session.closed && (t2.length || t3.length)) {
+      if (useEpoch) cdp.beginStatEpoch();
+      try {
+        for (const s of [...t2, ...t3]) {
+          if (s.id === 'omni') continue;
+          if (s.id === 'hostI18n' && entry.nativeHostI18nActive) continue;
+          if (!orch.getChannelExpr(s.id)) {
+            try { orch.ensureChannelExpr(s, curBootCfg); } catch {}
+          }
+        }
+      } finally {
+        if (useEpoch) cdp.endStatEpoch();
+      }
     }
     if (!entry.session.closed && off.length) {
       await Promise.allSettled(off.map((s) => applySinglePersistentChannel(orch, entry, s, getCurrentCfg)));

@@ -340,7 +340,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
     matchMedia: () => ({ matches: false }),
     MutationObserver: class { observe() {} disconnect() {} },
     ResizeObserver: class { observe() {} disconnect() {} },
-    requestAnimationFrame: (fn) => { const id = setTimeout(() => fn(typeof fakeNow === 'number' ? fakeNow : Date.now()), 8); timers.add(id); return id; },
+    requestAnimationFrame: (fn) => { const id = setTimeout(() => fn(Date.now()), 8); timers.add(id); return id; },
     cancelAnimationFrame: (id) => { timers.delete(id); clearTimeout(id); },
     setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
     clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
@@ -383,19 +383,21 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
       0
     );
 
-    // Ensure document does NOT register click/mousedown/keydown capture interceptors for model selector
-    assert.equal((docListeners.get('click') || []).length, 0);
+    // Ensure document does NOT intercept clicks/mousedown/pointerdown on the model selector
+    // (inline-fallback registers a passive click delegate strictly for 2.43.1 holiday-hat/banked-reset quota refresh).
     assert.equal((docListeners.get('mousedown') || []).length, 0);
     let stopped = false;
     let prevented = false;
-    for (const fn of docListeners.get('pointerdown') || []) {
-      fn({
-        type: 'pointerdown',
-        target: effortSpan,
-        stopPropagation() { stopped = true; },
-        stopImmediatePropagation() { stopped = true; },
-        preventDefault() { prevented = true; },
-      });
+    for (const evType of ['click', 'pointerdown']) {
+      for (const fn of docListeners.get(evType) || []) {
+        fn({
+          type: evType,
+          target: effortSpan,
+          stopPropagation() { stopped = true; },
+          stopImmediatePropagation() { stopped = true; },
+          preventDefault() { prevented = true; },
+        });
+      }
     }
     assert.equal(stopped, false);
     assert.equal(prevented, false);
@@ -774,7 +776,7 @@ test('buildInjectExpression defers cleanly when documentElement is null at docum
       disconnect() {}
     },
     ResizeObserver: class { observe() {} disconnect() {} },
-    requestAnimationFrame: (fn) => { const id = setTimeout(() => fn(typeof fakeNow === 'number' ? fakeNow : Date.now()), 8); timers.add(id); return id; },
+    requestAnimationFrame: (fn) => { const id = setTimeout(() => fn(Date.now()), 8); timers.add(id); return id; },
     cancelAnimationFrame: (id) => { timers.delete(id); clearTimeout(id); },
     setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
     clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
@@ -1388,7 +1390,7 @@ test('v3.5.1 mounts dual mascot stage, brand optical glyphs, Orchestrator crysta
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     MutationObserver: class { observe() {} disconnect() {} },
     ResizeObserver: class { observe() {} disconnect() {} },
-    requestAnimationFrame: (fn) => { const id = setTimeout(() => fn(typeof fakeNow === 'number' ? fakeNow : Date.now()), 8); timers.add(id); return id; },
+    requestAnimationFrame: (fn) => { const id = setTimeout(() => fn(Date.now()), 8); timers.add(id); return id; },
     cancelAnimationFrame: (id) => { timers.delete(id); clearTimeout(id); },
     setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
     clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },

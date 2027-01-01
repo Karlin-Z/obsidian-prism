@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readSidebarClientSource } from './helpers/read-bundle-sources.mjs';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -11,6 +12,8 @@ import { resolveVerifiedDevRepoFromMeta } from '../src/daemon/repo-update-coordi
 import { getDlcState, getThemeManifest } from '../src/dlc/dlc-manager.mjs';
 import { createWorkbenchServer } from '../workbench/server.cjs';
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
+import { readBorealisSource } from './helpers/read-borealis-sources.mjs';
 
 const require = createRequire(import.meta.url);
 const cdp = require('../cdp.js');
@@ -25,6 +28,7 @@ const borealisSourceOnly = { skip: HAS_BOREALIS_SRC ? false : 'external Borealis
 const borealisDevBuild = { rootDir: ROOT, noCache: true, forceDevLocal: true };
 const borealisDevAsset = { rootDir: ROOT, dlcOpts: { forceDevLocal: true } };
 const bPath = (rel) => (rel === 'borealis-asset-bridge.js' ? path.join(ROOT, 'src/runtime/theme-asset-bridge.js') : path.join(BOREALIS_SRC_DIR, ...rel.split('/')));
+const readBorealisEntry = (rel) => readBorealisSource(BOREALIS_SRC_DIR, rel, ROOT);
 
 function writePack(dlcDir, id, cssText, { extraFiles = {}, tamperCss = false } = {}) {
   const packDir = path.join(dlcDir, id);
@@ -136,7 +140,7 @@ test('Classic keeps the registered Ch30 themePack at zero bytes', () => {
   const spec = cdp.findChannel('themePack');
   assert.equal(spec.channelNumber, 30);
   assert.equal(spec.order, 300);
-  assert.deepEqual(spec.configKeys, ['themeId', 'borealisHomePreset', 'themeOverride', 'language', 'motionLevel', 'performanceMode']);
+  assert.deepEqual(spec.configKeys, ['themeId', 'borealisHomePreset', 'themeOverride', 'themePrefs', 'language', 'motionLevel', 'performanceMode', 'targetFps', 'batterySaver']);
   assert.equal(ch30.shouldEnableThemePack({ themeId: 'classic' }), false);
   assert.equal(ch30.buildThemePackChannel({ themeId: 'classic' }), '');
   const report = cdp.getChannelBudgetReport({ ...cdp.DEFAULT_CONFIG, themeId: 'classic' }, { noDiskCache: true });
@@ -158,6 +162,32 @@ test('Borealis Ch30 build injects its stylesheet within the channel budget', bor
     const styleEl = runtime.document.getElementById('ag-prism-theme-pack-css');
     assert.ok(styleEl, 'Ch30 runtime must inject #ag-prism-theme-pack-css');
     assert.match(styleEl.textContent, /data-ag-borealis-preset/);
+  } finally {
+    runtime.root.__agPrismThemePack?.destroy?.();
+  }
+});
+
+test('Ch30 partial boot makes one full scan and preserves the prebuilt engine source', borealisSourceOnly, () => {
+  const expression = ch30.buildThemePackChannel({ themeId: 'borealis', themeOverride: 'dark' }, borealisDevBuild);
+  const manifest = JSON.parse(readBorealisEntry('dlc.manifest.json'));
+  assert.ok(manifest.entry.engines.length);
+  for (const file of manifest.entry.engines) {
+    const engine = fs.readFileSync(path.join(BOREALIS_SRC_DIR, file), 'utf8').trim().replace(/;?$/, ';');
+    assert.ok(expression.includes(engine), file + ' must be byte-preserved');
+  }
+  const runtime = runExpression(expression);
+  try {
+    const api = runtime.root.__agPrismThemePack;
+    assert.equal(runtime.result.status, 'mounted');
+    assert.equal(api.getDebugState().routeTelemetry.fullScans, 1);
+    const echo = vm.runInNewContext(expression, runtime.context);
+    assert.equal(echo.syncedInPlace, true);
+    assert.equal(api.getDebugState().routeTelemetry.fullScans, 1, 'sparse Ch30 echo must not rescan');
+    runtime.html.removeAttribute('data-ag-borealis-motion');
+    vm.runInNewContext(expression, runtime.context);
+    assert.equal(api.getDebugState().routeTelemetry.fullScans, 2, 'missing marker must force a recovery scan');
+    assert.ok(runtime.html.getAttribute('data-ag-borealis-motion'));
+    assert.ok(runtime.document.getElementById('ag-prism-theme-pack-css').textContent);
   } finally {
     runtime.root.__agPrismThemePack?.destroy?.();
   }
@@ -387,13 +417,35 @@ test('offline Workbench injects Ch30 and serves Borealis assets', borealisSource
     assert.equal(bundle.status, 200);
     const expression = await bundle.text();
     assert.match(expression, /porcelain/);
-    const runtime = runExpression(expression);
+    // Workbench executes Ch1, Ch6 and Ch30 in one browser global. A successful
+    // final channel alone cannot establish that the earlier runtime initialized.
+    const { doc, makeEl } = createSettingsMiniDom();
+    doc.title = 'Antigravity';
+    doc.readyState = 'complete';
+    doc.body.appendChild(makeEl('div', doc)).setAttribute('data-testid', 'conversation-view');
+    const errors = [];
+    const page = {
+      document: doc, location: { href: 'file:///C:/Antigravity/index.html', pathname: '/' },
+      navigator: { language: 'en-US' }, URL, URLSearchParams, Blob, atob, TextDecoder, TextEncoder,
+      addEventListener() {}, removeEventListener() {}, getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      matchMedia: () => ({ matches: false }), MutationObserver: class { observe() {} disconnect() {} },
+      ResizeObserver: class { observe() {} disconnect() {} }, performance: { now: () => 1000 },
+      requestAnimationFrame: () => 1, cancelAnimationFrame() {}, setInterval: () => 1, clearInterval() {},
+      setTimeout: () => 1, clearTimeout() {}, console: { ...console, error: (...args) => errors.push(args.join(' ')) },
+    };
+    page.window = page.self = page.top = page;
     try {
-      const styleEl = runtime.document.getElementById('ag-prism-theme-pack-css');
+      const result = vm.runInNewContext(expression, page);
+      assert.deepEqual(errors, []);
+      assert.ok(page.__agPrism?.getState, 'Ch1 must mount before Ch30');
+      assert.equal('__agSP' in page, false);
+      assert.equal(result.status, 'mounted');
+      const styleEl = doc.getElementById('ag-prism-theme-pack-css');
       assert.ok(styleEl, 'Workbench Ch30 bundle must inject #ag-prism-theme-pack-css');
       assert.match(styleEl.textContent, /data-ag-borealis-preset/);
     } finally {
-      runtime.root.__agPrismThemePack?.destroy?.();
+      page.__agPrismThemePack?.destroy?.();
+      page.__agPrism?.destroy?.();
     }
 
     const asset = await fetch(`${base}/api/theme-asset?themeId=borealis&path=velvet_micro_pile_2k.webp`);
@@ -478,12 +530,20 @@ test('themePack computeSpecCfgSig and planChannelsForHeal detect borealisHomePre
   const spec = CHANNEL_STATIC_SPECS.find((s) => s.id === 'themePack');
   assert.ok(spec);
 
-  const cfgA = { themeId: 'borealis', borealisHomePreset: 'terracotta', themeOverride: 'dark', language: 'zh-CN', motionLevel: 'ultra', performanceMode: false };
+  const cfgA = { themeId: 'borealis', borealisHomePreset: 'terracotta', themeOverride: 'dark', language: 'zh-CN', motionLevel: 'ultra', performanceMode: false, targetFps: '180', batterySaver: 'off' };
   const cfgB = { ...cfgA, borealisHomePreset: 'deep_night' };
+  const cfgC = { ...cfgA, targetFps: '60' };
+  const cfgD = { ...cfgA, batterySaver: 'on' };
   const sigA = computeSpecCfgSig(spec, cfgA, 'same-expr-hash');
   const sigB = computeSpecCfgSig(spec, cfgB, 'same-expr-hash');
+  const sigC = computeSpecCfgSig(spec, cfgC, 'same-expr-hash');
+  const sigD = computeSpecCfgSig(spec, cfgD, 'same-expr-hash');
   assert.notEqual(sigA, sigB);
   assert.ok(sigB.includes('deep_night'));
+  assert.notEqual(sigA, sigC);
+  assert.ok(sigC.includes(':60:off'));
+  assert.notEqual(sigA, sigD);
+  assert.ok(sigD.includes(':180:on'));
 
   const exprB = '/*__PRISM_HASH__:same-expr-hash*/void 0';
   const mockOrch = {
@@ -625,7 +685,7 @@ test('Ch30 Borealis in-place syncConfig preserves live instance when code hash m
 });
 
 test('borealis-client uses __agPrismSetting patch-batch and ag-prism-theme-switch bidirectional sync (0 __agPrismConfigWrite)', borealisSourceOnly, () => {
-  const clientSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clientSrc = readBorealisEntry('borealis-client.js');
   assert.equal(clientSrc.includes('__agPrismConfigWrite'), false);
 
   const storage = new Map();
@@ -695,9 +755,74 @@ test('Borealis theme fuses Prism Ch1 effects, sidebar-motion, orch-crystal-panel
   const orchPanelSrc = fs.readFileSync(path.join(ROOT, 'src/runtime/orch-crystal-panel.js'), 'utf8');
   assert.equal(orchPanelSrc.includes("ga(getRootHtml(), 'data-ag-theme-id') === 'borealis'"), true);
 
-  const uiRuntimeSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
-  assert.equal(uiRuntimeSrc.includes("const isExtTheme = () => ga(de(), 'data-ag-theme-id') === 'borealis'"), true);
-  assert.equal(uiRuntimeSrc.includes('isCaretOn = () => !isExtTheme()'), true);
+  const { doc, makeEl } = createSettingsMiniDom();
+  const html = doc.documentElement;
+  html.setAttribute('data-ag-theme-id', 'borealis');
+  const conv = makeEl('div', doc);
+  conv.setAttribute('data-testid', 'conversation-view');
+  const ib = makeEl('div', doc);
+  ib.setAttribute('data-testid', 'agent-input-box');
+  const card = makeEl('div', doc);
+  card.className = 'surface-composer-card';
+  ib.appendChild(card);
+  conv.appendChild(ib);
+  doc.body.appendChild(conv);
+
+  let caretEnabledProbe = null;
+  let caretSyncCalls = 0;
+  const uiSrc = readUiRuntimeSource();
+  const runCaretProbe = (themeId) => {
+    caretEnabledProbe = null;
+    caretSyncCalls = 0;
+    if (themeId) html.setAttribute('data-ag-theme-id', themeId);
+    else html.removeAttribute('data-ag-theme-id');
+    const win = {
+      document: doc,
+      location: { href: 'vscode-file://host/workbench.html' },
+      performance: { now: () => 1000 },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+      __agPrismSmoothCaret: {
+        createSmoothCaretController: ({ isEnabled }) => {
+          caretEnabledProbe = isEnabled;
+          return {
+            measureSnapshot: () => [],
+            applyMutations: () => { caretSyncCalls++; },
+            sync: () => { caretSyncCalls++; },
+            teardown() {},
+          };
+        },
+      },
+    };
+    win.window = win;
+    win.globalThis = win;
+    const sb = {
+      window: win, globalThis: win, document: doc, location: win.location,
+      performance: win.performance, matchMedia: win.matchMedia, getComputedStyle: win.getComputedStyle,
+      requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+      setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+      setInterval: win.setInterval, clearInterval: win.clearInterval, console,
+    };
+    vm.runInNewContext(uiSrc, sb, { filename: 'ui-runtime.js' });
+    win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, themeId: themeId || 'classic', smoothCaret: true });
+    const enabled = Boolean(caretEnabledProbe?.());
+    const calls = caretSyncCalls;
+    win.__agPrism?.destroy?.();
+    return { enabled, calls };
+  };
+  const borealisCaret = runCaretProbe('borealis');
+  assert.equal(borealisCaret.enabled, false, 'borealis external theme must disable smooth caret');
+  const classicCaret = runCaretProbe('');
+  assert.equal(classicCaret.enabled, true, 'classic theme must keep smooth caret enabled');
+  assert.ok(classicCaret.calls >= 1, 'classic theme must invoke smooth caret controller');
 });
 
 test('Round 9: Google Sans Flex woff2 RPC, FontFace registration, Omni viewer theme, Codex Shadow DOM & Ch22/Ch3 yield', borealisSourceOnly, async () => {
@@ -711,7 +836,7 @@ test('Round 9: Google Sans Flex woff2 RPC, FontFace registration, Omni viewer th
   assert.equal(fontRes.mimeType, 'font/woff2');
   assert.ok(fontRes.bytes > 1000000);
 
-  const clientSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clientSrc = readBorealisEntry('borealis-client.js');
   const addedFaces = [];
   const deletedFaces = [];
   const htmlAttrs = new Map();
@@ -778,8 +903,8 @@ test('Borealis compatibility guards in main-tree Omni, mascot, sidebar, and visu
   const vaCtl = vaMod.mountVisualAccents({ doc, root: win, config: { userBubbleStyle: 'prism', permissionIconTone: 'duotone' } });
   assert.equal(vaCtl.getStatus().status, 'destroyed');
   assert.equal(doc.documentElement.getAttribute('data-ag-prism-bubble-style'), null);
-  const sbSrc = fs.readFileSync(path.join(ROOT, 'vendor/sidebar-studio/sidebar-client.js'), 'utf8');
-  assert.ok(sbSrc.includes('isBor ? CHAT_PULSE_MINIMAL_SHADOW_CSS.replace('));
+  const sbSrc = readSidebarClientSource(ROOT);
+  assert.ok(sbSrc.includes("yX=Boolean(tid&&tid!=='classic')&&cpExt(p.shadowRoot)") && sbSrc.includes('yX?CHAT_PULSE_MINIMAL_SHADOW_CSS.replace('));
 });
 
 test('Round 11 Ch30 manifests register icon-kit, swarm-glyphs, and account-hero in topological order and borealis-client wires lifecycle cleanly', borealisSourceOnly, () => {
@@ -800,7 +925,7 @@ test('Round 11 Ch30 manifests register icon-kit, swarm-glyphs, and account-hero 
     assert.ok(idxAccountHero >= 0 && idxAccountHero < idxClient, 'borealis-account-hero.js must precede borealis-client.js');
   }
 
-  const clientSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clientSrc = readBorealisEntry('borealis-client.js');
   const calls = { iconKitSync: 0, iconKitSusp: [], iconKitDestroy: 0, heroSync: 0, heroSusp: [], heroDestroy: 0, compatSusp: [] };
   const htmlAttrs = new Map();
   const doc = {
@@ -858,7 +983,7 @@ test('Round 13 Phase A: userProfile contract, borealis-client Dirty-Zone Router,
   }
 
   // 1) userProfile singleton store cache, official avatar + privacy gate (0 custom avatar)
-  const profileSrc = fs.readFileSync(bPath('borealis-user-profile.js'), 'utf8');
+  const profileSrc = readBorealisEntry('borealis-user-profile.js');
   assert.ok(Buffer.byteLength(profileSrc, 'utf8') <= 10240);
   const storeMap = new Map();
   let getStateCalls = 0;
@@ -916,7 +1041,7 @@ test('Round 13 Phase A: userProfile contract, borealis-client Dirty-Zone Router,
   assert.ok(getStateCalls >= 2);
 
   // 2) borealis-client Dirty-Zone Router: body MO drops 'style', conversation mutation skips sidebar/home/settings/actionOrb
-  const clientSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clientSrc = readBorealisEntry('borealis-client.js');
   const obsCalls = [];
   let moCb = null;
   class FakeMO {
@@ -985,10 +1110,75 @@ test('Round 13 Phase A: userProfile contract, borealis-client Dirty-Zone Router,
 });
 
 test('Main-tree Borealis gates retain Ch1 effects and project waiting state', () => {
-  // 3) V3-02 source-gates + V3-03 Ch17 waiting passthrough markers exist
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
-  assert.ok(uiSrc.includes('!isExtTheme() ? hostIcons.sync?.(roots) : undefined'));
-  assert.ok(uiSrc.includes('!skipSparks && !isExtTheme()'));
+  // 3) V3-02 live Borealis gating for hostIcons & thinking sparks + V3-03 Ch17 waiting passthrough markers
+  const uiSrc = readUiRuntimeSource();
+  const probeEffects = (themeId) => {
+    const { doc, makeEl } = createSettingsMiniDom();
+    if (themeId) doc.documentElement.setAttribute('data-ag-theme-id', themeId);
+    const conv = makeEl('div', doc);
+    conv.setAttribute('data-testid', 'conversation-view');
+    const ib = makeEl('div', doc);
+    ib.setAttribute('data-testid', 'agent-input-box');
+    const card = makeEl('div', doc);
+    card.className = 'surface-composer-card';
+    ib.appendChild(card);
+    conv.appendChild(ib);
+    doc.body.appendChild(conv);
+    const origQsa = doc.querySelectorAll.bind(doc);
+    doc.querySelectorAll = (sel) => (String(sel).includes('agent-input-box') && String(sel).includes('surface-composer-card') ? [card] : origQsa(sel));
+
+    let hostIconSyncCalls = 0;
+    let sparkSyncCalls = 0;
+    const win = {
+      document: doc,
+      location: { href: 'vscode-file://host/workbench.html' },
+      performance: { now: () => 1000 },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+      __agAnimatedIcons: {
+        createHostIconController: () => ({
+          sync: () => { hostIconSyncCalls++; },
+          restoreAll() {},
+        }),
+      },
+      __agPrismStreamChoreography: {
+        createStreamChoreographyController: () => ({
+          heroState: { wasInHome: false, wasInFormalConv: false, lastTriggerOrigin: null },
+          syncThinkingSparks: () => { sparkSyncCalls++; },
+          measureSidebarSelectionSnapshot: () => null,
+        }),
+      },
+    };
+    win.window = win;
+    win.globalThis = win;
+    const sb = {
+      window: win, globalThis: win, document: doc, location: win.location,
+      performance: win.performance, matchMedia: win.matchMedia, getComputedStyle: win.getComputedStyle,
+      requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+      setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+      setInterval: win.setInterval, clearInterval: win.clearInterval, console,
+    };
+    vm.runInNewContext(uiSrc, sb, { filename: 'ui-runtime.js' });
+    win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, themeId: themeId || 'classic' });
+    win.__agPrism?.sync?.();
+    const out = { hostIconSyncCalls, sparkSyncCalls };
+    win.__agPrism?.destroy?.();
+    return out;
+  };
+  const borFx = probeEffects('borealis');
+  assert.equal(borFx.hostIconSyncCalls, 0, 'borealis external theme must skip hostIcons.sync');
+  assert.equal(borFx.sparkSyncCalls, 0, 'borealis external theme must skip syncThinkingSparks');
+  const clsFx = probeEffects('');
+  assert.ok(clsFx.hostIconSyncCalls >= 1, 'classic theme must run hostIcons.sync');
+  assert.ok(clsFx.sparkSyncCalls >= 1, 'classic theme must retain syncThinkingSparks');
   const hweSrc = fs.readFileSync(path.join(ROOT, 'host-workbench-enhancer.js'), 'utf8');
   assert.ok(hweSrc.includes('isBorealisTheme()'));
   const partHostSrc = fs.readFileSync(path.join(ROOT, 'vendor/project-partitions/partitions-host.js'), 'utf8');
@@ -1135,15 +1325,62 @@ test('Wave 1.1 Clean Boot: Ch1 skips 201KB style.css on external theme with 0-re
   const loopSrc = fs.readFileSync(path.join(ROOT, 'src/daemon/daemon-loop.mjs'), 'utf8');
   assert.match(loopSrc, /getRegisteredChannel\?\.\('themePack'\)[\s\S]*ensureChannelExpr\?\.\(tpSpec/);
 
-  // 4) ui-runtime guards syncCrab / syncTitleBarOv / syncSnowEnh with isExtTheme()
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
-  assert.ok(uiSrc.includes('if (!isMascotEnabled() || isExtTheme()) return unmountCrab()'));
-  assert.ok(uiSrc.includes('teardown: td || isExtTheme()'));
-  assert.ok(uiSrc.includes('if (isExtTheme()) return cur && (dstr(cur), delete W.__agPrismSnowEnhancer)'));
+  // 4) ui-runtime guards syncCrab / syncTitleBarOv / syncSnowEnh under external theme (live vm behavior)
+  {
+    const uiSrc = readUiRuntimeSource();
+    const { doc: gDoc, makeEl: gEl } = createSettingsMiniDom();
+    gDoc.documentElement.setAttribute('data-ag-theme-id', 'borealis');
+    const conv = gEl('div', gDoc);
+    conv.setAttribute('data-testid', 'conversation-view');
+    const ib = gEl('div', gDoc);
+    ib.setAttribute('data-testid', 'agent-input-box');
+    const card = gEl('div', gDoc);
+    card.className = 'surface-composer-card';
+    ib.appendChild(card);
+    conv.appendChild(ib);
+    gDoc.body.appendChild(conv);
+
+    let snowDestroyed = 0;
+    const tbCalls = [];
+    const gWin = {
+      document: gDoc,
+      location: { href: 'vscode-file://host/workbench.html' },
+      performance: { now: () => 1000 },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+      __agPrismSnowEnhancer: { getStatus: () => ({ status: 'active' }), syncState() {}, destroy: () => { snowDestroyed++; } },
+      __agPrismTitleBarOverlay: { syncTitleBarOverlay: (args) => tbCalls.push(args) },
+    };
+    gWin.window = gWin;
+    gWin.globalThis = gWin;
+    const sb = {
+      window: gWin, globalThis: gWin, document: gDoc, location: gWin.location,
+      performance: gWin.performance, matchMedia: gWin.matchMedia, getComputedStyle: gWin.getComputedStyle,
+      requestAnimationFrame: gWin.requestAnimationFrame, cancelAnimationFrame: gWin.cancelAnimationFrame,
+      setTimeout: gWin.setTimeout, clearTimeout: gWin.clearTimeout,
+      setInterval: gWin.setInterval, clearInterval: gWin.clearInterval, console,
+    };
+    vm.runInNewContext(uiSrc, sb, { filename: 'ui-runtime.js' });
+    gWin.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, themeId: 'borealis', mascot: 'crab' });
+    gWin.__agPrism?.sync?.();
+    assert.equal(snowDestroyed, 1, 'borealis external theme must destroy pre-mounted SnowEnhancer');
+    assert.equal('__agPrismSnowEnhancer' in gWin, false, 'borealis external theme must delete __agPrismSnowEnhancer');
+    assert.ok(tbCalls.length >= 1 && tbCalls.every((c) => c.teardown === true), 'borealis external theme must pass teardown:true to TitleBarOverlay');
+    assert.equal(gDoc.querySelector('[data-mascot-stage="true"]'), null, 'borealis external theme must not mount mascot stage');
+    gWin.__agPrism?.destroy?.();
+  }
 });
 
 test('Wave 5.5 Sol P1 regression lock: dark cold-boot home polarity, slim >body Tailwind bridge, and positive O(1) browser-hole guards', borealisSourceOnly, () => {
-  const readBorealis = (name) => fs.readFileSync(path.join(BOREALIS_SRC_DIR, name), 'utf8');
+  const readBorealis = (name) => readBorealisEntry(name);
   const homeCss = readBorealis('borealis-styles-home.css');
   const homeStageJs = readBorealis('borealis-home-stage.js');
   const tokensCss = readBorealis('borealis-styles-tokens.css');
@@ -1173,11 +1410,11 @@ test('Wave 5.5 Sol P1 regression lock: dark cold-boot home polarity, slim >body 
   // Sol-P1-3: Positive O(1) Bloom-filter browser-hole guards (0 body:not(data-has-*-browser-hole) ancestor wrappers)
   assert.ok(tokensCss.includes('[data-browser-hole]:not([data-browser-hole="false"])'));
   assert.ok(tokensCss.includes('&>body[data-has-drawer-browser-hole="true"]'));
-  assert.ok(hostNativeCss.includes('&>body[data-has-drawer-browser-hole="true"]'));
+  assert.match(hostNativeCss, /&>body(?:\[data-has-drawer-browser-hole="true"\]|:is\(\[data-has-drawer-browser-hole="true"\],\[data-has-browser-hole="true"\]\))\{/);
   assert.ok(prismAddonsCss.includes('&>body[data-has-drawer-browser-hole="true"]'));
   assert.ok(workspaceCss.includes('body:is([data-has-drawer-browser-hole="true"],[data-has-browser-hole="true"])'));
   assert.ok(sidebarCss.includes('&>body[data-has-drawer-browser-hole="true"]'));
-  assert.match(homeCss, /&>body\[data-has-drawer-browser-hole="true"\][\s\S]*\.ag-br-home-stage-layer\{display:none!important\}/);
+  assert.match(homeCss, /&>body\[data-has-drawer-browser-hole="true"\][^{]*\{(?:[^{}]|\{[^{}]*\})*?\.ag-br-home-stage-layer(?:,\s*&\s*\.ag-br-home-pop-layer)?\{display:none!important\}/);
   for (const [fname, css] of [
     ['borealis-styles-host-native.css', hostNativeCss],
     ['borealis-styles-prism-addons.css', prismAddonsCss],
@@ -1192,9 +1429,9 @@ test('Wave 5.5 Sol P1 regression lock: dark cold-boot home polarity, slim >body 
 
 test('R21 Final-P2-2 regression lock: CSS universal_rules_ <= 4, overlay isolation, light syntax !important, Ch27 gallery exemption, and Z_OV/delayed-card behavior', borealisSourceOnly, () => {
   const { minifyCss } = require('../src/compiler/css-pack.cjs');
-  const readBorealis = (name) => fs.readFileSync(path.join(BOREALIS_SRC_DIR, name), 'utf8');
+  const readBorealis = (name) => readBorealisEntry(name);
 
-  // 1) Blink universal_rules_ regression guard across all 8 Borealis CSS modules (rightmost :is/:where + multi-parent kPseudoParent <= 4)
+  // 1) Count rightmost :is/:where + multi-parent kPseudoParent. Check the budget after the VM assertions.
   const splitTop = (str, sep) => {
     const out = [];
     let start = 0, p = 0, br = 0;
@@ -1287,30 +1524,24 @@ test('R21 Final-P2-2 regression lock: CSS universal_rules_ <= 4, overlay isolati
     walk(s, null);
     return hits;
   };
-  const cssFiles = fs.readdirSync(BOREALIS_SRC_DIR).filter((f) => f.endsWith('.css')).sort();
-  assert.equal(cssFiles.length, 10, 'Expected all 10 Borealis CSS modules (including borealis-styles-living.css)');
-  let totalUniversal = 0;
-  for (const f of cssFiles) totalUniversal += countUniversalBucket(readBorealis(f)).length;
-  assert.ok(totalUniversal <= 4, `Expected total rightmost :is / multi-parent kPseudoParent across 10 CSS files <= 4, got ${totalUniversal}`);
-  assert.equal(countUniversalBucket(readBorealis('borealis-styles-workspace.css')).length, 0);
-  assert.equal(countUniversalBucket(readBorealis('borealis-styles-living.css')).length, 0);
 
   // 2) Third-party plugin overlay & dialog isolation (:not([data-ag-ext-plugin="1"]))
   const hostNativeCss = readBorealis('borealis-styles-host-native.css');
-  for (const pat of [
-    '.agy-overlay:not([data-testid="model-selector-panel"],[data-ag-ext-plugin="1"])',
-    '.surface-glass:not([data-testid="model-selector-panel"],[data-ag-ext-plugin="1"])',
-    '[role="menu"]:not([data-ag-ext-plugin="1"])',
-    '[role="listbox"]:not(.ag-br-mp-sheet-top,[data-testid="model-selector-panel"],[data-ag-ext-plugin="1"])',
-    '[data-radix-menu-content]:not([data-ag-ext-plugin="1"])',
-    '[data-testid="context-menu-popup"]:not([data-ag-ext-plugin="1"])',
-    '[data-hover-card-popup]:not([data-ag-ext-plugin="1"])',
-    '.agy-dialog:not([data-ag-ext-plugin="1"])',
-    'div[role="dialog"]:not(.agy-overlay,[data-ag-ext-plugin="1"])',
-    '[role="alertdialog"]:not([data-ag-ext-plugin="1"])',
-  ]) {
-    assert.ok(hostNativeCss.includes(pat), `host-native.css must retain ${pat}`);
-  }
+  // A shared :not() must guard the entire :is() group, including every popup.
+  const ext = '[data-ag-ext-plugin="1"]';
+  const model = '[data-testid="model-selector-panel"]';
+  const checkGroup = (grouped, flat) => {
+    assert.ok(hostNativeCss.includes(grouped) || flat.every(sel => hostNativeCss.includes(sel)),
+      'missing plugin exclusion for ' + grouped);
+  };
+  checkGroup(':is(.agy-overlay,.surface-glass):not(' + model + ',' + ext + ')',
+    ['.agy-overlay', '.surface-glass'].map(sel => sel + ':not(' + model + ',' + ext + ')'));
+  checkGroup(':is([role="menu"],[data-radix-menu-content],[data-testid="context-menu-popup"],.agy-fastpick,.quick-input-widget,[data-hover-card-popup],[data-peek-surface],.floating-comment-card,.scrollbar-markers-popover):not(' + ext + ')',
+    ['[role="menu"]', '[data-radix-menu-content]', '[data-testid="context-menu-popup"]', '[data-hover-card-popup]']
+      .map(sel => sel + ':not(' + ext + ')'));
+  checkGroup(':is(.agy-dialog,div[role="dialog"]:not(.agy-overlay,[data-testid="media-modal"]),[role="alertdialog"],[data-testid="workspace-trust-modal"]):not(' + ext + ',[data-closed])',
+    ['.agy-dialog:not(' + ext + ')', 'div[role="dialog"]:not(.agy-overlay,' + ext + ')', '[role="alertdialog"]:not(' + ext + ')']);
+  assert.ok(hostNativeCss.includes('[role="listbox"]:not(.ag-br-mp-sheet-top,[data-testid="model-selector-panel"],[data-ag-ext-plugin="1"])'));
 
   // 3) Light/Dark Review Diff syntax !important seal + Ch27 gallery button exemption
   const tokensCss = readBorealis('borealis-styles-tokens.css');
@@ -1322,7 +1553,10 @@ test('R21 Final-P2-2 regression lock: CSS universal_rules_ <= 4, overlay isolati
   assert.ok(hostNativeCss.includes('.token.macro,.token.title,.token.important{color:var(--syntax-regex)!important}'));
   assert.ok(hostNativeCss.includes('.code-line code,.code-block code,.code-block pre{text-shadow:none!important}'));
   assert.ok(workspaceCss.includes('&>div:not([data-ag-prism-theme-pack-owned="1"]):not([data-ag-owned="1"]):not(.ag-cf-gallery)'));
-  assert.ok(workspaceCss.includes('button:not(.ag-br-completion-badge):not([data-testid="idle-status-text"]):not([data-ag-br-subagent-bar="1"]):not([data-ag-owned="1"]):not(.ag-cf-gal-toggle):not(.ag-cf-thumb):not(.ag-cf-gal-more)'));
+  const exempt = ['.ag-br-completion-badge', '[data-testid="idle-status-text"]', '[data-ag-br-subagent-bar="1"]',
+    '[data-ag-owned="1"]', '.ag-cf-gal-toggle', '.ag-cf-thumb', '.ag-cf-gal-more'];
+  assert.ok(['):not(', ','].some(sep => workspaceCss.includes('button:not(' + exempt.join(sep) + '){')),
+    'footer buttons must exclude all owned, status and gallery controls');
   assert.ok(workspaceCss.includes('.ag-cf-gal-toggle{width:auto!important;max-width:100%;white-space:nowrap!important;flex:0 0 auto}'));
 
   // 4) Behavioral VM locks: Z_OV glyphsOnly Swarm count sync + delayed changed-files-card / toolKind upgrade
@@ -1608,11 +1842,19 @@ test('R21 Final-P2-2 regression lock: CSS universal_rules_ <= 4, overlay isolati
   fxCtrl.sync('light', false);
   assert.equal(tlRow.querySelector('.ag-br-tool-icon')?.getAttribute('data-tool-kind'), 'web-research');
   fxCtrl.destroy();
+
+  const cssFiles = fs.readdirSync(BOREALIS_SRC_DIR).filter((f) => f.endsWith('.css')).sort();
+  assert.equal(cssFiles.length, 10, 'Expected all 10 Borealis CSS modules (including borealis-styles-living.css)');
+  let totalUniversal = 0;
+  for (const f of cssFiles) totalUniversal += countUniversalBucket(fs.readFileSync(path.join(BOREALIS_SRC_DIR, f), 'utf8')).length;
+  assert.ok(totalUniversal <= 4, `Expected total rightmost :is / multi-parent kPseudoParent across 10 CSS files <= 4, got ${totalUniversal}`);
+  assert.equal(countUniversalBucket(readBorealis('borealis-styles-workspace.css')).length, 0);
+  assert.equal(countUniversalBucket(readBorealis('borealis-styles-living.css')).length, 0);
 });
 
 test('R22 regression lock: Model Picker 4th effort tier is XHigh, every hand-written Borealis file <= 40 KB / 800 L, and Ch30 < 1,920,000 B', borealisSourceOnly, () => {
-  const fiberSrc = fs.readFileSync(path.join(BOREALIS_SRC_DIR, 'borealis-model-fiber.js'), 'utf8');
-  const pickerSrc = fs.readFileSync(path.join(BOREALIS_SRC_DIR, 'borealis-model-picker.js'), 'utf8');
+  const fiberSrc = readBorealisEntry('borealis-model-fiber.js');
+  const pickerSrc = readBorealisEntry('borealis-model-picker.js');
   const mfWin = { __agPrismBorealisModules: {} };
   const mfCtx = vm.createContext({ window: mfWin, globalThis: mfWin, Map, Set, Array, Object, String, Boolean, Number, Math, RegExp });
   mfCtx.globalThis = mfWin;
@@ -1641,7 +1883,7 @@ test('R22 regression lock: Model Picker 4th effort tier is XHigh, every hand-wri
 test('F-03/F-04/F-05 JS fixes: 0 custom avatar, menu/hover dual icons preserve chevron-right, and scrollbar scroll MO zero-churn', borealisSourceOnly, async () => {
   // F-05: no custom avatar upload/storage/reset artifacts across Borealis JS
   for (const rel of ['borealis-user-profile.js', 'borealis-account-hero.js', 'borealis-quick-settings.js', 'borealis-icons-status.js']) {
-    const src = fs.readFileSync(bPath(rel), 'utf8');
+    const src = readBorealisEntry(rel);
     assert.equal(/ag_br_custom_avatar|pickCustomAvatar|clearCustomAvatar|onAvatarChange|ag-br-avatar-change|borealis-avatar-upload|borealis-avatar-reset|borealis-qs-avatar/.test(src), false, `${rel} must not contain custom avatar code`);
   }
 
@@ -1718,7 +1960,7 @@ test('F-03/F-04/F-05 JS fixes: 0 custom avatar, menu/hover dual icons preserve c
   };
 
   // F-04: Menu items get Borealis dual glyphs while preserving trailing submenu chevron SVG
-  const ikSrc = fs.readFileSync(bPath('borealis-icon-kit.js'), 'utf8');
+  const ikSrc = readBorealisEntry('borealis-icon-kit.js');
   const rootEl = mkNode('html');
   const bodyEl = mkNode('body');
   const portal = mkNode('div', { 'data-base-ui-portal': '' });
@@ -1768,7 +2010,7 @@ test('F-03/F-04/F-05 JS fixes: 0 custom avatar, menu/hover dual icons preserve c
   ikCtrl.destroy();
 
   // F-03: borealis-client MO skips overlay-scrollbar & wrapper class churn while fast-routing portal menus
-  const clientSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clientSrc = readBorealisEntry('borealis-client.js');
   let moFn = null;
   class SpyMO {
     constructor(cb) { moFn = cb; }
@@ -2001,13 +2243,12 @@ test('F-15 deadlock guard: shutdown/disable cleans DOM via stop(true), detachAll
 });
 
 test('Stage 1 Batch 2 JS fixes: F-12 unsteer, F-14 pulse focus/hide, F-15 watchdog, F-16/21 subagent & icons, F-17 drawer composer, F-20 wavy collapse', borealisSourceOnly, async () => {
-  const readB = (f) => fs.readFileSync(path.join(BOREALIS_SRC_DIR, f), 'utf8');
+  const readB = (f) => readBorealisEntry(f);
 
   // 1) F-14b & F-22a in borealis-prism-compat.js
   const compatSrc = readB('borealis-prism-compat.js');
   assert.match(compatSrc, /PingFang SC.*Microsoft YaHei UI.*Noto Sans SC/);
   assert.equal(compatSrc.includes(':host #context-card[data-pvl="1"]:not([hidden])'), false, '#context-card layout must not drop on [hidden] toggle');
-  assert.ok(compatSrc.includes('transition:opacity .12s ease,transform .12s ease!important') || compatSrc.includes('transition:opacity .12s ease,transform .12s ease$!'));
 
   // 2) F-12 & F-17 in borealis-action-orb.js
   const orbSrc = readB('borealis-action-orb.js');
@@ -2042,7 +2283,7 @@ test('Stage 1 Batch 2 JS fixes: F-12 unsteer, F-14 pulse focus/hide, F-15 watchd
   assert.equal(paths[0].getAttribute('d'), 'M5.65 9.25L7.95 11.55L12.55 6.45');
 
   const mhSrc = readB('borealis-session-masthead.js');
-  assert.match(mhSrc, /const run = isSubRun\(n\), sz = 18;/);
+  assert.match(mhSrc, /\bconst\s+run\s*=\s*isSubRun\(n\),\s*sz\s*=\s*18;/);
   assert.match(mhSrc, /subagent-tab-/);
   assert.match(mhSrc, /\.agy-scroll-bottom/);
 
@@ -2062,6 +2303,9 @@ test('Stage 1 Batch 2 JS fixes: F-12 unsteer, F-14 pulse focus/hide, F-15 watchd
   assert.match(cfSrc, /subagent-tab-conversation/);
   assert.match(cfSrc, /sa\(wr, 'data-active', 'false'\)/);
   assert.match(cfSrc, /const gk = r\.parentNode \|\| doc\.body;/);
+
+  // Keep the exact timing lock independent of the glyph and watchdog checks above.
+  assert.ok(compatSrc.includes('transition:opacity .12s ease,transform .12s ease!important') || compatSrc.includes('transition:opacity .12s ease,transform .12s ease$!'));
 });
 
 test('Perf isolation: subagent drawer zoneOf separates Z_CV/Z_CP from Z_OV, sidebar childList scroll skips duplicate zonedScan, and portal dialog routes to Z_ST', borealisSourceOnly, async () => {
@@ -2095,7 +2339,7 @@ test('Perf isolation: subagent drawer zoneOf separates Z_CV/Z_CP from Z_OV, side
     };
     return el;
   };
-  const clientSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clientSrc = readBorealisEntry('borealis-client.js');
   let moFn = null;
   class SpyMO {
     constructor(cb) { moFn = cb; }
@@ -2234,7 +2478,6 @@ test('Round 2 fixes: R2-12a/12b Orb running-lock & Voice standby, R2-13 theme po
       set id(v) { _a.set('id', String(v)); },
       get className() { return _a.get('class') || ''; },
       set className(v) { _a.set('class', String(v)); },
-      classList: { contains: (c) => String(_a.get('class') || '').split(/\s+/).includes(c) },
       get attributes() { return [..._a].map(([name, value]) => ({ name, value })); },
       getAttribute(k) { return _a.get(k) ?? null; },
       setAttribute(k, v) { _a.set(k, String(v)); if (k === 'hidden') this.hidden = true; },
@@ -2284,7 +2527,7 @@ test('Round 2 fixes: R2-12a/12b Orb running-lock & Voice standby, R2-13 theme po
   };
 
   // 1) R2-12a + R2-12b: Action Orb stops false running lock & renders Voice standby on empty composer
-  const orbSrc = fs.readFileSync(bPath('borealis-action-orb.js'), 'utf8');
+  const orbSrc = readBorealisEntry('borealis-action-orb.js');
   const orbDoc = {
     hidden: false, documentElement: mkEl('html'), body: mkEl('body'),
     createElement: (t) => mkEl(t), createElementNS: (_n, t) => mkEl(t),
@@ -2386,7 +2629,7 @@ test('Round 2 fixes: R2-12a/12b Orb running-lock & Voice standby, R2-13 theme po
   resolveVt();
   await Promise.resolve();
 
-  const clSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clSrc = readBorealisEntry('borealis-client.js');
   const clHtml = mkEl('html');
   const clDoc = {
     hidden: false, documentElement: clHtml, body: mkEl('body'),
@@ -2421,7 +2664,7 @@ test('Round 2 fixes: R2-12a/12b Orb running-lock & Voice standby, R2-13 theme po
   clWin.__agPrismBorealis.destroy();
 
   // 3) R2-14: workspaceFx static exit ghost clone on card removal (0 innerHTML)
-  const fxSrc = fs.readFileSync(bPath('borealis-workspace-fx.js'), 'utf8');
+  const fxSrc = readBorealisEntry('borealis-workspace-fx.js');
   let fxMoCb = null;
   class FxSpyMO { constructor(cb) { fxMoCb = cb; } observe() {} disconnect() {} }
   const fxDoc = {
@@ -2524,7 +2767,7 @@ test('Round 3 fixes: B1 pv-rail macro, B2/B3 client+orb sync & silent voice, U2b
   };
 
   // 1) B1: prismCompat mkPulse hides .pv-rail and never emits .pv-qrowrail
-  const pcSrc = fs.readFileSync(bPath('borealis-prism-compat.js'), 'utf8');
+  const pcSrc = readBorealisEntry('borealis-prism-compat.js');
   const sr = mkNode('div');
   const bar = mkNode('div', { class: 'bar' });
   const card = mkNode('div', { id: 'context-card', 'data-pvl': '1' });
@@ -2539,12 +2782,17 @@ test('Round 3 fixes: B1 pv-rail macro, B2/B3 client+orb sync & silent voice, U2b
   const pc = pcWin.__agPrismBorealisModules.createPrismCompatController(pcDoc);
   pc.sync('light', false);
   const pulseStyle = sr.getElementById('ag-br-pulse-ceramic-css');
-  assert.ok(pulseStyle && pulseStyle.textContent.includes(':host .pv-rail,:host #context-card .pv-rail'), 'mkPulse must hide .pv-rail cleanly');
+  // The bridge inserts the rail under #context-card. Test emitted CSS after
+  // expansion of the DLC's macros, including the actual display declaration.
+  const pulseCss = pulseStyle?.textContent || '';
+  const nestedRail = /#context-card(?::not\(#_\))*\{\.pv-rail(?:,\.pv-btn)?\{display:none!important[;}]/;
+  const flatRail = /:host \.pv-rail,:host #context-card \.pv-rail\{display:none!important[;}]/;
+  assert.ok(nestedRail.test(pulseCss) || flatRail.test(pulseCss), 'mkPulse must hide .pv-rail cleanly');
   assert.equal(pulseStyle.textContent.includes('.pv-qrowrail'), false, 'mkPulse must never emit typo selector .pv-qrowrail');
   pc.destroy();
 
   // 2) B2 & B3: borealis-client MO removedNodes .agy-home + dark transition setPreset before setPolarity
-  const clSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clSrc = readBorealisEntry('borealis-client.js');
   let clMo = null;
   class ClMO { constructor(cb) { clMo = cb; } observe() {} disconnect() {} }
   const hsCalls = [];
@@ -2587,7 +2835,7 @@ test('Round 3 fixes: B1 pv-rail macro, B2/B3 client+orb sync & silent voice, U2b
   clWin.__agPrismBorealis.destroy();
 
   // 3) B2 & voice silent: action-orb dormant voice stops rAF, hover wakes rAF, click before debounce sends in Home
-  const orbSrc = fs.readFileSync(bPath('borealis-action-orb.js'), 'utf8');
+  const orbSrc = readBorealisEntry('borealis-action-orb.js');
   const orbDoc = { hidden: false, documentElement: mkNode('html'), body: mkNode('body'), createElement: (t) => mkNode(t), createElementNS: (_n, t) => mkNode(t), querySelectorAll: (s) => orbDoc.body.querySelectorAll(s), querySelector: (s) => orbDoc.body.querySelector(s), addEventListener() {}, removeEventListener() {} };
   const homeHost = mkNode('div', { class: 'agy-home' });
   const comp = mkNode('div', { 'data-testid': 'agent-input-box' });
@@ -2603,6 +2851,7 @@ test('Round 3 fixes: B1 pv-rail macro, B2/B3 client+orb sync & silent voice, U2b
     setTimeout, clearTimeout,
   };
   let perfT = 1000;
+  orbWin.performance = { now: () => perfT };
   const orbCtx = vm.createContext({ window: orbWin, globalThis: orbWin, document: orbDoc, Object, Array, Set, Map, String, Number, Boolean, RegExp, Math, Date, performance: { now: () => perfT } });
   orbCtx.globalThis = orbWin;
   vm.runInContext(orbSrc, orbCtx);
@@ -2611,7 +2860,8 @@ test('Round 3 fixes: B1 pv-rail macro, B2/B3 client+orb sync & silent voice, U2b
   const orbSlot = comp.querySelector('.ag-br-orb-slot'), orbBtn = comp.querySelector('[data-testid="borealis-action-orb"]');
   assert.equal(orbSlot.getAttribute('data-orb-state'), 'voice');
   perfT += 500;
-  while (rafQ.size) { const [id, fn] = rafQ.entries().next().value; rafQ.delete(id); perfT += 40; fn(perfT); }
+  for (let frame = 0; rafQ.size && frame < 120; frame++) { const [id, fn] = rafQ.entries().next().value; rafQ.delete(id); perfT += 40; fn(perfT); }
+  assert.equal(rafQ.size, 0, 'voice orb must settle within 120 frames');
   assert.equal(orb.getStateSummary().rafActive, false, 'dormant non-hovered voice orb must settle and stop rAF loop');
   orbBtn.dispatchEvent({ type: 'pointerenter' });
   assert.equal(orb.getStateSummary().rafActive, true, 'hovering dormant voice orb must wake rAF aurora');
@@ -2621,7 +2871,7 @@ test('Round 3 fixes: B1 pv-rail macro, B2/B3 client+orb sync & silent voice, U2b
   orb.destroy();
 
   // 4) U2b: borealis-icon-kit enlarged dimensions
-  const ikSrc = fs.readFileSync(bPath('borealis-icon-kit.js'), 'utf8');
+  const ikSrc = readBorealisEntry('borealis-icon-kit.js');
   const ikBody = mkNode('div');
   const setNav = mkNode('div', { 'data-testid': 'settings-sidebar' });
   const setItem = mkNode('button', { 'data-testid': 'settings-nav-item-general' }); setNav.appendChild(setItem);
@@ -2656,7 +2906,7 @@ test('Round 3 fixes: B1 pv-rail macro, B2/B3 client+orb sync & silent voice, U2b
   ik.destroy();
 
   // 5) R4: borealis-icons-status tags localized timestamps (<= 18 chars) & Ch17 pin under active status
-  const isSrc = fs.readFileSync(bPath('borealis-icons-status.js'), 'utf8');
+  const isSrc = readBorealisEntry('borealis-icons-status.js');
   const sbBody = mkNode('div');
   const natRow = mkNode('div', { 'data-testid': 'conversation-row-sidebar', 'data-ag-cs-row-running': '1' });
   const natTm = mkNode('span'); natTm.textContent = '12 mins ago';
@@ -2701,7 +2951,7 @@ test('Round 3 fixes: B1 pv-rail macro, B2/B3 client+orb sync & silent voice, U2b
   stCtrl.destroy();
 
   // 6) R4: conversation-fx mounts 18x18 3-state Todo glyphs (SidebarStatusEngine arc / 8-scallop done / hollow pending) & stops idle arc
-  const cfxSrc = fs.readFileSync(bPath('borealis-conversation-fx.js'), 'utf8');
+  const cfxSrc = readBorealisEntry('borealis-conversation-fx.js');
   const cvBody = mkNode('div');
   const cvWrap = mkNode('div', { 'data-testid': 'conversation-view' });
   const planCard = mkNode('div', { 'data-testid': 'step-plan-card' });
@@ -2796,7 +3046,7 @@ test('Stage 2 Material You 4x2: Quick Settings 4 swatches, Shadow DOM compat & S
   };
 
   // 1) Quick Settings 4 swatches + decoupled polarity toggle
-  const qsSrc = fs.readFileSync(bPath('borealis-quick-settings.js'), 'utf8');
+  const qsSrc = readBorealisEntry('borealis-quick-settings.js');
   const html = mkEl('html', { 'data-ag-borealis-preset': 'terracotta', 'data-ag-borealis-polarity': 'light' });
   const body = mkEl('body'), head = mkEl('head');
   const qsDoc = { documentElement: html, head, body, createElement: (t) => mkEl(t), createElementNS: (_n, t) => mkEl(t), getElementById: (id) => head.getElementById(id) || body.getElementById(id), querySelectorAll: (s) => body.querySelectorAll(s), querySelector: (s) => body.querySelector(s), addEventListener() {}, removeEventListener() {} };
@@ -2828,7 +3078,7 @@ test('Stage 2 Material You 4x2: Quick Settings 4 swatches, Shadow DOM compat & S
   qs.destroy();
 
   // 2) Shadow DOM prism-compat 4x2 dynamic CSS & Swarm Glyphs 8-state PALETTE
-  const pcSrc = fs.readFileSync(bPath('borealis-prism-compat.js'), 'utf8');
+  const pcSrc = readBorealisEntry('borealis-prism-compat.js');
   const pcHtml = mkEl('html', { 'data-ag-borealis-preset': 'terracotta' }), pcBody = mkEl('body');
   const pulseHost = mkEl('div', { id: 'ag-prism-pulse-bar' });
   pulseHost.shadowRoot = mkEl('div');
@@ -2852,7 +3102,7 @@ test('Stage 2 Material You 4x2: Quick Settings 4 swatches, Shadow DOM compat & S
   assert.ok(darkTerraCss.includes('#e6915c'), 'dark:terracotta Shadow DOM must use warm amber-terracotta #e6915c');
   pc.destroy();
 
-  const sgSrc = fs.readFileSync(bPath('borealis-swarm-glyphs.js'), 'utf8');
+  const sgSrc = readBorealisEntry('borealis-swarm-glyphs.js');
   const sgHtml = mkEl('html', { 'data-ag-borealis-preset': 'terracotta' });
   const sgWin = { document: { documentElement: sgHtml }, __agPrismBorealisModules: {} };
   const sgCtx = vm.createContext({ window: sgWin, globalThis: sgWin, Object, Array, Map, Set, String, Boolean, Number, Math });
@@ -2867,7 +3117,7 @@ test('Stage 2 Material You 4x2: Quick Settings 4 swatches, Shadow DOM compat & S
   assert.equal(sgWin.__agPrismBorealisModules.swarmGlyphs.PALETTE.dark.cobalt, '#5B9BFF');
 
   // 3) Home studio 4x2 polarity-matched wing ink, surge DPR <= 1.5 & sidebar nav suppresses leave surge
-  const hpSrc = fs.readFileSync(bPath('borealis-home-popovers.js'), 'utf8');
+  const hpSrc = readBorealisEntry('borealis-home-popovers.js');
   const hpWin = { document: { documentElement: mkEl('html') }, __agPrismBorealisModules: {}, devicePixelRatio: 2 };
   const hpCtx = vm.createContext({ window: hpWin, globalThis: hpWin, document: hpWin.document, Object, Array, Map, Set, String, Boolean, Number, Math, Date, RegExp, JSON });
   hpCtx.globalThis = hpWin;
@@ -2884,14 +3134,14 @@ test('Stage 2 Material You 4x2: Quick Settings 4 swatches, Shadow DOM compat & S
   assert.ok(lDn.wingRestRgba[0] <= 50 && lDn.wingRestRgba[1] <= 50 && lDn.wingRestRgba[2] <= 50, `light:deep_night wing text must stay dark ink, got ${lDn.wingRestRgba}`);
   assert.equal(/ag-br-home-surge-canvas/.test(hpSrc), false, 'Wave 3 replaces 2D surge canvas with pure GPU ceramic veil');
   assert.match(hpSrc, /gpu-ceramic-veil/, 'home-popovers surge controller must expose gpu-ceramic-veil engine');
-  const hsSrc = fs.readFileSync(bPath('borealis-home-stage.js'), 'utf8');
+  const hsSrc = readBorealisEntry('borealis-home-stage.js');
   assert.match(hsSrc, /hasIntent\s*=\s*lastDraftAt\s*>\s*0\s*&&\s*now\s*-\s*lastDraftAt\s*<\s*3500/, 'leave fallback must require recent send intent');
   assert.match(hsSrc, /\.ag-prism-part-conv-row.*a\[href\*="\/c\/"\]/, 'sidebar nav guard must intercept partition & /c/ links');
   assert.equal(/skinId\s*=\s*eo\?\.getSkin/.test(hsSrc), false, 'syncDock must use authoritative skinId instead of overwriting from eo.getSkin');
   assert.match(hsSrc, /appPol\s*!==\s*st\.polarity[\s\S]{0,160}applyStudio/, 'cached Home wake-up must re-apply studio & wing piano colors when polarity changed');
 
   // 4) Thinking live attr lifecycle: remains "1" through settling and clears in toDone()
-  const cfxSrc = fs.readFileSync(bPath('borealis-conversation-fx.js'), 'utf8');
+  const cfxSrc = readBorealisEntry('borealis-conversation-fx.js');
   let phase = 'thinking';
   const thHost = mkEl('button', { 'data-testid': 'thinking-collapsible-trigger', 'data-streaming': 'true' });
   const cfxView = mkEl('div', { 'data-testid': 'conversation-view' });
@@ -2929,7 +3179,7 @@ test('Stage 2 Wave 1 regression locks: ceramic audio default-off & teardown, Fib
   assert.ok(ch30.BOREALIS_FILES.includes('borealis-dock-themes-slot.js'));
 
   // 2) borealis-ceramic-audio default OFF, toggle persistence, reduced-motion silence & clean destroy
-  const audioSrc = fs.readFileSync(bPath('borealis-ceramic-audio.js'), 'utf8');
+  const audioSrc = readBorealisEntry('borealis-ceramic-audio.js');
   const store = new Map();
   const aHtml = {
     _attrs: new Map([['data-ag-borealis-motion', 'full']]),
@@ -2979,12 +3229,10 @@ test('Stage 2 Wave 1 regression locks: ceramic audio default-off & teardown, Fib
   assert.ok(hweSrc.includes('getActiveFiberSubagents'), 'host-workbench-enhancer must expose getActiveFiberSubagents');
   assert.ok(hweSrc.includes('hasActiveFiberSubagents'));
 
-  // 4) CSS guards: Update/Restart exemption, 0 :has(, 0 -webkit-text-stroke, 0.001ms reduced-motion keepalive
-  const wsCss = fs.readFileSync(bPath('borealis-styles-workspace.css'), 'utf8');
-  const motCss = fs.readFileSync(bPath('borealis-styles-motion.css'), 'utf8');
-  const tokCss = fs.readFileSync(bPath('borealis-styles-tokens.css'), 'utf8');
-  assert.match(wsCss, /\[data-testid\*="update" i\]/);
-  assert.match(wsCss, /aria-label\*="Restart" i/i);
+  // 4) CSS guards: 0 :has(, 0 -webkit-text-stroke, 0.001ms reduced-motion keepalive
+  const wsCss = readBorealisEntry('borealis-styles-workspace.css');
+  const motCss = readBorealisEntry('borealis-styles-motion.css');
+  const tokCss = readBorealisEntry('borealis-styles-tokens.css');
   assert.match(wsCss, /-webkit-app-region:no-drag/);
   for (const [fn, src] of [['motion.css', motCss], ['tokens.css', tokCss], ['workspace.css', wsCss]]) {
     assert.equal(src.includes(':has('), false, `${fn} must have 0 :has(`);
@@ -2994,7 +3242,7 @@ test('Stage 2 Wave 1 regression locks: ceramic audio default-off & teardown, Fib
   assert.match(tokCss, /0?\.001ms/);
 
   // 5) borealis-workspace-fx.js must NOT observe doc.body with subtree:true
-  const wfxSrc = fs.readFileSync(bPath('borealis-workspace-fx.js'), 'utf8');
+  const wfxSrc = readBorealisEntry('borealis-workspace-fx.js');
   assert.equal(/observe\(\s*doc\.body\s*,\s*\{[^}]*subtree\s*:\s*true/.test(wfxSrc), false, 'workspace-fx must never observe doc.body with subtree:true');
   assert.ok(wfxSrc.includes('data-ag-br-ai-beat'));
   assert.ok(wfxSrc.includes('data-base-ui-portal'));
@@ -3025,10 +3273,14 @@ test('Stage 2 Wave 1 regression locks: ceramic audio default-off & teardown, Fib
   assert.equal(slotCssRemoved, 1);
   assert.equal(rmWin.__agPrismThemeDockSlots.borealis, undefined);
   assert.ok(rmWin.__agPrismThemeDockSlots.other, 'teardown must leave unrelated external theme slots intact');
+
+  // 7) Both generic Update/Restart exemptions are required, including localized shells.
+  assert.match(wsCss, /\[data-testid\*="update" i\]/);
+  assert.match(wsCss, /aria-label\*="Restart" i/i);
 });
 
 test('Wave 3 & #687 UI hotfix regression locks (icon kit, ctx-menu guard, sidebar headers, 8-petal flower, xterm exemption, Home machine filter)', borealisSourceOnly, () => {
-  const iconKitSrc = fs.readFileSync(bPath('borealis-icon-kit.js'), 'utf8');
+  const iconKitSrc = readBorealisEntry('borealis-icon-kit.js');
   assert.equal(iconKitSrc.includes('0:close-x'), true, 'MENU_TAB close entry must map to 0:close-x');
   assert.equal(/close\|关闭\|0:close(?!-x)/.test(iconKitSrc), false, 'MENU_TAB must not regress to missing 0:close glyph');
   assert.match(iconKitSrc, /btw\|追问\|旁路\|0:ask-bubble/, 'MENU_TAB must include btw entry for turn-bar alignment');
@@ -3039,56 +3291,57 @@ test('Wave 3 & #687 UI hotfix regression locks (icon kit, ctx-menu guard, sideba
   assert.match(iconKitSrc, /:sidebar-toggle,:toggle-sidebar-button",0,"sidebar",18/);
   assert.ok(iconKitSrc.includes('arrow-up') && iconKitSrc.includes('arrow-down'));
 
-  const addonsCss = fs.readFileSync(bPath('borealis-styles-prism-addons.css'), 'utf8');
+  const addonsCss = readBorealisEntry('borealis-styles-prism-addons.css');
   assert.match(addonsCss, /\.ag-cs-ctx-menu[\s\S]*span:not\(\.ag-br-kit-icon/);
   assert.match(addonsCss, /\.ag-cs-ctx-menu[\s\S]*svg:not\(\[data-ag-br-kit-svg="1"\]\)/);
   assert.match(addonsCss, /\.ag-br-kit-icon\{flex:0 0 auto!important/);
 
-  const sbCss = fs.readFileSync(bPath('borealis-styles-sidebar.css'), 'utf8');
+  const sbCss = readBorealisEntry('borealis-styles-sidebar.css');
   assert.match(sbCss, /button\[data-testid="app-logo-menu-trigger"\]\{width:auto!important/);
   assert.match(sbCss, /\[data-testid="section-header"\]>div:first-child\{width:100%!important;flex:1 1 auto!important/);
 
-  const convFxSrc = fs.readFileSync(bPath('borealis-conversation-fx.js'), 'utf8');
+  const convFxSrc = readBorealisEntry('borealis-conversation-fx.js');
   assert.ok(convFxSrc.includes("'data-done-flower': '8'"), 'thought completion seal must use 8-petal flower');
 
-  const hostNativeCss = fs.readFileSync(bPath('borealis-styles-host-native.css'), 'utf8');
+  const hostNativeCss = readBorealisEntry('borealis-styles-host-native.css');
   assert.ok(hostNativeCss.includes('[data-testid="bottom-terminal-panel"]'));
   assert.ok(hostNativeCss.includes('[data-testid="terminal-output"]'));
   assert.equal(/\.(?:xterm|xterm-viewport|xterm-screen|xterm-cursor-layer)(?![\w-])/.test(hostNativeCss), false, 'host-native.css must exempt .xterm internals');
 
-  const homeTheaterSrc = fs.readFileSync(bPath('borealis-home-theater.js'), 'utf8');
+  const homeTheaterSrc = readBorealisEntry('borealis-home-theater.js');
   assert.ok(homeTheaterSrc.includes('this\\s+(?:computer'));
   assert.match(homeTheaterSrc, /MACH_RE\s*=\s*\/machine\|computer/);
 
-  const motCss = fs.readFileSync(bPath('borealis-styles-motion.css'), 'utf8');
+  const motCss = readBorealisEntry('borealis-styles-motion.css');
   const workedRule = motCss.match(/\[data-testid="worked-for-collapsible"\]\+div\{[^}]*\}/)?.[0] || '';
   assert.ok(workedRule.length > 0, 'motion.css must contain worked-for-collapsible+div rule');
   assert.equal(/overflow\s*:\s*clip/i.test(workedRule), false, 'worked-for-collapsible+div must never force overflow:clip');
 });
 
 test('Wave 4 regression locks (Redux getSwarmLiveStats, app-update-button avoidance, settings-button guard, color swatches, Google Sans Code, ag-br:motion-change)', borealisSourceOnly, () => {
-  const upSrc = fs.readFileSync(bPath('borealis-user-profile.js'), 'utf8');
+  const upSrc = readBorealisEntry('borealis-user-profile.js');
   assert.ok(upSrc.includes('getSwarmLiveStats'), 'userProfile must export getSwarmLiveStats');
   assert.ok(upSrc.includes('activeSubagentsByParent'), 'getSwarmLiveStats must read Redux activeSubagentsByParent');
 
-  const wfxSrc = fs.readFileSync(bPath('borealis-workspace-fx.js'), 'utf8');
+  const wfxSrc = readBorealisEntry('borealis-workspace-fx.js');
   assert.ok(wfxSrc.includes('[data-testid="app-update-button"]'), 'UPD_SEL must match div[role="button"][data-testid="app-update-button"]');
   assert.ok(wfxSrc.includes('[data-testid="manual-update-button"]'), 'UPD_SEL must match manual-update-button');
 
-  const htSrc = fs.readFileSync(bPath('borealis-home-theater.js'), 'utf8');
+  const htSrc = readBorealisEntry('borealis-home-theater.js');
   assert.ok(htSrc.includes("T('settings-button')"), 'RIGHT_GUARD_SEL must exempt settings-button on Home');
   assert.ok(htSrc.includes("T('open-settings-button')"), 'RIGHT_GUARD_SEL must exempt open-settings-button on Home');
 
-  const hnCss = fs.readFileSync(bPath('borealis-styles-host-native.css'), 'utf8');
+  const hnCss = readBorealisEntry('borealis-styles-host-native.css');
   assert.ok(hnCss.includes('[style*="background"]'), 'host-native.css must exempt inline swatch background');
   assert.ok(hnCss.includes('[type="color"]'), 'host-native.css must exempt native color input');
-  assert.match(hnCss, /\[data-testid="autoscroll-viewport"\]\{[^}]*background:transparent!important/);
+  // CSS background shorthand '0 0' resets omitted color/image to transparent/none.
+  assert.match(hnCss, /\[data-testid="autoscroll-viewport"\]\{[^}]*\bbackground:(?:transparent|0 0)!important(?=[;}])/);
 
-  const clSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clSrc = readBorealisEntry('borealis-client.js');
   assert.ok(clSrc.includes('Google Sans Code'), 'borealis-client.js must apply Google Sans Code for default terminalFont');
   assert.ok(clSrc.includes('ag-br:motion-change'), 'borealis-client.js must emit ag-br:motion-change on motionLevel changes');
 
-  const wsCss = fs.readFileSync(bPath('borealis-styles-workspace.css'), 'utf8');
+  const wsCss = readBorealisEntry('borealis-styles-workspace.css');
   assert.ok(/#2563eb/i.test(wsCss) && /#5b9bff/i.test(wsCss), 'workspace CSS must align thinking & stamp to Google matte cobalt');
   assert.ok(wsCss.includes('[data-testid="app-update-button"]'), 'workspace CSS must exempt host app-update-button');
 });
@@ -3103,33 +3356,33 @@ test('Wave 5 regression locks: living CSS, ambientStage WebGL2 SDF, action-orb 5
   assert.ok(idxLiv > idxMot, 'borealis-styles-living.css must follow motion.css');
   assert.ok(idxAmb > 0 && idxCel > idxAmb && idxCli > idxCel, 'ambient-stage & celebrate-fx must precede borealis-client.js');
 
-  const livCss = fs.readFileSync(bPath('borealis-styles-living.css'), 'utf8');
+  const livCss = readBorealisEntry('borealis-styles-living.css');
   assert.equal(/overflow(?:-x|-y)?\s*:\s*clip/i.test(livCss), false, 'living.css must not use overflow: clip');
   assert.equal(/\[data-ag-br-tree-lvl[^\n]*overflow(?:-x|-y)?\s*:/i.test(livCss), false, 'living.css must never override host tree overflow (prevents text overlap)');
   assert.equal(/:has\s*\(/i.test(livCss), false, 'living.css must have zero :has()');
   assert.equal(/ag-br-lv-spine-flow|ag-br-lv-node-pulse/.test(livCss), false, 'living.css must keep quiet static 4-layer tree rails without flow/pulse animation');
   assert.ok(livCss.includes('[data-ag-br-tree-lvl="0"]') && livCss.includes('.ag-br-ambient-host'), 'living.css must define tree & ambient host');
 
-  const ambSrc = fs.readFileSync(bPath('borealis-ambient-stage.js'), 'utf8');
+  const ambSrc = readBorealisEntry('borealis-ambient-stage.js');
   assert.equal(ambSrc.includes("'webgl2'"), false, 'ambient-stage must remove WebGL2 fluid context in Wave 3');
   assert.ok(ambSrc.includes("'svg-css-gpu'") && ambSrc.includes('WAVE_PALETTE'), 'ambient-stage must implement SVG/CSS GPU dual wave engine');
   assert.ok(ambSrc.includes('#FF8D7E') && ambSrc.includes('#58C0F8') && !ambSrc.includes('#5E3A2A'), 'ambient-stage must use translucent high-luminance dark coral/aqua palette (no muddy brown)');
   assert.ok(ambSrc.includes('ag-br-ambient-dots-canvas') && ambSrc.includes('DOT_R_FAR') && ambSrc.includes('DOT_PARALLAX'), 'ambient-stage must include 60fps wide-depth 2D capsule field with scroll parallax');
   assert.equal(/preserveDrawingBuffer\s*:\s*true/.test(ambSrc), false, 'ambient-stage must not set preserveDrawingBuffer: true');
 
-  const orbSrc = fs.readFileSync(bPath('borealis-action-orb.js'), 'utf8');
+  const orbSrc = readBorealisEntry('borealis-action-orb.js');
   for (const sym of ['voiceIdle', 'voiceHover', 'uStrk', 'uPls', 'uFlsh']) {
     assert.ok(orbSrc.includes(sym), `action-orb.js must include ${sym}`);
   }
   assert.equal(/preserveDrawingBuffer\s*:\s*true/.test(orbSrc), false, 'action-orb.js must not set preserveDrawingBuffer: true');
 
-  const celSrc = fs.readFileSync(bPath('borealis-celebrate-fx.js'), 'utf8');
+  const celSrc = readBorealisEntry('borealis-celebrate-fx.js');
   assert.ok(celSrc.includes('data-ag-br-tree-lvl') && celSrc.includes('data-ag-br-tree-live') && celSrc.includes('triggerMoment'));
   for (const m of ['complete', 'send', 'approve', 'artifact', 'like', 'copy']) {
     assert.ok(celSrc.includes(`'${m}'`), `celebrate-fx.js must handle ${m} moment`);
   }
 
-  const clSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clSrc = readBorealisEntry('borealis-client.js');
   assert.ok(clSrc.includes('__agBrLiving'), 'borealis-client.js must expose window.__agBrLiving');
 
   for (const td of ['.ag-br-ambient-host', '.ag-br-celebrate-burst', '.ag-br-masthead-particle', 'data-ag-br-tree-lvl', 'data-ag-br-tree-live', '__agBrLiving']) {
@@ -3347,8 +3600,8 @@ test('R43 hotfix regression locks: aux-pane sidebar-toggle collision immunity & 
   };
   const ctx1 = vm.createContext({ window: win1, globalThis: win1, document: doc1, Object, Array, Set, Map, WeakMap, String, Number, Boolean, Math, Date, RegExp, Promise, setTimeout, clearTimeout });
   ctx1.globalThis = win1;
-  vm.runInContext(fs.readFileSync(bPath('borealis-icons-status.js'), 'utf8'), ctx1);
-  vm.runInContext(fs.readFileSync(bPath('borealis-icon-kit.js'), 'utf8'), ctx1);
+  vm.runInContext(readBorealisEntry('borealis-icons-status.js'), ctx1);
+  vm.runInContext(readBorealisEntry('borealis-icon-kit.js'), ctx1);
 
   const st1 = win1.__agPrismBorealisModules.createIconsStatusController(doc1, { isSuspended: () => false });
   st1.sync('dark', false);
@@ -3443,10 +3696,10 @@ test('R43 hotfix regression locks: aux-pane sidebar-toggle collision immunity & 
   };
   const ctx2 = vm.createContext({ window: win2, globalThis: win2, document: doc2, Object, Array, Set, Map, WeakMap, WeakSet, String, Number, Boolean, Math, Date, RegExp, setTimeout, clearTimeout });
   ctx2.globalThis = win2;
-  vm.runInContext(fs.readFileSync(bPath('borealis-user-profile.js'), 'utf8'), ctx2);
-  vm.runInContext(fs.readFileSync(bPath('borealis-swarm-glyphs.js'), 'utf8'), ctx2);
-  vm.runInContext(fs.readFileSync(bPath('borealis-workspace-fx.js'), 'utf8'), ctx2);
-  vm.runInContext(fs.readFileSync(bPath('borealis-session-masthead.js'), 'utf8'), ctx2);
+  vm.runInContext(readBorealisEntry('borealis-user-profile.js'), ctx2);
+  vm.runInContext(readBorealisEntry('borealis-swarm-glyphs.js'), ctx2);
+  vm.runInContext(readBorealisEntry('borealis-workspace-fx.js'), ctx2);
+  vm.runInContext(readBorealisEntry('borealis-session-masthead.js'), ctx2);
 
   const up = win2.__agPrismBorealisModules.userProfile;
   const sg = win2.__agPrismBorealisModules.swarmGlyphs;
@@ -3496,7 +3749,7 @@ test('R43 hotfix regression locks: aux-pane sidebar-toggle collision immunity & 
   }
 
   // 2e) Static locks for client LIVE_RUN_SEL and host-workbench-enhancer fiber scoping
-  const clSrc = fs.readFileSync(bPath('borealis-client.js'), 'utf8');
+  const clSrc = readBorealisEntry('borealis-client.js');
   const liveRunLine = clSrc.split('\n').find((l) => l.includes('LIVE_RUN_SEL =')) || '';
   assert.equal(liveRunLine.includes('running-row'), false, 'borealis-client LIVE_RUN_SEL must not include background running-row');
   const hweSrc = fs.readFileSync(path.join(ROOT, 'host-workbench-enhancer.js'), 'utf8');
@@ -3517,8 +3770,54 @@ test('Borealis keeps Prism mascot channels disabled', () => {
   assert.ok(cdp.buildMascotChannelExpression(clsCfg, { noDiskCache: true }).length > 0);
   assert.equal(cdp.shouldEnableMascotBond(clsCfg), true);
   assert.ok(cdp.buildMascotBondChannelExpression(clsCfg, { noDiskCache: true }).length > 0);
-  const uiRtSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
-  assert.match(uiRtSrc, /const isMascotEnabled\s*=\s*\(\)\s*=>\s*!isExtTheme\(\)\s*&&/);
+  const uiRtSrc = readUiRuntimeSource();
+  const mountMascotForTheme = (themeId) => {
+    const { doc: mDoc, makeEl: mEl } = createSettingsMiniDom();
+    if (themeId === 'borealis') mDoc.documentElement.setAttribute('data-ag-theme-id', 'borealis');
+    const conv = mEl('div', mDoc);
+    conv.setAttribute('data-testid', 'conversation-view');
+    const ib = mEl('div', mDoc);
+    ib.setAttribute('data-testid', 'agent-input-box');
+    const card = mEl('div', mDoc);
+    card.className = 'surface-composer-card';
+    ib.appendChild(card);
+    conv.appendChild(ib);
+    mDoc.body.appendChild(conv);
+    const origQsa = mDoc.querySelectorAll.bind(mDoc);
+    mDoc.querySelectorAll = (sel) => (String(sel).includes('agent-input-box') && String(sel).includes('surface-composer-card') ? [card] : origQsa(sel));
+    const mWin = {
+      document: mDoc,
+      location: { href: 'vscode-file://host/workbench.html' },
+      performance: { now: () => 1000 },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    mWin.window = mWin;
+    mWin.globalThis = mWin;
+    const sb = {
+      window: mWin, globalThis: mWin, document: mDoc, location: mWin.location,
+      performance: mWin.performance, matchMedia: mWin.matchMedia, getComputedStyle: mWin.getComputedStyle,
+      requestAnimationFrame: mWin.requestAnimationFrame, cancelAnimationFrame: mWin.cancelAnimationFrame,
+      setTimeout: mWin.setTimeout, clearTimeout: mWin.clearTimeout,
+      setInterval: mWin.setInterval, clearInterval: mWin.clearInterval, console,
+    };
+    vm.runInNewContext(uiRtSrc, sb, { filename: 'ui-runtime.js' });
+    mWin.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, themeId, mascot: 'crab' });
+    mWin.__agPrism?.sync?.();
+    const mounted = Boolean(mDoc.querySelector('[data-mascot-stage="true"]'));
+    mWin.__agPrism?.destroy?.();
+    return mounted;
+  };
+  assert.equal(mountMascotForTheme('borealis'), false, 'borealis external theme must keep ui-runtime mascot disabled');
+  assert.equal(mountMascotForTheme('classic'), true, 'classic theme must mount ui-runtime mascot stage');
 
 });
 
@@ -3545,7 +3844,7 @@ test('Private Borealis quota refresh and localized icon-kit compatibility', bore
   };
   const qCtx = vm.createContext({ window: qWin, globalThis: qWin, document: qDoc, Date, Math, Promise, Map, Set, Object, Array, Number, String, Boolean, RegExp, setTimeout, clearTimeout, setInterval, clearInterval });
   qCtx.globalThis = qWin;
-  vm.runInContext(fs.readFileSync(bPath('borealis-prism-compat.js'), 'utf8'), qCtx);
+  vm.runInContext(readBorealisEntry('borealis-prism-compat.js'), qCtx);
   const pc = qWin.__agPrismBorealisModules.prismCompat;
 
   const qDock = qDoc.createElement('div');
@@ -3669,7 +3968,7 @@ test('Private Borealis quota refresh and localized icon-kit compatibility', bore
   const iWin = { document: iDoc, getComputedStyle: () => ({ display: 'flex', visibility: 'visible' }) };
   const iCtx = vm.createContext({ window: iWin, globalThis: iWin, document: iDoc, Map, Set, Object, Array, String, Number, Boolean, RegExp, Math });
   iCtx.globalThis = iWin;
-  vm.runInContext(fs.readFileSync(bPath('borealis-icon-kit.js'), 'utf8'), iCtx);
+  vm.runInContext(readBorealisEntry('borealis-icon-kit.js'), iCtx);
   const ik = iWin.__agPrismBorealisModules.createIconKitController(iDoc);
   try {
     ik.sync('dark');
@@ -3680,5 +3979,49 @@ test('Private Borealis quota refresh and localized icon-kit compatibility', bore
     assert.equal(btns['工作区:models'].querySelector('.ag-br-kit-icon'), null, 'Chinese 工作区 user item must be skipped');
   } finally {
     ik.destroy();
+  }
+});
+
+test('[TH-006] ChannelOrchestrator hot-invalidates cached themePack expr and codeHash when dlc.manifest.json changes on disk', async () => {
+  const { ChannelOrchestrator } = await import('../src/daemon/channel-orchestrator.mjs');
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'prism-th006-hot-'));
+  const dlcDir = path.join(tmp, 'dlc');
+  fs.mkdirSync(dlcDir, { recursive: true });
+  try {
+    const themeId = 'hot-reload-theme';
+    const { packDir } = writePack(dlcDir, themeId, 'html { color: #111; }');
+    const cfg = { ...cdp.DEFAULT_CONFIG, themeId };
+    const orch = new ChannelOrchestrator({
+      rootDir: ROOT,
+      dlcOpts: { dlcDir, standaloneDirs: [] },
+      getCdp: () => ({
+        ...cdp,
+        readConfig: () => cfg,
+      }),
+      isRunning: () => false,
+    });
+
+    const firstExpr = orch.ensureChannelExpr('themePack', cfg);
+    const firstHash = orch.getChannelExprHash('themePack', firstExpr);
+    const firstSig = orch.getChannelCfgSig('themePack', cfg, firstExpr);
+    assert.ok(firstExpr.length > 0 && firstHash.length > 0);
+    assert.equal(orch.ensureChannelExpr('themePack', cfg), firstExpr, 'within 1000ms throttle must reuse cached expr');
+
+    // Update theme CSS & dlc.manifest.json in place, bumping mtime and size
+    const nextCss = 'html { color: #2255aa; background: #fafaf8; }';
+    writePack(dlcDir, themeId, nextCss);
+    const future = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(packDir, 'dlc.manifest.json'), future, future);
+
+    // Advance throttle window past 1000ms
+    orch._themePackManifestCache.checkedAt = Date.now() - 1500;
+    const nextSig = orch.getChannelCfgSig('themePack', cfg, firstExpr);
+    const nextExpr = orch.ensureChannelExpr('themePack', cfg);
+    const nextHash = orch.getChannelExprHash('themePack', nextExpr);
+    assert.ok(nextExpr.length > 0 && nextHash.length > 0);
+    assert.notEqual(nextHash, firstHash, 'codeHash must update after in-place manifest change');
+    assert.notEqual(nextSig, firstSig, 'cfgSig must reflect new codeHash immediately for session-heal');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

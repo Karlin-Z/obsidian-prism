@@ -330,12 +330,55 @@ test('safe usage cache retries transient failures and does not spin on persisten
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).scopes.local[mkGuid(50)].stepCount, 1);
 });
 
+test('cold-boot list-summaries recovers after renderer context and document replacement', async () => {
+  const tel = new TelemetrySubsystem({ rootDir: ROOT });
+  tel._usageDiskCache = new Map();
+  tel.discoverLocalAppConversations = async () => ({ conversations: [] });
+  let calls = 0;
+  const entry = {
+    pageId: 'cold-boot', sidebarDocument: 1,
+    session: {
+      closed: false,
+      async evaluate() {
+        calls += 1;
+        if (calls === 1) return { ok: false, error: 'renderer_context_replaced' };
+        if (calls === 2) entry.sidebarDocument += 1;
+        return { ok: true, data: { scopeHint: 'local', trajectorySummaries: { [mkGuid(calls)]: { stepCount: 5 } } } };
+      },
+    },
+  };
+  const result = await tel.fetchUsageRollupBatch([], { action: 'list-summaries', entry });
+  assert.equal(calls, 3);
+  assert.equal(result.ok, true);
+  assert.equal(entry._usageScopeVerified, true);
+  assert.deepEqual(result.summaries.map(s => s.id), [mkGuid(3)]);
+});
+
+test('list-summaries bounds replacement retries and stops when the session closes', async () => {
+  for (const closed of [false, true]) {
+    const tel = new TelemetrySubsystem({ rootDir: ROOT });
+    const entry = { pageId: 'replaced', session: { closed: false } };
+    let calls = 0;
+    tel.invokeRendererLsRpc = async () => {
+      calls += 1;
+      entry.session.closed = closed;
+      throw new Error('renderer_context_replaced');
+    };
+    const result = await tel.fetchUsageRollupBatch([], { action: 'list-summaries', entry });
+    assert.equal(calls, closed ? 1 : 3);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.records, []);
+  }
+});
+
 test('safe summaries report failed enumeration instead of archiving every cached record', async () => {
   const tel = new TelemetrySubsystem({ rootDir: ROOT });
   const id = mkGuid(51);
   tel._usageDiskCache = new Map([['local', new Map([[id, { record: { days: { '2026-12-01': { total: 20 } } } }]])]]);
-  tel.ensureLsClient = async () => ({ call: async () => { throw new Error('timeout'); } });
+  let calls = 0;
+  tel.ensureLsClient = async () => ({ call: async () => { calls += 1; throw new Error('timeout'); } });
   const res = await tel.fetchUsageRollupBatch([], { action: 'list-summaries' });
+  assert.equal(calls, 1, 'unrelated errors must not be retried');
   assert.equal(res.ok, false);
   assert.equal(res.records.some(r => r.archived), false);
   tel.ensureLsClient = async () => ({ call: async () => ({ trajectorySummaries: {}, truncated: true }) });

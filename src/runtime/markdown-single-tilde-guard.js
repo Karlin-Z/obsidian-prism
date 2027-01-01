@@ -135,10 +135,16 @@
     return fixed;
   }
 
+  // Same threshold as the pre-boot trap. Recheck here in case appVersion arrived later.
+  function hasNativeSingleTilde() {
+    const nativeTilde = /\bAntigravity\/(?:2\.(?:4[3-9]|[5-9]\d|\d{3,})|(?:[3-9]|\d{2,})\.\d+)\b/i;
+    return nativeTilde.test(G.navigator?.userAgent) || nativeTilde.test('Antigravity/' + (G.window || G).__APP_CONFIG__?.appVersion);
+  }
+
   function start(docOverride, opts) {
     const doc = docOverride || (typeof document !== 'undefined' ? document : null);
     const pre = G.__agStGfm === 2;
-    if (!doc || (pre && !opts?.force)) return { active: false, pre };
+    if (!doc || (opts?.force !== true && (pre || hasNativeSingleTilde()))) return { active: false, pre };
 
     if (!doc.getElementById?.(STYLE_ID)) {
       const host = doc.head || doc.documentElement;

@@ -19,6 +19,7 @@ const {
   extractValidChannelsMap,
 } = require('./cache-validate.cjs');
 const { createBundleCacheIo } = require('./bundle-cache-io.cjs');
+const { splitCh1InjectExpressionWithTemplate, patchChannelDiskMetaRecord } = require('./ch1-newdoc-split.cjs');
 
 // Shared record format for JS-only channels. Compound payloads supply their own codec.
 function runtimeToEntry({ codeHash, minRuntime }, sourceHash) {
@@ -70,6 +71,12 @@ function createBundleCache({
   let _warmBaseCache = {
     statSig: '',
     sourceHash: '',
+    codeHash: '',
+    basePrefix: '',
+    baseSuffix: '',
+    baseSha256: '',
+  };
+  let _lastSplitTemplate = {
     codeHash: '',
     basePrefix: '',
     baseSuffix: '',
@@ -467,7 +474,7 @@ function createBundleCache({
     }
     if (_warmBaseCache.codeHash && _warmBaseCache.statSig) {
       try {
-        if (io.getBundleSourceStatSig() === _warmBaseCache.statSig) {
+        if (`${io.getBundleSourceStatSig()}|hb:${templates.getHostBridgeSig?.() || ''}` === _warmBaseCache.statSig) {
           return _warmBaseCache.codeHash;
         }
       } catch {}
@@ -482,8 +489,29 @@ function createBundleCache({
     return compiler.compileUnifiedBundle().codeHash;
   }
 
+  function splitCh1InjectExpression(expr) {
+    const tpl = (_warmBaseCache.basePrefix && _warmBaseCache.baseSuffix && _warmBaseCache.baseSha256)
+      ? _warmBaseCache
+      : _lastSplitTemplate;
+    return splitCh1InjectExpressionWithTemplate(expr, tpl);
+  }
+
+  function patchChannelDiskMeta(cachePath, channelName, metaPatch, opts = null) {
+    return patchChannelDiskMetaRecord({
+      io,
+      pendingWrites: _pendingChannelCacheWrites,
+      queueWrite: queuePendingChannelCacheWrite,
+      persistChannels: persistChannelsOnlySync,
+      cachePath,
+      channelName,
+      metaPatch,
+      opts,
+    });
+  }
+
   function buildInjectExpression(customConfig, opts = null) {
-    const config = customConfig ? reconcileConfigAliases(customConfig) : readConfig();
+    const baseConfig = customConfig ? reconcileConfigAliases(customConfig) : readConfig();
+    const config = opts?.force === true ? { ...baseConfig, __forceSingleTilde: true } : baseConfig;
     let _lazyUiSlice = undefined;
     const getUiSlice = () => {
       if (_lazyUiSlice === undefined) _lazyUiSlice = templates.buildRuntimeUiSlicePayload(config);
@@ -504,11 +532,13 @@ function createBundleCache({
 
     if (cachePath && deferCacheWrite && _warmBaseCache.basePrefix && _warmBaseCache.statSig) {
       try {
-        if (io.getBundleSourceStatSig() === _warmBaseCache.statSig) {
+        const curStatSig = `${io.getBundleSourceStatSig()}|hb:${templates.getHostBridgeSig?.() || ''}`;
+        if (curStatSig === _warmBaseCache.statSig) {
           const codeHash = _warmBaseCache.codeHash;
           const bootCfgJson = buildBootCfgJson(codeHash);
           const expr = _warmBaseCache.basePrefix + bootCfgJson + _warmBaseCache.baseSuffix;
           const configHash = io.computeBundleConfigHash(config, getUiSlice());
+          const fastConfigKey = io.computeBundleFastConfigKey(config);
           stats.diskBaseHits += 1;
           stats.lastOutcome = 'warm-base-hit';
           stats.lastCachePath = cachePath;
@@ -524,6 +554,7 @@ function createBundleCache({
             },
             newEntry: {
               configHash,
+              ...(fastConfigKey ? { fastConfigKey } : {}),
               codeHash,
               bootCfgJson,
               exprSha256: null,
@@ -571,7 +602,7 @@ function createBundleCache({
           if (lookup.baseTemplate) {
             try {
               _warmBaseCache = {
-                statSig: lookup.statSig || io.getBundleSourceStatSig(),
+                statSig: `${lookup.statSig || io.getBundleSourceStatSig()}|hb:${templates.getHostBridgeSig?.() || ''}`,
                 sourceHash,
                 ...lookup.baseTemplate,
               };
@@ -632,12 +663,19 @@ function createBundleCache({
           baseSha256: compiledBase.baseSha256,
         };
       } else {
-        expr = templates.getInjectWrapperTemplate()
-          .replace('__AG_INJ_CSS__', () => compiledBase.packedCss)
-          .replace('__AG_INJ_CSSHASH__', () => compiledBase.cssHashJson)
-          .replace('__AG_INJ_BOOTCFG__', () => bootCfgJson)
-          .replace('__AG_INJ_CODEHASH__', () => compiledBase.codeHashJson)
-          .replace('__AG_INJ_BUNDLE__();', () => compiledBase.bundle);
+        const tokenMap = {
+          __AG_INJ_CSS__: compiledBase.packedCss,
+          __AG_INJ_CSSHASH__: compiledBase.cssHashJson,
+          __AG_INJ_BOOTCFG__: bootCfgJson,
+          __AG_INJ_CODEHASH__: compiledBase.codeHashJson,
+          '__AG_INJ_BUNDLE__();': compiledBase.bundle,
+        };
+        expr = templates
+          .getInjectWrapperTemplate()
+          .replace(
+            /__AG_INJ_CSSHASH__|__AG_INJ_CSS__|__AG_INJ_BOOTCFG__|__AG_INJ_CODEHASH__|__AG_INJ_BUNDLE__\(\);/g,
+            (m) => tokenMap[m]
+          );
       }
       if (sourceHash) {
         _lastCompiledSourceHash = sourceHash;
@@ -645,12 +683,21 @@ function createBundleCache({
       stats.lastOutcome = 'compiled';
     }
 
+    if (baseForDisk) {
+      _lastSplitTemplate = {
+        codeHash,
+        basePrefix: baseForDisk.basePrefix,
+        baseSuffix: baseForDisk.baseSuffix,
+        baseSha256: baseForDisk.baseSha256,
+      };
+    }
+
     if (sourceHash && codeHash) {
       _diskCacheLastSource = { sourceHash, codeHash };
       if (baseForDisk) {
         try {
           _warmBaseCache = {
-            statSig: io.getBundleSourceStatSig(),
+            statSig: `${io.getBundleSourceStatSig()}|hb:${templates.getHostBridgeSig?.() || ''}`,
             sourceHash,
             ...baseForDisk,
           };
@@ -707,6 +754,9 @@ function createBundleCache({
     flushPendingBundleCache,
     beginStatEpoch: io.beginStatEpoch,
     endStatEpoch: io.endStatEpoch,
+    statFileSync: io.statFileSync,
+    splitCh1InjectExpression,
+    patchChannelDiskMeta,
     resolveCurrentBundleCodeHash,
     buildInjectExpression,
   };

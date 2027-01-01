@@ -266,9 +266,63 @@ test('4. dock-ui-kit.js zero innerHTML, no .dot-core, resetButton visibility, an
     options: [['a', 'Alpha'], ['b', 'Beta']],
   });
   assert.equal(seg.classList.contains('is-stacked'), true, 'segmentRow must apply .is-stacked by default');
+
+  let segResetArg = null;
+  const hostLocSeg = kit.segmentRow(ctx, {
+    key: 'hostLocalization',
+    title: 'Host Localization',
+    value: 'off',
+    defaultValue: 'auto',
+    itemRole: 'radio',
+    options: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']],
+    onReset: (def, k) => { segResetArg = [def, k]; },
+  });
+  const segResetBtn = hostLocSeg.querySelector('[data-reset-key="hostLocalization"]');
+  assert.equal(segResetBtn.hidden, false);
+  assert.equal(segResetBtn.classList.contains('is-modified'), true);
+  segResetBtn.click();
+  assert.deepEqual(segResetArg, ['auto', 'hostLocalization']);
+  assert.equal(segResetBtn.hidden, true);
+  assert.equal(segResetBtn.classList.contains('is-modified'), false);
+  const autoBtn = hostLocSeg.querySelector('[data-value="auto"]');
+  const offBtn = hostLocSeg.querySelector('[data-value="off"]');
+  assert.equal(autoBtn.classList.contains('is-active'), true);
+  assert.equal(autoBtn.getAttribute('aria-checked'), 'true');
+  assert.equal(offBtn.classList.contains('is-active'), false);
+  assert.equal(offBtn.getAttribute('aria-checked'), 'false');
+  offBtn.click();
+  assert.equal(segResetBtn.hidden, false);
+  assert.equal(segResetBtn.classList.contains('is-modified'), true);
+  assert.equal(segResetBtn.hasAttribute('hidden'), false);
+
+  let togResetArg = null;
+  const togRow = kit.toggleRow(ctx, {
+    key: 'batterySaver',
+    title: 'Battery Saver',
+    checked: true,
+    defaultValue: 'off',
+    onReset: (def, k) => { togResetArg = [def, k]; },
+  });
+  const togResetBtn = togRow.querySelector('[data-reset-key="batterySaver"]');
+  const togSw = togRow.querySelector('[role="switch"]');
+  assert.equal(togResetBtn.hidden, false);
+  assert.equal(togResetBtn.classList.contains('is-modified'), true);
+  assert.equal(togSw.classList.contains('is-on'), true);
+  assert.equal(togSw.getAttribute('aria-checked'), 'true');
+  togResetBtn.click();
+  assert.deepEqual(togResetArg, ['off', 'batterySaver']);
+  assert.equal(togResetBtn.hidden, true);
+  assert.equal(togResetBtn.classList.contains('is-modified'), false);
+  assert.equal(togResetBtn.hasAttribute('hidden'), true);
+  assert.equal(togSw.classList.contains('is-on'), false);
+  assert.equal(togSw.getAttribute('aria-checked'), 'false');
+  togSw.click();
+  assert.equal(togResetBtn.hidden, false);
+  assert.equal(togResetBtn.classList.contains('is-modified'), true);
+  assert.equal(togResetBtn.hasAttribute('hidden'), false);
 });
 
-test('5. All 17 segmented rows across workspace(8), wallpaper-optics(3), ai(4), system(2) render with .is-stacked & appearance themeMode syncs', () => {
+test('5. All 18 segmented rows across workspace(9), wallpaper-optics(3), ai(4), system(2) render with .is-stacked & appearance themeMode syncs', () => {
   const toggleCalls = [];
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
@@ -329,11 +383,11 @@ test('5. All 17 segmented rows across workspace(8), wallpaper-optics(3), ai(4), 
     };
   };
 
-  // 1) Workspace: 8 segmented rows
+  // 1) Workspace: 9 segmented rows
   const wsHost = doc.createElement('div');
   sandbox.__agPrismDockModules.workspace.render(wsHost, makeCtx());
   const wsSegs = wsHost.querySelectorAll('.prism-seg');
-  assert.equal(wsSegs.length, 8, 'workspace tab must render 8 segmented controls');
+  assert.equal(wsSegs.length, 9, 'workspace tab must render 9 segmented controls');
   for (const seg of wsSegs) {
     const row = seg.closest('.prism-row');
     assert.ok(row && row.classList.contains('is-stacked'), 'every workspace segmented row must carry .is-stacked');
@@ -376,7 +430,7 @@ test('5. All 17 segmented rows across workspace(8), wallpaper-optics(3), ai(4), 
     assert.ok(row && row.classList.contains('is-stacked'), 'every system segmented row must carry .is-stacked');
   }
 
-  assert.equal(wsSegs.length + wpSegs.length + aiSegs.length + sysSegs.length, 17, 'total stacked segmented rows must equal 17');
+  assert.equal(wsSegs.length + wpSegs.length + aiSegs.length + sysSegs.length, 18, 'total stacked segmented rows must equal 18');
 
   // 5) Appearance: themeOverride clicks & reset prefer __agPrismToggleTheme and preserve 'auto'
   const appHost = doc.createElement('div');
@@ -6066,8 +6120,9 @@ test('Dock Gallery Brief: two-tier .dock-dlc-node + v1.1.0, breathing cover card
   assert.ok(dlcActs, 'DLC buttons must sit in dedicated bottom .dock-dlc-actions row');
   const unBtn = dlcActs.querySelector('[data-dock-action="dlc-uninstall"]');
   assert.ok(unBtn && unBtn.className.includes('btn-danger-quiet') && !unBtn.className.includes('dock-btn '), 'Uninstall button must use clean btn-danger-quiet without colliding .dock-btn');
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const statusBar = sysHost.querySelector('[data-testid="prism-sys-status-bar"]');
-  assert.ok(statusBar && statusBar.textContent.includes('v1.1.0') && !statusBar.textContent.includes('v1.10'), 'System status header must display v1.1.0 instead of hardcoded v1.10');
+  assert.ok(statusBar && statusBar.textContent.includes(`v${pkgVersion}`) && !statusBar.textContent.includes('v1.10'), `System status header must display v${pkgVersion} instead of hardcoded v1.10`);
 
   // 3) Cover gallery list + Classic unactive preview + auto-activate on preset edit + Borealis on-demand slot RPC
   const patches = [];
@@ -6188,7 +6243,144 @@ test('Borealis Dock compatibility retains transparent wrappers and distinct nest
   skip: hasBorealisCompat ? false : 'external Borealis sources not present',
 }, () => {
   const compatSrc = fs.readFileSync(borealisCompatPath, 'utf8');
-  assert.ok(compatSrc.includes('$Dmod-dlc-tree{$dmargin-left:0$!;padding-left:0$!}'), 'Borealis Dock compat must zero .dock-mod-dlc-tree left indent after removing border-left');
+  assert.ok(compatSrc.includes('$Dmod-dlc-tree{$dmargin-left:0$!;padding-left:0$!}') || compatSrc.includes('$Dmod-dlc-tree{$d~r0~;padding-left:0$!}'), 'Borealis Dock compat must zero .dock-mod-dlc-tree left indent after removing border-left');
   assert.ok(!compatSrc.includes('$Dbridge-fallback,$Dtab-ai $Dsubblock,$8>$Pfold-body)'), 'Borealis :is() card rule must not include (0,3,0) $8>$Pfold-body selector that overrides transparent wrapper sections');
   assert.ok(compatSrc.includes('$Ddlc-node .micro-badge'), 'Borealis Dock compat must style nested .dock-dlc-node .micro-badge distinctly from ^wl well');
+});
+
+test('System Language tab yields hostLocalization with 11-locale notice when native host i18n is active', () => {
+  const { doc } = createSettingsMiniDom();
+  const sandbox = { document: doc, console, setTimeout, clearTimeout, navigator: { language: 'zh-CN', languages: ['zh-CN'] } };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const ctxVm = vm.createContext(sandbox);
+  for (const f of [
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-i18n-v2-vi.js', 'dock-i18n-v2-pt-br.js', 'dock-i18n-v3-cjk.js', 'dock-i18n-v3-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+  ]) {
+    vm.runInContext(fs.readFileSync(path.join(DOCK_DIR, f), 'utf8'), ctxVm);
+  }
+  const packs = sandbox.__agPrismDockI18n.packs;
+  const nonCjk = new Set(['en', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR']);
+  for (const loc of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR']) {
+    const val = packs[loc]?.sysHostLocNativeYield;
+    assert.ok(typeof val === 'string' && val.trim().length > 10, `Missing sysHostLocNativeYield for ${loc}`);
+    if (nonCjk.has(loc)) assert.equal(/[\u3400-\u9FFF\uF900-\uFAFF]/.test(val), false, `Non-CJK locale ${loc} leaked Hanzi`);
+  }
+
+  const bridges = sandbox.__agPrismDockBridges;
+  const renderSys = (nativeAttr, hostI18nProvider = '') => {
+    if (nativeAttr) doc.documentElement.setAttribute('data-ag-native-i18n', nativeAttr);
+    else doc.documentElement.removeAttribute('data-ag-native-i18n');
+    sandbox.__agPrismHostI18n = hostI18nProvider ? { getStatus: () => ({ detectedProvider: hostI18nProvider }) } : null;
+    const st = { lang: 'zh-CN', activeSubtab: 'general', config: { language: 'zh-CN', hostLocalization: 'auto' } };
+    const host = doc.createElement('div');
+    sandbox.__agPrismDockModules.system.render(host, {
+      doc, win: sandbox, state: st, config: st.config,
+      bridges, uiKit: sandbox.__agPrismDockUiKit, store: sandbox.__agPrismDockStore,
+      t: bridges.createTranslator(st, { doc, win: sandbox }),
+      callDock: async () => ({ ok: true }), callRepo: async () => ({ ok: true }),
+      toast: () => {},
+    });
+    return host;
+  };
+
+  // 1) Native non-English i18n via root attr -> hostLocalization disabled + sysHostLocNativeYield notice
+  const hYieldAttr = renderSys('zh-CN');
+  const seg1 = hYieldAttr.querySelector('[data-dock-setting="hostLocalization"]');
+  assert.equal(seg1?.getAttribute('aria-disabled'), 'true');
+  assert.ok(hYieldAttr.querySelector('[data-prism-control="hostLocalization"]')?.textContent?.includes(packs['zh-CN'].sysHostLocNativeYield));
+
+  // 2) Native i18n via __agPrismHostI18n.getStatus().detectedProvider === 'native-host-i18n' -> also yields
+  const hYieldRuntime = renderSys('', 'native-host-i18n');
+  assert.equal(hYieldRuntime.querySelector('[data-dock-setting="hostLocalization"]')?.getAttribute('aria-disabled'), 'true');
+  assert.ok(hYieldRuntime.querySelector('[data-prism-control="hostLocalization"]')?.textContent?.includes(packs['zh-CN'].sysHostLocNativeYield));
+
+  // 3) Native English or absent -> hostLocalization stays enabled for zh-CN users
+  for (const attr of ['', 'en', 'en-US']) {
+    const hActive = renderSys(attr, '');
+    assert.notEqual(hActive.querySelector('[data-dock-setting="hostLocalization"]')?.getAttribute('aria-disabled'), 'true', `attr=${attr} must keep hostLocalization enabled`);
+    assert.equal(hActive.querySelector('[data-prism-control="hostLocalization"]')?.textContent?.includes(packs['zh-CN'].sysHostLocNativeYield), false);
+  }
+});
+
+test('bindDockMotion retries FLIP via rAF when .is-active flips after microtask and animates reset button clicks', async () => {
+  const rafQ = [];
+  let nextRaf = 1;
+  const anims = [];
+  const { doc, sandbox } = loadDockScripts(['dock-ui-kit.js', 'dock-specimen.js'], {
+    requestAnimationFrame: (cb) => { const id = nextRaf++; rafQ.push({ id, cb }); return id; },
+    cancelAnimationFrame: (id) => { const i = rafQ.findIndex((r) => r.id === id); if (i >= 0) rafQ.splice(i, 1); },
+  });
+  const origCreate = doc.createElement.bind(doc);
+  const attachBox = (el) => {
+    if (!el || el.__flipBoxPatched) return el;
+    el.__flipBoxPatched = true;
+    el.getBoundingClientRect = () => {
+      const v = el.getAttribute?.('data-value');
+      if (v === 'auto') return { left: 0, top: 0, width: 88, height: 28 };
+      if (v === 'on') return { left: 91, top: 0, width: 88, height: 28 };
+      if (v === 'off') return { left: 182, top: 0, width: 88, height: 28 };
+      return { left: 0, top: 0, width: 274, height: 34 };
+    };
+    el.animate = (kf, opt) => {
+      anims.push({ cls: el.className, kf, opt });
+      return { cancel() {}, onfinish: null, oncancel: null };
+    };
+    return el;
+  };
+  doc.createElement = (t) => attachBox(origCreate(t));
+  const dock = attachBox(doc.createElement('aside'));
+  dock.className = 'prism-dock';
+  dock.setAttribute('data-active-tab', 'system');
+  dock.setAttribute('data-motion', 'ultra');
+  const main = attachBox(doc.createElement('div'));
+  dock.appendChild(main);
+  doc.body.appendChild(dock);
+
+  const row = sandbox.__agPrismDockUiKit.segmentRow(
+    { doc, win: sandbox, state: { config: { hostLocalization: 'auto' } } },
+    {
+      key: 'hostLocalization', fieldId: 'hostLocalization', title: 'Sync Host',
+      value: 'auto', defaultValue: 'auto', segClass: 'dock-segment', btnClass: 'dock-seg-btn',
+      itemRole: 'radio', settingAttr: 'hostLocalization',
+      options: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']],
+      onChange: () => {},
+      onReset: (dv) => {
+        for (const b of [autoBtn, offBtn]) b.classList.toggle('is-active', b.getAttribute('data-value') === dv);
+      },
+    },
+  );
+  main.appendChild(row);
+  const autoBtn = row.querySelector('[data-value="auto"]');
+  const offBtn = row.querySelector('[data-value="off"]');
+  const resetBtn = row.querySelector('[data-reset-key="hostLocalization"]');
+  const motion = sandbox.__agPrismDockSpecimen.bindDockMotion({ dock, main, doc, win: sandbox, getMotion: () => 'ultra' });
+  try {
+    // Case 1: capture click runs and microtask drains BEFORE button click toggles .is-active.
+    dock.dispatchEvent({ type: 'click', target: offBtn, composedPath: () => [offBtn, row, main, dock] });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(anims.length, 0, 'microtask before .is-active toggle cannot fly yet');
+    assert.equal(rafQ.length, 1, 'st===-1 must schedule a rAF retry');
+    offBtn.click();
+    rafQ.shift().cb();
+    assert.equal(anims.length, 1, 'rAF retry must animate FLIP thumb once .is-active moves');
+    assert.equal(anims[0].cls, 'swiss-flip-thumb');
+
+    // Case 2: clicking the reset glyph button inside the segment row also triggers FLIP.
+    anims.length = 0;
+    rafQ.length = 0;
+    dock.dispatchEvent({ type: 'click', target: resetBtn, composedPath: () => [resetBtn, row, main, dock] });
+    resetBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(anims.length, 1, 'resetButton click inside segmentRow must animate FLIP thumb back to default');
+    assert.equal(anims[0].cls, 'swiss-flip-thumb');
+    assert.equal(autoBtn.classList.contains('is-active'), true);
+  } finally {
+    motion.dispose();
+  }
 });

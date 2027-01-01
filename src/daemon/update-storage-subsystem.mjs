@@ -11,6 +11,7 @@ import { PKG_VERSION, resolveStorageGuardStatePath } from './constants.mjs';
 import {
   resolveGitRepoDir,
   getAutoUpdateSetting,
+  getThemeAutoUpdateSetting,
   inspectGitRepoState,
   executeGitPullHotReload,
   getUpdateChannelSetting,
@@ -18,6 +19,7 @@ import {
   extractExplicitUpdateChannel,
   buildCombinedUpdateStatus,
   runUpdateCheck,
+  runThemeAutoUpdateCheck,
   executeRepoAction,
 } from './repo-update-coordinator.mjs';
 import {
@@ -30,9 +32,9 @@ import {
   checkActiveHostIdleState,
   snapshotUsageBeforeArchive,
   resolveCdpQuitTarget,
-  isLocalWatcherAlive,
   handleStorageAction,
 } from './storage-guard-actions.mjs';
+import { dispatchDetachedExitArchive } from './exit-archive-runner.mjs';
 import {
   handleRestoreArchiveAction,
   handleStorageSnoozeAction,
@@ -57,7 +59,7 @@ const CORE_ESM_SCAN_SUBDIRS = Object.freeze([
   ['vendor', 'prompt-suggester'],
 ]);
 const CORE_DRIFT_CHECK_INTERVAL_MS = 60000;
-const ELECTRON_HOST_BIN_RE = /^(?:antigravity|electron|agy|code|cursor)(?:\.exe)?$/i;
+const ELECTRON_HOST_BIN_RE = /^(?:antigravity|antigravity-app|electron|agy|code|cursor)(?:\.exe)?$/i;
 
 function computeChannelRegistryIdsSig(cdpMod) {
   const list =
@@ -236,12 +238,22 @@ export class UpdateStorageSubsystem {
         _testUpdateService.setChannel(initialUpdateChannel);
       } catch {}
     }
-    this.addonRegistry =
-      _testAddonRegistry ||
-      new AddonRegistry({
+    this._addonRegistryInstance = _testAddonRegistry || null;
+    this._addonsDirOpt = addonsDir || null;
+  }
+
+  get addonRegistry() {
+    if (!this._addonRegistryInstance) {
+      this._addonRegistryInstance = new AddonRegistry({
         rootDir: this.rootDir,
-        ...(addonsDir ? { addonsDir } : {}),
+        ...(this._addonsDirOpt ? { addonsDir: this._addonsDirOpt } : {}),
       });
+    }
+    return this._addonRegistryInstance;
+  }
+
+  set addonRegistry(value) {
+    this._addonRegistryInstance = value || null;
   }
 
   getCdp() { return this._getCdp(); }
@@ -270,7 +282,11 @@ export class UpdateStorageSubsystem {
   }
 
   updateConfigSetting(key, value) {
-    return this.channelOrchestrator.updateConfigSetting(key, value);
+    const res = this.channelOrchestrator.updateConfigSetting(key, value);
+    if ((key === 'autoUpdate' || key === 'themeAutoUpdate') && this.isRunning()) {
+      this.syncUpdateTimers();
+    }
+    return res;
   }
 
   invokeRebuildBundle(opts) {
@@ -497,6 +513,8 @@ export class UpdateStorageSubsystem {
 
   resolveGitRepoDir() { return resolveGitRepoDir(this); }
   getAutoUpdateSetting() { return getAutoUpdateSetting(this); }
+  getThemeAutoUpdateSetting() { return getThemeAutoUpdateSetting(this); }
+  runThemeAutoUpdateCheck(opts = {}) { return runThemeAutoUpdateCheck(this, opts); }
   async inspectGitRepoState(opts = {}) {
     if (typeof this._getInspectGitRepoHook === 'function') {
       const hook = this._getInspectGitRepoHook();
@@ -555,7 +573,6 @@ export class UpdateStorageSubsystem {
         : this.getAutoArchiveOnExitSetting();
     const hasRecentManualArchive = this._archiveScheduledAt > 0 && Date.now() - this._archiveScheduledAt < 60000;
     if (
-      cleanPageDom ||
       _testOverrides?.skipAutoArchive ||
       this._isUninstalling ||
       !this._sawLiveHost ||
@@ -583,40 +600,70 @@ export class UpdateStorageSubsystem {
         settleMs: 4000,
         waitExitTimeoutMs: 30000,
       };
-      const targetPlatform = _testOverrides?.platform || process.platform;
-      if (targetPlatform === 'win32' && isLocalWatcherAlive(_testOverrides) && typeof mod.writePendingArchiveTask === 'function') {
-        mod.writePendingArchiveTask(archiveDir, { ...taskPayload, convDir, archiveDir });
-        return true;
+      const res = dispatchDetachedExitArchive(this, mod, taskPayload, _testOverrides);
+      if (!res?.spawned) {
+        mod.writeLastArchiveResult?.(archiveDir, {
+          ok: false,
+          action: 'auto-exit-archive',
+          mode: 'auto-exit',
+          code: res?.code || 'SPAWN_FAILED',
+          error: res?.error || 'Failed to dispatch detached exit archive worker',
+          relaunched: false,
+        });
+        return false;
       }
-      const scriptPath = path.join(this.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-      mod.spawnDetachedArchiveTask(taskPayload, {
-        scriptPath,
-        spawnHook: _testOverrides?.spawnHook,
-        disableWmiBreakaway: Boolean(_testOverrides?.disableWmiBreakaway),
-      });
       return true;
     } catch {
       return false;
     }
   }
 
-  startTimers() {
-    if (this._enableAutoUpdateTimer) {
+  _shouldRunScheduledUpdateTimer() {
+    return this.getAutoUpdateSetting() === 'on' || this.getThemeAutoUpdateSetting() !== false;
+  }
+
+  _clearUpdateTimers() {
+    if (this._updateInitialTimer) {
+      clearTimeout(this._updateInitialTimer);
+      this._updateInitialTimer = null;
+    }
+    if (this._updateIntervalTimer) {
+      clearInterval(this._updateIntervalTimer);
+      this._updateIntervalTimer = null;
+    }
+  }
+
+  _runScheduledUpdateTick() {
+    if (!this.isRunning()) return;
+    if (this.getAutoUpdateSetting() === 'on') {
+      void this.runUpdateCheck({ force: false, manual: false, allowAutoApply: true }).catch((err) => { this.log(`[!] Scheduled auto-update check failed: ${err?.message || err}`); });
+    } else if (this.getThemeAutoUpdateSetting() !== false) {
+      void this.runThemeAutoUpdateCheck().catch((err) => { this.log(`[!] Scheduled theme auto-update check failed: ${err?.message || err}`); });
+    }
+  }
+
+  syncUpdateTimers() {
+    if (!this._enableAutoUpdateTimer || !this._shouldRunScheduledUpdateTimer()) {
+      this._clearUpdateTimers();
+      return false;
+    }
+    if (!this._updateIntervalTimer) {
       this._updateInitialTimer = setTimeout(() => {
         this._updateInitialTimer = null;
-        if (this.isRunning() && this.getAutoUpdateSetting() === 'on') {
-          void this.runUpdateCheck({ force: false, manual: false, allowAutoApply: true }).catch((err) => { this.log(`[!] Scheduled auto-update check failed: ${err?.message || err}`); });
-        }
+        this._runScheduledUpdateTick();
       }, this._updateCheckInitialDelayMs);
       this._updateInitialTimer?.unref?.();
 
       this._updateIntervalTimer = setInterval(() => {
-        if (this.isRunning() && this.getAutoUpdateSetting() === 'on') {
-          void this.runUpdateCheck({ force: false, manual: false, allowAutoApply: true }).catch((err) => { this.log(`[!] Scheduled auto-update check failed: ${err?.message || err}`); });
-        }
+        this._runScheduledUpdateTick();
       }, this._updateCheckIntervalMs);
       this._updateIntervalTimer?.unref?.();
     }
+    return true;
+  }
+
+  startTimers() {
+    this.syncUpdateTimers();
 
     if (this._enableStorageGuardTimer) {
       this._storageGuardInitialTimer = setTimeout(() => {
@@ -645,14 +692,7 @@ export class UpdateStorageSubsystem {
       clearInterval(this._storageGuardIntervalTimer);
       this._storageGuardIntervalTimer = null;
     }
-    if (this._updateInitialTimer) {
-      clearTimeout(this._updateInitialTimer);
-      this._updateInitialTimer = null;
-    }
-    if (this._updateIntervalTimer) {
-      clearInterval(this._updateIntervalTimer);
-      this._updateIntervalTimer = null;
-    }
+    this._clearUpdateTimers();
     if (this._restartTimer) {
       clearTimeout(this._restartTimer);
       this._restartTimer = null;

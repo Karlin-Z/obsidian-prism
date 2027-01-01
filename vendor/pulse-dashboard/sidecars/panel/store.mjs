@@ -8,13 +8,25 @@ import { createHash } from 'node:crypto';
 import { quotaAccountHash, quotaContextKey } from '../../../../src/daemon/quota-guard.mjs';
 import { AntigravityClient } from './client.mjs';
 import { quotaMetrics, trajectoryMetrics } from './metrics.mjs';
-import { extractModelEnums, extractModelLabelMap } from './renderer-rpc-normalizers.mjs';
+import { QuotaPaceTracker } from './quota-pace-tracker.mjs';
+import { cacheableTrajectory, extractModelEnums, extractModelLabelMap } from './renderer-rpc-normalizers.mjs';
 import { SessionHistory, usableMetrics, reconcileMetrics, safeMetrics } from './history.mjs';
 import { TranscriptReader } from './transcript.mjs';
 import { DelegatedUsage } from './delegated-usage.mjs';
 import { safeTaskUsage } from './task-usage.mjs';
 import { delegatedIds } from './delegation.mjs';
 import { platformPaths } from '../../compat/platform.mjs';
+import {
+  parseResetMs,
+  isUsableWin,
+  carryWeekly,
+  liveWeekly,
+  mergeQuotaPair,
+  normalizeQuotaList,
+  collectQuotaAnchors,
+  fallbackQuotaFromUserStatus,
+} from './quota-fallback.mjs';
+export { fallbackQuotaFromUserStatus };
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOCAL_SCOPE = createHash('sha256').update('ag-pulse:local-unauthenticated').digest('hex');
@@ -28,110 +40,6 @@ function extractWorkspaceName(sum) {
   if (!raw) return '';
   try { return decodeURIComponent(raw.replace(/^file:\/\//i, '')).replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1) || ''; }
   catch { return raw.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1) || ''; }
-}
-
-function toIsoResetTime(raw) {
-  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(raw)) return raw;
-  if (raw && typeof raw === 'object' && raw.seconds !== undefined) {
-    const sec = Number(raw.seconds), nanos = Number(raw.nanos ?? 0);
-    if (Number.isFinite(sec) && sec > 0) return new Date(sec * 1000 + Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6)).toISOString();
-  }
-  if (typeof raw === 'number' || typeof raw === 'bigint') {
-    const n = Number(raw);
-    if (Number.isFinite(n) && n > 0) return new Date(n > 1e11 ? n : n * 1000).toISOString();
-  }
-  return null;
-}
-
-const QUOTA_CLAUDE_RE = /claude|anthropic|sonnet|opus|haiku|gpt|openai|\bo[134]\b|(?:^|[-_\s])3p(?:$|[-_\s])|third[-_\s]?party/i;
-const QUOTA_GEMINI_RE = /gemini|google|neon|carbon|hydrogen|argon|helium|orchestrator|wtu|pro|flash/i;
-const parseResetMs = (w) => { const ms = typeof w?.resetAt === 'string' ? Date.parse(w.resetAt) : NaN; return Number.isFinite(ms) ? ms : NaN; };
-const isUsableWin = (w) => Boolean(w && w.available === true && w.disabled !== true && (w.remaining !== null || w.amount !== null));
-const canonicalQuotaPoolKey = (g) => {
-  if (!g || typeof g !== 'object') return '';
-  const m = (s) => (QUOTA_CLAUDE_RE.test(s) ? 'claude' : QUOTA_GEMINI_RE.test(s) ? 'gemini' : '');
-  return m([g.id, g.groupId, g.name, g.label, g.displayName, g.windows?.['5h']?.id, g.windows?.weekly?.id].filter(Boolean).join(' ')) || (g.description ? m(g.description) : '') || String(g.id || '').trim();
-};
-const canonicalPoolName = (key, fallback) => (key === 'claude' ? 'Claude / GPT' : key === 'gemini' ? 'Gemini' : fallback);
-const pickQuotaWindow = (sgWin, lgWin, rollingFallback) => {
-  if (!isUsableWin(lgWin)) return sgWin || lgWin;
-  if (!isUsableWin(sgWin)) return lgWin;
-  const lgReset = parseResetMs(lgWin), sgReset = parseResetMs(sgWin);
-  if (rollingFallback && Number.isFinite(lgReset) && Number.isFinite(sgReset)) {
-    if (!sgWin.expired && lgReset > sgReset && sgWin.remaining !== null && lgWin.remaining >= sgWin.remaining) return sgWin;
-    if (!lgWin.expired && sgReset > lgReset && lgWin.remaining !== null && sgWin.remaining >= lgWin.remaining) return lgWin;
-  }
-  if (Number.isFinite(lgReset) && Number.isFinite(sgReset) && lgReset !== sgReset) return lgReset > sgReset ? lgWin : sgWin;
-  return lgWin.remaining !== null && (sgWin.remaining === null || lgWin.remaining <= sgWin.remaining) ? lgWin : sgWin;
-};
-const mergeQuotaPair = (base, incoming, fromStatus = false) => {
-  const windows = { ...(base.windows || {}) };
-  for (const k of ['5h', 'weekly']) {
-    const p = pickQuotaWindow(base.windows?.[k], incoming.windows?.[k], fromStatus && k === '5h');
-    if (p) windows[k] = p;
-  }
-  return { ...base, name: canonicalPoolName(base.id, base.name || incoming.name), description: base.description || incoming.description || '', windows };
-};
-const normalizeQuotaList = (groups) => {
-  const byKey = new Map(), unnamed = [];
-  for (const raw of groups) {
-    if (!raw || typeof raw !== 'object') continue;
-    const key = canonicalQuotaPoolKey(raw), name = canonicalPoolName(key, raw.name);
-    const norm = key && (raw.id !== key || raw.name !== name) ? { ...raw, id: key, name } : raw;
-    if (!key) { unnamed.push(norm); continue; }
-    const prev = byKey.get(key);
-    byKey.set(key, prev ? mergeQuotaPair(prev, norm) : norm);
-  }
-  return [...byKey.values(), ...unnamed];
-};
-
-export function fallbackQuotaFromUserStatus(user, now = Date.now()) {
-  const configs = user?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
-  if (!Array.isArray(configs) || !configs.length) return [];
-  const groups = new Map();
-  for (const cfg of configs) {
-    const qi = cfg?.quotaInfo;
-    if (!qi || typeof qi !== 'object') continue;
-    const resetTime = toIsoResetTime(qi.resetTime ?? qi.resetAt);
-    const resetMs = resetTime ? Date.parse(resetTime) : NaN;
-    const rawFrac = qi.remainingFraction ?? qi.remaining?.remainingFraction ?? qi.remaining;
-    let fracNum = typeof rawFrac === 'number' || (typeof rawFrac === 'string' && rawFrac.trim() !== '') ? Number(rawFrac) : NaN;
-    if (rawFrac == null && Number.isFinite(resetMs) && resetMs > now) fracNum = 0;
-    if (!Number.isFinite(fracNum) || fracNum < 0 || fracNum > 1) continue;
-    if (fracNum === 0 && !resetTime && qi.remainingAmount === undefined) continue;
-    const label = String(cfg.label || cfg.displayName || cfg.modelId || cfg.modelOrAlias?.model || cfg.model || cfg.id || '').trim();
-    const modelId = String(cfg.modelId || cfg.modelOrAlias?.choice?.value || cfg.modelOrAlias?.model || cfg.model || cfg.id || '').trim();
-    const hay = `${label} ${modelId}`.toLowerCase();
-    let family = 'model';
-    let displayName = label || modelId || 'Quota Pool';
-    if (QUOTA_CLAUDE_RE.test(hay)) { family = 'claude'; displayName = 'Claude / GPT'; }
-    else if (QUOTA_GEMINI_RE.test(hay)) { family = 'gemini'; displayName = 'Gemini'; }
-    else if (modelId || label) { family = (modelId || label).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'model'; }
-    let winKey = '5h';
-    if (typeof qi.window === 'string' && qi.window.trim()) {
-      winKey = /week|7d|7_days/i.test(qi.window) ? 'weekly' : '5h';
-    } else if (resetTime) {
-      const resetMs = Date.parse(resetTime);
-      if (Number.isFinite(resetMs) && resetMs - now > 6 * 3600 * 1000) {
-        winKey = 'weekly';
-      }
-    }
-    const bucket = {
-      bucketId: `${family}-${winKey}`,
-      window: winKey,
-      remainingFraction: fracNum,
-      ...(qi.remainingAmount !== undefined ? { remainingAmount: qi.remainingAmount } : {}),
-      ...(resetTime ? { resetTime } : {}),
-      disabled: qi.disabled === true,
-      description: displayName,
-    };
-    let g = groups.get(family);
-    if (!g) groups.set(family, g = { displayName, description: '', buckets: new Map() });
-    const prev = g.buckets.get(winKey), exp = Number.isFinite(resetMs) && resetMs <= now, pExp = prev && Number.isFinite(prev._rm) && prev._rm <= now;
-    if (!prev || (pExp && !exp) || (pExp === exp && fracNum < prev.remainingFraction)) { bucket._rm = resetMs; g.buckets.set(winKey, bucket); }
-  }
-  if (!groups.size) return [];
-  return quotaMetrics({ groups: [...groups.values()].map((g) => ({ displayName: g.displayName, description: g.description, buckets: [...g.buckets.values()] })) }, now);
 }
 
 export class MetricsStore {
@@ -204,15 +112,19 @@ export class MetricsStore {
   _identityEmail = null;
   quota = null;
   quotaAt = 0;
+  quotaSummaryAt = 0;
   quotaDegraded = false;
   quotaDegradedCount = 0;
   quotaDegradedRetryAfter = 0;
+  quotaWeeklyMissingCount = 0;
+  quotaWeeklyRetryAfter = 0;
   quotaStaleReason = null;
   lastResetRefreshAttemptAt = 0;
   quotaFailureCount = 0;
   quotaRetryAfter = 0;
   quotaLastError = null;
   quotaPending = null;
+  paceTracker = new QuotaPaceTracker();
   identity = null;
   serverPid = null;
   summaries = [];
@@ -236,7 +148,9 @@ export class MetricsStore {
     this.client.resetTrajectories?.();
     this.quota = null;
     this.quotaAt = 0;
+    this.quotaSummaryAt = 0;
     this.lastResetRefreshAttemptAt = 0;
+    this.paceTracker.reset();
     this._resetQuotaState(clearUser);
     this.identity = null;
     this.sessions.clear();
@@ -257,6 +171,8 @@ export class MetricsStore {
     this.quotaDegraded = false;
     this.quotaDegradedCount = 0;
     this.quotaDegradedRetryAfter = 0;
+    this.quotaWeeklyMissingCount = 0;
+    this.quotaWeeklyRetryAfter = 0;
     this.quotaStaleReason = null;
     this.quotaFailureCount = 0;
     this.quotaRetryAfter = 0;
@@ -336,7 +252,7 @@ export class MetricsStore {
           if (!w || w.available === false || w.disabled === true || w.expired) continue;
           const ms = parseResetMs(w);
           if (Number.isFinite(ms) && ms <= now) {
-            nextWin[k] = { ...w, expired: true };
+            nextWin[k] = { ...w, expired: true, etaMs: null, expPct: null, paceTrend: 'idle', pace: 'idle' };
             gChanged = true;
           }
         }
@@ -351,6 +267,7 @@ export class MetricsStore {
       this.userStatusAt = 0;
       this.quotaRetryAfter = 0;
       this.quotaDegradedRetryAfter = 0;
+      this.quotaWeeklyRetryAfter = 0;
     } else {
       if (now < this.quotaRetryAfter) {
         if (this.quota) this.quota = applyLiveExpiry(this.quota);
@@ -360,8 +277,9 @@ export class MetricsStore {
         if (this.quota) this.quota = applyLiveExpiry(this.quota);
         return;
       }
+      const weeklyDue = this.quotaWeeklyRetryAfter > 0 && now >= this.quotaWeeklyRetryAfter;
       const freshAt = this.userStatusAt || this.quotaAt || 0;
-      if (!resetDue && !this.quotaDegraded && this.quota && now - freshAt < USER_STATUS_TTL_MS) {
+      if (!resetDue && !weeklyDue && !this.quotaDegraded && this.quota && now - freshAt < USER_STATUS_TTL_MS) {
         this.quota = applyLiveExpiry(this.quota);
         return;
       }
@@ -412,7 +330,8 @@ export class MetricsStore {
       if (labels.size > 0) this.knownModelLabels = labels;
       const summaryQuota = userStatus?.quotaSummary?.groups?.length ? normalizeQuotaList(quotaMetrics(userStatus.quotaSummary, nowTs)) : [];
       const hasValidSummary = summaryQuota.some((g) => ['5h', 'weekly'].some((k) => isUsableWin(g?.windows?.[k])));
-      const liveUsQuota = normalizeQuotaList(fallbackQuotaFromUserStatus(userStatus, nowTs));
+      const quotaAnchors = collectQuotaAnchors(summaryQuota, this.quota);
+      const liveUsQuota = normalizeQuotaList(fallbackQuotaFromUserStatus(userStatus, nowTs, quotaAnchors));
       const summaryAt = Number(userStatus?.quotaSummaryAt || 0);
       const isCachedSummary = summaryAt > 0 && summaryAt < nowTs - 2000;
       let fbQuota = !hasValidSummary ? liveUsQuota : (!isCachedSummary || !liveUsQuota.length) ? summaryQuota : null;
@@ -427,13 +346,28 @@ export class MetricsStore {
         });
         for (const lg of liveById.values()) fbQuota.push(lg);
       }
+      if (identity && !this.isUsingLocalGeminiApiKey) fbQuota = carryWeekly(this.quota, fbQuota, nowTs);
       if (fbQuota.length >= 1) {
-        this.quota = fbQuota;
+        const hasAnyWeekly = fbQuota.some(g => liveWeekly(g, nowTs));
+        this.quota = this.paceTracker.annotate(identity, fbQuota, nowTs);
         this.quotaAt = nowTs;
+        if (hasValidSummary && summaryAt > 0) this.quotaSummaryAt = Math.max(this.quotaSummaryAt, summaryAt);
         this.quotaDegraded = false;
         this.quotaDegradedCount = 0;
         this.quotaDegradedRetryAfter = 0;
         this.quotaStaleReason = null;
+        if (!hasAnyWeekly && !this.isUsingLocalGeminiApiKey) {
+          const weeklyBackoffs = [10000, 20000, 40000];
+          if (this.quotaWeeklyMissingCount < weeklyBackoffs.length) {
+            this.quotaWeeklyRetryAfter = nowTs + weeklyBackoffs[this.quotaWeeklyMissingCount];
+            this.quotaWeeklyMissingCount += 1;
+          } else {
+            this.quotaWeeklyRetryAfter = 0;
+          }
+        } else {
+          this.quotaWeeklyMissingCount = 0;
+          this.quotaWeeklyRetryAfter = 0;
+        }
         return;
       }
       if (this.isUsingLocalGeminiApiKey) {
@@ -446,10 +380,11 @@ export class MetricsStore {
         return;
       }
       const hasUsablePool = (groups) => Array.isArray(groups) && groups.some((g) => g?.windows && (g.windows['5h']?.available || g.windows.weekly?.available));
+      const degradedBackoffs = [1500, 4000, 10000, 30000];
       this.quotaDegraded = true;
       this.quotaStaleReason = 'empty_quota_groups';
       this.quotaDegradedCount = Math.min((this.quotaDegradedCount || 0) + 1, 4);
-      this.quotaDegradedRetryAfter = nowTs + (backoffs[this.quotaDegradedCount - 1] ?? 60000);
+      this.quotaDegradedRetryAfter = nowTs + (degradedBackoffs[this.quotaDegradedCount - 1] ?? 30000);
       if (!hasUsablePool(this.quota)) { this.quota = []; this.quotaAt = 0; }
     })().finally(() => { if (this.quotaPending === pending) this.quotaPending = null; });
     this.quotaPending = pending;
@@ -583,6 +518,33 @@ export class MetricsStore {
     return started;
   }
 
+  applyPiggybackQuota(rx) {
+    if (!rx || typeof rx !== 'object' || this.isUsingLocalGeminiApiKey || (!this.quota?.length && !this.userStatusAt)) return false;
+    if (!this.identity || rx.accountHash !== this.identity || !rx.epoch || rx.epoch !== this.userStatus?.quotaEpoch) return false;
+    const rxAt = Number(rx.at || 0);
+    if (!Number.isFinite(rxAt) || rxAt <= 0 || rxAt <= (this.quotaSummaryAt || 0)) return false;
+    const summaryGroups = rx.summary?.groups;
+    if (!Array.isArray(summaryGroups) || !summaryGroups.length) return false;
+    const nowTs = Date.now();
+    const nextQuota = carryWeekly(this.quota, normalizeQuotaList(quotaMetrics(rx.summary, nowTs)), nowTs);
+    if (!nextQuota.some((g) => ['5h', 'weekly'].some((k) => isUsableWin(g?.windows?.[k])))) return false;
+    this.quota = this.paceTracker.annotate(this.identity, nextQuota, nowTs);
+    this.quotaSummaryAt = rxAt;
+    this.quotaAt = nowTs;
+    this.quotaDegraded = false;
+    this.quotaDegradedCount = 0;
+    this.quotaDegradedRetryAfter = 0;
+    this.quotaStaleReason = null;
+    if (nextQuota.some(g => liveWeekly(g, nowTs))) {
+      this.quotaWeeklyMissingCount = 0;
+      this.quotaWeeklyRetryAfter = 0;
+    } else if (!this.quotaWeeklyRetryAfter && !this.quotaWeeklyMissingCount) {
+      this.quotaWeeklyRetryAfter = nowTs + 10000;
+      this.quotaWeeklyMissingCount = 1;
+    }
+    return true;
+  }
+
   async session(id, force = false, opts = null) {
     if (!GUID.test(id)) throw new Error('会话标识无效');
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
@@ -639,9 +601,11 @@ export class MetricsStore {
         ...(useIncremental ? { lastStepCount: entry.lastStepCount, lastStepSig: entry.lastStepSig } : {}),
       });
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
+      if (raw?._rxQuota) this.applyPiggybackQuota(raw._rxQuota);
       if (raw && raw.unchanged === true && !entry.data) {
         raw = await this.client.trajectory(id, { force: true, freshContext: true, isCurrent: current });
         if (!current()) throw new Error('后台已重新连接，请等待刷新');
+        if (raw?._rxQuota) this.applyPiggybackQuota(raw._rxQuota);
       }
       if (raw && raw.unchanged === true && entry.data) {
         entry.collection = null;
@@ -651,6 +615,7 @@ export class MetricsStore {
         if (typeof raw.lastStepSig === 'string' && raw.lastStepSig) entry.lastStepSig = raw.lastStepSig;
         return entry.data;
       }
+      if (raw?._rxQuota) raw = cacheableTrajectory(raw);
       if (this.onTrajectory) {
         try {
           const result = await this.onTrajectory(scope, id, raw, { isCurrent: current, guardKey: entry });

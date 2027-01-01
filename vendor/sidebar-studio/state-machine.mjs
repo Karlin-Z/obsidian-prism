@@ -2,6 +2,7 @@
 import { TR_GREETING_POOL, TR_HERO_GREETING_POOL } from './greetings-tr.mjs';
 import { VI_GREETING_POOL, VI_HERO_GREETING_POOL } from './greetings-vi.mjs';
 import { PT_BR_GREETING_POOL, PT_BR_HERO_GREETING_POOL } from './greetings-pt-br.mjs';
+import { RU_GREETING_POOL, RU_HERO_GREETING_POOL } from './greetings-ru.mjs';
 
 export const SCHEMA_VERSION = 2;
 
@@ -196,6 +197,7 @@ export const GREETING_POOLS = Object.freeze({
   tr: TR_GREETING_POOL,
   vi: VI_GREETING_POOL,
   'pt-BR': PT_BR_GREETING_POOL,
+  ru: RU_GREETING_POOL,
 });
 
 export function normalizeGreetingLang(rawLang) {
@@ -210,6 +212,7 @@ export function normalizeGreetingLang(rawLang) {
   if (s.startsWith('tr') || s === 'turkish' || s === 'türkçe') return 'tr';
   if (s.startsWith('vi') || s === 'vietnamese' || s === 'tiếng việt' || s === 'tieng viet') return 'vi';
   if (/^pt(?:$|-)|^portugu[eê]s|^portuguese/.test(s)) return 'pt-BR';
+  if (/^ru(?:$|-)|^russian|^русск/.test(s)) return 'ru';
   if (s.startsWith('en')) return 'en';
   return 'zh-CN';
 }
@@ -367,6 +370,7 @@ export const HERO_GREETING_POOLS = Object.freeze({
   tr: TR_HERO_GREETING_POOL,
   vi: VI_HERO_GREETING_POOL,
   'pt-BR': PT_BR_HERO_GREETING_POOL,
+  ru: RU_HERO_GREETING_POOL,
 });
 
 export function formatHeroGreeting(lang = 'zh-CN', userName = '', seedIndex = 0) {
@@ -1590,24 +1594,21 @@ export function reduce(state, event, facts = {}) {
       if (!parsed.ok) {
         return reject(parsed.error.code, parsed.error.message);
       }
+      let pendingCatalog = false;
       if (parsed.kind === 'conversation') {
         const owner = getSessionOwnerMode(state, parsed.cascadeId);
-        if (owner !== targetMode) {
-          return reject(ERROR_CODES.INVALID_ARGUMENT, `Conversation belongs to "${owner}" mode`);
-        }
+        if (owner !== targetMode) return reject(ERROR_CODES.INVALID_ARGUMENT, `Conversation belongs to "${owner}" mode`);
         const idx = buildCatalogIndex(catalog);
-        if (idx.byId.get(parsed.cascadeId)?.hidden || (idx.health === 'ready' &&
-            !idx.byId.has(parsed.cascadeId) && !isPendingReservedSession(state, parsed.cascadeId))) {
+        const entry = idx.byId.get(parsed.cascadeId);
+        const missingReady = idx.health === 'ready' && !entry && !isPendingReservedSession(state, parsed.cascadeId);
+        if (entry?.hidden || (missingReady && event.source !== 'host-route')) {
           return reject(ERROR_CODES.NOT_FOUND, 'Conversation not found in host catalog');
         }
+        pendingCatalog = missingReady;
       }
+      const extra = pendingCatalog ? { pendingCatalog: true } : {};
       if (state.modeLastView[targetMode] === parsed.view) {
-        return {
-          ok: true,
-          nextState: state,
-          result: { navigated: false, mode: targetMode, view: parsed.view, navRev: state.navRev },
-          intents: [],
-        };
+        return { ok: true, nextState: state, result: { navigated: false, mode: targetMode, view: parsed.view, navRev: state.navRev, ...extra }, intents: [] };
       }
       const next = cloneState(state);
       next.modeLastView[targetMode] = parsed.view;
@@ -1616,7 +1617,7 @@ export function reduce(state, event, facts = {}) {
       return {
         ok: true,
         nextState: next,
-        result: { navigated: true, mode: targetMode, view: parsed.view, navRev: next.navRev },
+        result: { navigated: true, mode: targetMode, view: parsed.view, navRev: next.navRev, ...extra },
         intents: [{ type: 'host-navigate', mode: targetMode, view: parsed.view, navRev: next.navRev }],
       };
     }

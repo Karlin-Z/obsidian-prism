@@ -26,6 +26,9 @@
   "ripple": "on",
   "composerRestyle": true,
   "composer": "on",
+  "composerPrismRim": "on",
+  "spinnerTone": "classic",
+  "titlebarIconBlend": true,
   "placeholderStyle": "studio",
   "promptStyle": "studio",
   "mascot": "crab",
@@ -44,6 +47,7 @@
   "cornerStyle": "balanced",
   "chatFont": "default",
   "chatFontCustom": "",
+  "chatFontWeight": "standard",
   "uiFontSize": "default",
   "codeFont": "default",
   "codeFontCustom": "",
@@ -88,5 +92,8 @@
   "codexFlow": "on",
   "sideStage": "on",
   "sideStageMiniPod": "off",
-  "nativeSkin": "on"
+  "nativeSkin": "on",
+  "convReorder": "on",
+  "effortMemoryMap": {},
+  "themePrefs": {}
 }

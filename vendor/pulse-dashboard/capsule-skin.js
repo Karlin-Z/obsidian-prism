@@ -23,22 +23,18 @@
   const toF32 = (c) => new Float32Array([cl(c[0]) / 255, cl(c[1]) / 255, cl(c[2]) / 255]);
 
   const parseRgb = (raw) => {
-    if (typeof raw !== 'string') return null;
-    const s = raw.trim();
-    if (!s) return null;
-    if (s[0] === '#') {
-      const h = s.slice(1), n = h.length;
-      const x = n === 3 || n === 4 ? h.replace(/./g, '$&$&') : n === 6 || n === 8 ? h : '';
-      const v = x ? parseInt(x.slice(0, 6), 16) : NaN;
-      return Number.isFinite(v) ? [(v >> 16) & 255, (v >> 8) & 255, v & 255] : null;
+    if (!isS(raw) || !(raw = raw.trim())) return null;
+    if (raw[0] === '#') {
+      const h = raw.slice(1), n = h.length, x = n === 3 || n === 4 ? h.replace(/./g, '$&$&') : n === 6 || n === 8 ? h : '', v = x ? parseInt(x.slice(0, 6), 16) : NaN;
+      return isN(v) ? [(v >> 16) & 255, (v >> 8) & 255, v & 255] : null;
     }
-    const m = s.match(/^(?:rgba?\s*\(\s*)?(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)/i);
-    return m ? [cl(+m[1]), cl(+m[2]), cl(+m[3])] : null;
+    const m = raw.match(/^(?:rgba?\s*\(\s*)?(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)/i);
+    return m ? m.slice(1, 4).map((x) => cl(+x)) : null;
   };
 
-  const liveOf = (h) => (h && (typeof h.hasAttribute === 'function' ? h.hasAttribute(WP_ATTRS[0]) : gA(h, WP_ATTRS[0]) != null) ? (gA(h, WP_ATTRS[0]) || '1') : '');
-  const isWpActive = (d) => Boolean(liveOf(d?.documentElement) && gA(d?.documentElement, WP_ATTRS[1]) !== '0');
-  const invalidateWpCache = (d) => { const r = cache.get(d || (typeof document !== 'undefined' ? document : null)); if (r) r.d = 1; };
+  const liveOf = (h) => (h && (isFn(h.hasAttribute) ? h.hasAttribute(WP_ATTRS[0]) : gA(h, WP_ATTRS[0]) != null) ? gA(h, WP_ATTRS[0]) || '1' : '');
+  const isWpActive = (d) => !!(liveOf(d?.documentElement) && gA(d?.documentElement, WP_ATTRS[1]) !== '0');
+  const invalidateWpCache = (d) => { const r = cache.get(d || (typeof document < 'u' ? document : null)); r && (r.d = 1); };
 
   const SPECS = ['prism-0,vibrant,vibrant-hex', 'prism-1,prism-0,vibrant', 'glow-0,prism-2,prism-0', 'glow-1,prism-1', 'glow-2,prism-2'];
   const pick = (st, spec) => {
@@ -53,29 +49,23 @@
   };
 
   const readWpVialState = (doc, win) => {
-    const d = doc || (typeof document !== 'undefined' ? document : null), h = d?.documentElement;
+    const d = doc || (typeof document < 'u' ? document : null), h = d?.documentElement;
     if (!h) return OFF;
     const lv = liveOf(h), tt = gA(h, WP_ATTRS[1]) ?? '';
     let r = cache.get(d);
     if (r && !r.d && r.lv === lv && r.tt === tt) return r.v;
-    if (!r) cache.set(d, r = { d: 1, lv: '', tt: '', v: OFF });
+    r || cache.set(d, r = { d: 1, lv: '', tt: '', v: OFF });
     r.lv = lv; r.tt = tt; r.d = 0;
-    if (!lv || tt === '0') return (r.v = OFF);
-
+    if (!lv || tt === '0') return r.v = OFF;
     const o = SPECS.map((sp) => pick(h.style, sp));
     if (o.some((x) => !x)) {
-      const gcs = (win || d.defaultView || (typeof window !== 'undefined' ? window : null))?.getComputedStyle || (typeof getComputedStyle === FN_TYPE ? getComputedStyle : null);
-      if (isFn(gcs)) {
-        try { const cs = gcs(h); for (let i = 0; i < 5; i++) if (!o[i]) o[i] = pick(cs, SPECS[i]); } catch {}
-      }
+      const gcs = (win || d.defaultView || (typeof window < 'u' ? window : null))?.getComputedStyle || (typeof getComputedStyle === FN_TYPE ? getComputedStyle : null);
+      if (isFn(gcs)) try { const cs = gcs(h); o.forEach((v, i) => v || (o[i] = pick(cs, SPECS[i]))); } catch {}
     }
     const base = o[0] || o[2], g0 = o[2] || base;
-    if (!base || !g0) return (r.v = OFF);
-    const b1 = o[1] || base, g1 = o[3] || g0, g2 = o[4] || g1, hex = [toHex(base), toHex(b1), toHex(g0)];
-    return (r.v = Object.freeze({
-      on: true, sig: hex.join('') + toHex(g1) + toHex(g2), base, glow: [g0, g1, g2], hex,
-      f32: { base: toF32(base), g0: toF32(g0), g1: toF32(g1), g2: toF32(g2) },
-    }));
+    if (!base || !g0) return r.v = OFF;
+    const b1 = o[1] || base, g1 = o[3] || g0, g2 = o[4] || g1, hex = [base, b1, g0].map(toHex);
+    return r.v = Object.freeze({ on: true, sig: hex.join('') + toHex(g1) + toHex(g2), base, glow: [g0, g1, g2], hex, f32: { base: toF32(base), g0: toF32(g0), g1: toF32(g1), g2: toF32(g2) } });
   };
 
   const palette = (dark, theme, accent, critical, doc, win) => {
@@ -178,6 +168,7 @@
     tr: 'Önbellek|Verim|TTFT|Son Hız|Bağlam|Aktif Model|dolu|boş| alt|5h|Hf|5s Kota|Haftalık Kota|ort.|Yerel Gemini API Key etkin',
     vi: 'Cache|Thông lượng|TTFT|Tốc độ gần nhất|Khung ngữ cảnh|Mô hình chạy|đã dùng|trống| phụ|5h|Tuần|Quota 5h|Quota tuần|TB|Đang dùng Gemini API Key cục bộ',
     'pt-BR': 'Cache|Vazão|TTFT|Taxa recente|Janela de ctx|Modelo ativo|usado|livre| sub|5h|Sem|Cota 5h|Cota sem.|méd.|Usando API Key local do Gemini',
+    ru: 'Кэш|Скорость|TTFT|Последн.|Окно контекста|Модель|исп.|своб.| суб|5ч|Нед|Квота 5ч|Нед. квота|сред.|Используется локальный Gemini API Key',
   };
 
   const FB_I18N = Object.fromEntries(
@@ -198,20 +189,10 @@
     const de = doc?.documentElement;
     if (!host || !de) return;
     const th = gA(de, 'data-ag-cs-theme');
-    if (th === 'light') syncAttr(host, 'data-pv-light', '1');
-    else if (th === 'dark' && gA(host, 'data-pv-light') === '1') rA(host, 'data-pv-light');
-    for (const k of ['resizing', 'ignore-rm']) {
-      if (gA(de, 'data-ag-cs-' + k) === '1') syncAttr(host, 'data-pv-' + k, '1');
-      else if (gA(host, 'data-pv-' + k) != null) rA(host, 'data-pv-' + k);
-    }
+    th === 'light' ? syncAttr(host, 'data-pv-light', '1') : th === 'dark' && gA(host, 'data-pv-light') === '1' && rA(host, 'data-pv-light');
+    ['resizing', 'ignore-rm'].forEach((k) => (gA(de, 'data-ag-cs-' + k) === '1' ? syncAttr(host, 'data-pv-' + k, '1') : gA(host, 'data-pv-' + k) != null && rA(host, 'data-pv-' + k)));
     const wp = readWpVialState(doc, win), st = host.style, br = gA(host, 'data-pv-mode');
-    if (wp?.on) {
-      syncAttr(host, 'data-pv-wp', '1');
-      if (!br && st?.setProperty) WP_VARS.forEach((p, i) => st.setProperty(p, wp.hex[i === 3 ? 0 : i]));
-    } else if (wp && !br) {
-      if (gA(host, 'data-pv-wp') != null) rA(host, 'data-pv-wp');
-      if (st?.removeProperty) WP_VARS.forEach((p) => st.removeProperty(p));
-    }
+    wp?.on ? (syncAttr(host, 'data-pv-wp', '1'), !br && st?.setProperty && WP_VARS.forEach((p, i) => st.setProperty(p, wp.hex[i === 3 ? 0 : i]))) : wp && !br && (gA(host, 'data-pv-wp') != null && rA(host, 'data-pv-wp'), st?.removeProperty && WP_VARS.forEach((p) => st.removeProperty(p)));
   };
 
   const HIST_SYM = Symbol.for('agPrism.historyHook');
@@ -219,12 +200,10 @@
     const h = w?.history, P = 'pushState', R = 'replaceState', ps = h?.[P], rs = h?.[R];
     if (!h || (!isFn(ps) && !isFn(rs))) return null;
     let hk = w[HIST_SYM];
-    const ok = hk && (!isFn(ps) || ps === hk.wrapPush) && (!isFn(rs) || rs === hk.wrapReplace);
-    if (!ok) {
-      const oP = isFn(ps) ? ps : null, oR = isFn(rs) ? rs : null;
-      const em = () => { for (const cb of [...hk.listeners]) try { cb(); } catch {} };
+    if (!(hk && (!isFn(ps) || ps === hk.wrapPush) && (!isFn(rs) || rs === hk.wrapReplace))) {
+      const oP = isFn(ps) ? ps : null, oR = isFn(rs) ? rs : null, em = () => [...hk.listeners].forEach((cb) => { try { cb(); } catch {} });
       const mkW = (o) => function () { const r = o.apply(this, arguments); em(); return r; };
-      hk = { origPush: oP, origReplace: oR, wrapPush: oP ? mkW(oP) : null, wrapReplace: oR ? mkW(oR) : null, listeners: new Set() };
+      hk = { origPush: oP, origReplace: oR, wrapPush: oP && mkW(oP), wrapReplace: oR && mkW(oR), listeners: new Set() };
       try { oP && (h[P] = hk.wrapPush); oR && (h[R] = hk.wrapReplace); } catch { return null; }
       w[HIST_SYM] = hk;
     }
@@ -232,100 +211,45 @@
     return () => {
       hk.listeners.delete(fn);
       if (!hk.listeners.size) {
-        try {
-          if (hk.origPush && h[P] === hk.wrapPush) h[P] = hk.origPush;
-          if (hk.origReplace && h[R] === hk.wrapReplace) h[R] = hk.origReplace;
-        } catch {}
-        if (w[HIST_SYM] === hk) delete w[HIST_SYM];
+        try { hk.origPush && h[P] === hk.wrapPush && (h[P] = hk.origPush); hk.origReplace && h[R] === hk.wrapReplace && (h[R] = hk.origReplace); } catch {}
+        w[HIST_SYM] === hk && delete w[HIST_SYM];
       }
     };
   };
 
-  const sOpt = (e, k, v) => (v ? sA(e, k, v) : rA(e, k));
-  const routeTip = (rm, sm, me, fb = '—') => ((rm || sm || me) ? `Selected: ${sm || fb} | Routed: ${rm || fb}${me ? ` (${me})` : ''}` : '');
-  const sT = (e, v) => { const s = String(v); if (e && e.textContent !== s) e.textContent = s; };
-  const wLvl = (e, r) => (r <= 0.15 ? sA(e, WARN_ATTR, '2') : r <= 0.35 ? sA(e, WARN_ATTR, '1') : rA(e, WARN_ATTR));
-  const fmtTok = (n) => (!isN(n) || n < 0 ? '—' : n >= 1e6 ? `${formatDecimal(n / 1e6).replace(/\.0$/, '')}M` : n >= 1e3 ? `${rd(n / 1e3)}K` : String(rd(n)));
-  const qRt = (r) => { const ms = typeof r === 'number' ? (r > 1e11 ? r : r * 1e3) : Date.parse(r || ''); return isN(ms) ? ms : NaN; };
-  const qEta = (r) => {
-    const d0 = qRt(r) - Date.now();
-    if (!isN(d0) || d0 <= 0) return '';
-    const s = mx(1, rd(d0 / 1e3)), d = (s / 86400) | 0, h = ((s % 86400) / 3600) | 0;
-    return d ? `${d}d${h}h` : h ? `${h}h${((s % 3600) / 60) | 0}m` : `${mx(1, (s / 60) | 0)}m`;
-  };
-  const qWin = (b) => {
-    if (!b || typeof b !== 'object' || b.available === false || b.disabled) return null;
-    const t = b.resetAt ?? b.resetTime, ms = qRt(t);
-    if (b.expired || (isN(ms) && ms <= Date.now())) return { r: 1, t };
-    const n = +(b.remaining ?? b.remainingFraction);
-    return isN(n) ? { r: mx(0, mn(1, n)), t } : null;
-  };
-  const readQuotaWindow = (group, winKey, legacyKey) => qWin(group?.windows?.[winKey] || group?.[legacyKey]);
-  const hasQWin = (g) => !!(readQuotaWindow(g, '5h', 'fiveHour') || readQuotaWindow(g, 'weekly', 'weekly'));
+  const sOpt = (e, k, v) => (v ? sA(e, k, v) : rA(e, k)), routeTip = (rm, sm, me, fb = '—') => (rm || sm || me ? `Selected: ${sm || fb} | Routed: ${rm || fb}${me ? ` (${me})` : ''}` : ''), sT = (e, v) => { const s = '' + v; e && e.textContent !== s && (e.textContent = s); }, wLvl = (e, r) => (r <= 0.15 ? sA(e, WARN_ATTR, '2') : r <= 0.35 ? sA(e, WARN_ATTR, '1') : rA(e, WARN_ATTR));
+  const fmtTok = (n) => (!isN(n) || n < 0 ? '—' : n >= 1e6 ? `${formatDecimal(n / 1e6).replace(/\.0$/, '')}M` : n >= 1e3 ? `${rd(n / 1e3)}K` : '' + rd(n)), qRt = (r) => { const ms = typeof r === 'number' ? (r > 1e11 ? r : r * 1e3) : Date.parse(r || ''); return isN(ms) ? ms : NaN; };
+  const qEta = (r) => { const d0 = qRt(r) - Date.now(); if (!isN(d0) || d0 <= 0) return ''; const s = mx(1, rd(d0 / 1e3)), d = (s / 86400) | 0, h = ((s % 86400) / 3600) | 0; return d ? `${d}d${h}h` : h ? `${h}h${((s % 3600) / 60) | 0}m` : `${mx(1, (s / 60) | 0)}m`; };
+  const qWin = (b) => { if (!b || typeof b !== 'object' || b.available === !1 || b.disabled) return null; const t = b.resetAt ?? b.resetTime, ms = qRt(t); if (b.expired || (isN(ms) && ms <= Date.now())) return { r: 1, t }; const n = +(b.remaining ?? b.remainingFraction); return isN(n) ? { r: mx(0, mn(1, n)), t } : null; };
+  const readQuotaWindow = (g, w, l) => qWin(g?.windows?.[w] || g?.[l]), hasQWin = (g) => !!(readQuotaWindow(g, '5h', 'fiveHour') || readQuotaWindow(g, 'weekly', 'weekly'));
   const Q_CL = /claude|anthropic|gpt|openai/i, Q_GM = /gemini|google|neon|carbon|hydrogen|argon|helium|orchestrator|wtu/i;
-  const qKind = (g) => {
-    if (!g || typeof g !== 'object') return 'other';
-    const w = g.windows, m = (s) => (Q_CL.test(s) ? 'claude' : Q_GM.test(s) ? 'gemini' : '');
-    return m([g.id, g.groupId, g.name, g.label, g.displayName, w?.['5h']?.id || g.fiveHour?.id, w?.weekly?.id || g.weekly?.id].join(' '))
-      || (g.description && m(g.description)) || 'other';
-  };
-  const chooseQuotaGroupFallback = (groups, model) => {
-    const list = Array.isArray(groups) ? groups.filter((g) => g && typeof g === 'object') : [];
-    if (!list.length) return null;
-    const byK = (k) => list.find((g) => qKind(g) === k), ms = String(model || '').toLowerCase();
-    const pickG = /claude|anthropic|sonnet|opus|haiku|gpt|openai|\bo[134]\b/.test(ms) ? byK('claude')
-      : /gemini|carbon|hydrogen|neon|argon|helium|orchestrator|pro|flash/.test(ms) ? byK('gemini') : null;
-    return pickG || list.find(hasQWin) || byK('gemini') || list[0];
-  };
-  const resolveQuotaGroup = (gs, m, w) => {
-    if (!Array.isArray(gs) || !gs.length) return null;
-    const uc = w?.__agCsUsageCore;
-    if (uc?.chooseQuotaGroup) try { const hit = uc.chooseQuotaGroup(gs, m); if (hit) return hit; } catch {}
-    return chooseQuotaGroupFallback(gs, m);
-  };
+  const qKind = (g) => { const m = (s) => (Q_CL.test(s) ? 'claude' : Q_GM.test(s) ? 'gemini' : ''); return g && typeof g === 'object' ? m([g.id, g.groupId, g.name, g.label, g.displayName, g.windows?.['5h']?.id || g.fiveHour?.id, g.windows?.weekly?.id || g.weekly?.id].join(' ')) || (g.description && m(g.description)) || 'other' : 'other'; };
+  const chooseQuotaGroupFallback = (gs, m) => { const ls = Array.isArray(gs) ? gs.filter((g) => g && typeof g === 'object') : [], bk = (k) => ls.find((g) => qKind(g) === k), ms = ('' + (m || '')).toLowerCase(); return ls.length ? (/claude|anthropic|sonnet|opus|haiku|gpt|openai|\bo[134]\b/.test(ms) ? bk('claude') : /gemini|carbon|hydrogen|neon|argon|helium|orchestrator|pro|flash/.test(ms) ? bk('gemini') : 0) || ls.find(hasQWin) || bk('gemini') || ls[0] : null; };
+  const resolveQuotaGroup = (gs, m, w) => { if (!Array.isArray(gs) || !gs.length) return null; try { const hit = w?.__agCsUsageCore?.chooseQuotaGroup?.(gs, m); if (hit) return hit; } catch {} return chooseQuotaGroupFallback(gs, m); };
 
   const cfm = new WeakMap();
-  const clearCardFit = (c) => {
-    cfm.delete(c);
-    const s = c?.style;
-    if (s?.removeProperty) for (const p of ['margin-right', 'max-width']) s.removeProperty(p);
-    else if (s) s.marginRight = s.maxWidth = '';
-  };
+  const clearCardFit = (c) => { cfm.delete(c); const s = c?.style; s?.removeProperty ? ['margin-right', 'max-width'].forEach((p) => s.removeProperty(p)) : s && (s.marginRight = s.maxWidth = ''); };
   const fitCardPopup = (it, c, win, convSel) => {
-    const s = c?.style;
-    if (!it || !c || c.hidden || !it.host || !s?.setProperty) return;
-    const hr = it.host.getBoundingClientRect?.();
+    const s = c?.style, hr = !(!it || !c || c.hidden || !it.host || !s?.setProperty) && it.host.getBoundingClientRect?.();
     if (!hr || (!hr.width && !hr.left && !hr.right)) return;
-    const mr = parseFloat(s.getPropertyValue?.('margin-right')) || 0;
-    const be = it.host.closest?.(convSel + ',[data-main-content-body],[data-side-panel-body],.surface-composer-card') || it.anc;
-    const br = be?.getBoundingClientRect?.(), cr = c.getBoundingClientRect?.(), vw = Number(win?.innerWidth) || 0;
-    const isT4 = /(?:^|\s)4(?:\s|$)/.test(gA(it.host, 'data-t') || ''), hb = !!(br && br.width > 0);
-    const minL = mx(8, (hb ? br.left : 0) + 8), maxR = mn(vw > 0 ? vw - 8 : 9e4, (hb ? br.right : (vw || 9e4)) - 8);
+    const mr = parseFloat(s.getPropertyValue?.('margin-right')) || 0, be = it.host.closest?.(convSel + ',[data-main-content-body],[data-side-panel-body],.surface-composer-card') || it.anc;
+    const br = be?.getBoundingClientRect?.(), cr = c.getBoundingClientRect?.(), vw = +win?.innerWidth || 0, isT4 = /(?:^|\s)4(?:\s|$)/.test(gA(it.host, 'data-t') || ''), hb = br?.width > 0;
+    const minL = mx(8, (hb ? br.left : 0) + 8), maxR = mn(vw > 0 ? vw - 8 : 9e4, (hb ? br.right : vw || 9e4) - 8);
     if (maxR <= minL) return;
-    const av = rd(mx(200, maxR - minL)), rawW = cr && cr.width > 0 ? cr.width : 0, meta = cfm.get(c);
-    const cap = isT4 ? (vw > 0 ? mn(296, mx(0, vw - 32)) : 296) : (vw > 0 ? mn(304, mx(0, vw - 24)) : 304);
+    const av = rd(mx(200, maxR - minL)), rawW = cr?.width > 0 ? cr.width : 0, meta = cfm.get(c);
+    const cap = isT4 ? (vw > 0 ? mn(296, mx(0, vw - 32)) : 296) : vw > 0 ? mn(304, mx(0, vw - 24)) : 304;
     const uw = rawW ? (meta?.mw > 0 && rawW >= meta.mw - 1 ? (meta.t4 !== isT4 ? cap : mx(rawW, meta.uw || cap)) : rawW) : cap;
-    const cw = mn(uw, av), uR = rawW ? cr.left + rawW + mr : hr.right + (isT4 ? 84 : 0), nL = uR - cw;
-    const tL = mx(minL, mn(nL, maxR - cw)), wM = rd(nL - tL);
+    const cw = mn(uw, av), uR = rawW ? cr.left + rawW + mr : hr.right + (isT4 ? 84 : 0), nL = uR - cw, wM = rd(nL - mx(minL, mn(nL, maxR - cw)));
     cfm.set(c, { mw: av, uw, t4: isT4 });
     s.setProperty('max-width', av + 'px', 'important');
-    if (Math.abs(wM) > 1) s.setProperty('margin-right', wM + 'px', 'important');
-    else s.removeProperty?.('margin-right');
+    Math.abs(wM) > 1 ? s.setProperty('margin-right', wM + 'px', 'important') : s.removeProperty?.('margin-right');
   };
 
-  const mkFbEl = (doc, tag, attrs, kids) => {
-    const el = doc.createElement(tag);
-    if (attrs) {
-      for (const [k, v] of Object.entries(attrs)) {
-        if (v == null) continue;
-        if (k === 'text') sT(el, v);
-        else if (k === 'cls') el.className = String(v);
-        else if (k === 'hidden') el.hidden = !!v;
-        else sA(el, k, v);
-      }
-    }
-    if (kids) for (const c of kids) if (c) el.appendChild(c);
-    return el;
+  const mkFbEl = (d, t, a, k) => {
+    const e = d.createElement(t);
+    for (const p in a) { const v = a[p]; v == null || (p === 'text' ? sT(e, v) : p === 'cls' ? (e.className = '' + v) : p === 'hidden' ? (e.hidden = !!v) : sA(e, p, v)); }
+    if (k) for (const c of k) c && e.appendChild(c);
+    return e;
   };
   const applyFbLabels = (sr, str) => {
     if (!sr || !str) return;
@@ -358,107 +282,59 @@
   };
 
   const paintFallbackDom = (it, sn, clr, opts) => {
-    const { win, str, mSet, qm, isLe, cardOpen } = opts;
-    const sr = it.sr, fbEl = it.host, sp = sn?.speed || {}, ctx = sp.context || {}, gE = (id) => sr.getElementById(id), tId = (id, v) => sT(gE(id), v), C2 = 'context-';
+    const { win, str, mSet, qm, isLe, cardOpen } = opts, sr = it.sr, fbEl = it.host, sp = sn?.speed || {}, ctx = sp.context || {}, gE = (id) => sr.getElementById(id), tId = (id, v) => sT(gE(id), v), C2 = 'context-', EM = '—';
     sOpt(fbEl, 'data-ag-prism-cid', !clr && !isLe && it.cid);
-    const mT = ctx.maxTokens > 0 ? ctx.maxTokens : null, uT = isN(ctx.usedTokens) ? ctx.usedTokens : null;
-    const uf = isN(ctx.usedFraction) ? mx(0, mn(1, ctx.usedFraction)) : (uT !== null && mT ? mn(1, uT / mT) : null);
-    const uT0 = uT ?? (uf != null && mT ? rd(uf * mT) : null), pct = uf != null ? rd(uf * 100) : null;
-    const okS = (v) => (isS(v) && (v = v.trim()) && v !== '—' ? v : ''), f = (k) => okS(ctx[k]) || okS(sp[k]);
-    const rm = f('routedModel'), sm = f('selectedModel'), me = f('modelEnum');
-    const mm = ctx.routeMismatch === true || sp.routeMismatch === true;
-    const ca = sp.cache, qModel = okS(ctx.model) || okS(sp.model) || sm || rm || '—', dModel = rm || sm || qModel, subs = Number(sp.taskUsage?.subagents || 0);
-    const rTip = routeTip(rm, sm, me, qModel);
-    const tot = sp.taskUsage?.total?.totalTokens ?? sp.tokens?.totalTokens ?? ca?.totalTokens ?? sp.totalTokens ?? 0;
-    const ch = isN(sp.avgCacheRate) ? sp.avgCacheRate : isN(ca?.hitRate) ? ca.hitRate : isN(sp.cacheHitRate) ? sp.cacheHitRate : null;
-    const lh = isN(sp.latestCacheRate) ? sp.latestCacheRate : isN(ca?.latestHitRate) ? ca.latestHitRate : null, hit = isN(lh) ? lh : ch;
-    const hS = isN(lh) && isN(ch) && Math.abs(lh - ch) >= 0.005;
-    const hB = ca?.latestBreak === true && isN(hit) ? (hit < 0.45 ? '2' : '1') : '';
-    sOpt(fbEl, 'data-collection', sn?.collection?.state === 'processing' && 'processing');
-    applyFbLabels(sr, str);
-    const tps = isN(sp.tps) && sp.tps > 0 ? formatDecimal(sp.tps) : '';
-    tId('rounds', sp.rounds > 0 ? sp.rounds + 'r' : '—');
-    tId('tps', tps || '—');
-    const kt = tot > 0 ? tot : uT0, subagentLabel = subs > 0 ? str.agents(subs) : '';
-    tId('cache-total', kt != null ? `${fmtTok(kt)} tok` : '—');
-    const hitPctText = isN(hit) ? `${formatDecimal(hit * 100)}%` : '';
-    tId('cache-rate', hitPctText || '—');
-    const sb = gE('subagent-badge');
-    if (sb) { sb.hidden = !subagentLabel; subagentLabel && sT(sb, subagentLabel); }
-    tId(C2 + 'percent', pct != null ? pct + '%' : '—');
-    const tf = isN(sp.ttftSeconds) ? `${formatDecimal(sp.ttftSeconds, 2)}s` : '', tfs = tf || '—';
-    tId('ttft', tfs); tId('ttft-val', tfs);
-    tId('latest-rate', isN(sp.latestTps) ? `${formatDecimal(sp.latestTps)} tok/s` : '—');
-    tId(C2 + 'summary', pct != null ? str.summary(pct, mx(0, 100 - pct)) : '—');
-    tId(C2 + 'tokens', uT0 != null && mT != null ? `${fmtTok(uT0)} / ${fmtTok(mT)} tok` : uT0 != null ? `${fmtTok(uT0)} tok` : '—');
-    const mEl = gE(C2 + 'model'), mmEl = gE(C2 + 'route-mm');
-    sT(mEl, mm && rm ? `${sm && sm !== rm ? `${sm} \u2192 ` : ''}\u26a1 ${rm}` : dModel);
-    sOpt(mEl, 'data-mismatch', mm && rm && '1'); sOpt(mEl, 'title', rTip);
-    if (mmEl) { mmEl.hidden = !mm; sOpt(mmEl, 'title', mm && rTip); }
-    if (it.xC) { sOpt(it.xC, 'data-route-mismatch', mm && '1'); sOpt(it.xC, 'title', mm && !cardOpen && rTip); }
-    const nE = gE(C2 + 'note'), isAk = sn?.isUsingLocalGeminiApiKey === true;
-    if (nE) { nE.hidden = !isAk; sT(nE, isAk ? (str.apiKeyHint || 'Using local Gemini API Key') : ''); sOpt(nE, 'data-ag-ak', isAk && '1'); }
-    const fl = gE(C2 + 'fill');
-    if (fl?.style) fl.style.width = (pct ?? 0) + '%';
-    gE(C2 + 'ring')?.style?.setProperty?.('--used-angle', rd((uf || 0) * 360) + 'deg');
-    gA(fbEl, 'data-pv-mode') || sOpt(fbEl, 'data-pv-crit', uf >= 0.85 && '1');
-    const qGs = Array.isArray(sn?.groups) && (sn.groups.length || (!clr && !isLe)) ? (it.lG = sn.groups) : it.lG;
-    const g = resolveQuotaGroup(qGs, qModel, win), gn = g?.name || g?.id || '';
-    const w5 = readQuotaWindow(g, '5h', 'fiveHour'), wW = readQuotaWindow(g, 'weekly', 'weekly');
-    const hasM = (k) => mSet?.has(k), exp = mSet && (!hasM('auto') || (hasM('five') && hasM('week')));
-    let s5 = !!w5 && (!exp || hasM('five')), sW = !!wW && (!exp || hasM('week'));
-    if (w5 && wW && !exp && (mSet || qm !== 'both')) { if (wW.r < w5.r) s5 = false; else sW = false; }
+    const mT = ctx.maxTokens > 0 ? ctx.maxTokens : null, uT = isN(ctx.usedTokens) ? ctx.usedTokens : null, uf = isN(ctx.usedFraction) ? mx(0, mn(1, ctx.usedFraction)) : uT !== null && mT ? mn(1, uT / mT) : null;
+    const uT0 = uT ?? (uf != null && mT ? rd(uf * mT) : null), pct = uf != null ? rd(uf * 100) : null, okS = (v) => (isS(v) && (v = v.trim()) && v !== EM ? v : ''), isP = (v) => /^model_placeholder_/i.test(v), noP = (v) => (isP(v) ? '' : v), f = (k) => okS(ctx[k]) || okS(sp[k]);
+    const rm = f('routedModel'), sm = f('selectedModel'), me = f('modelEnum'), rmD = noP(rm), smD = noP(sm), mm = (ctx.routeMismatch === !0 || sp.routeMismatch === !0) && !isP(rm);
+    const ca = sp.cache, qModel = noP(okS(ctx.model)) || noP(okS(sp.model)) || smD || rmD || EM, dModel = rmD || smD || qModel, subs = +(sp.taskUsage?.subagents || 0), rTip = routeTip(rm, sm, me, qModel);
+    const tot = sp.taskUsage?.total?.totalTokens ?? sp.tokens?.totalTokens ?? ca?.totalTokens ?? sp.totalTokens ?? 0, ch = [sp.avgCacheRate, ca?.hitRate, sp.cacheHitRate].find(isN) ?? null, lh = [sp.latestCacheRate, ca?.latestHitRate].find(isN) ?? null, hit = lh ?? ch;
+    const hS = lh !== null && ch !== null && Math.abs(lh - ch) >= 0.005, hB = ca?.latestBreak === !0 && hit !== null ? (hit < 0.45 ? '2' : '1') : '';
+    sOpt(fbEl, 'data-collection', sn?.collection?.state === 'processing' && 'processing'); applyFbLabels(sr, str);
+    const tps = isN(sp.tps) && sp.tps > 0 ? formatDecimal(sp.tps) : '', kt = tot > 0 ? tot : uT0, sL = subs > 0 ? str.agents(subs) : '', hT = hit !== null ? `${formatDecimal(hit * 100)}%` : '', tf = isN(sp.ttftSeconds) ? `${formatDecimal(sp.ttftSeconds, 2)}s` : '', tfs = tf || EM;
+    const sb = gE('subagent-badge'), mEl = gE(C2 + 'model'), mmEl = gE(C2 + 'route-mm'), nE = gE(C2 + 'note'), fl = gE(C2 + 'fill'), isAk = sn?.isUsingLocalGeminiApiKey === !0;
+    for (const [id, v] of [['rounds', sp.rounds > 0 ? sp.rounds + 'r' : EM], ['tps', tps || EM], ['cache-total', kt != null ? `${fmtTok(kt)} tok` : EM], ['cache-rate', hT || EM], [C2 + 'percent', pct != null ? pct + '%' : EM], ['ttft', tfs], ['ttft-val', tfs], ['latest-rate', isN(sp.latestTps) ? `${formatDecimal(sp.latestTps)} tok/s` : EM], [C2 + 'summary', pct != null ? str.summary(pct, mx(0, 100 - pct)) : EM], [C2 + 'tokens', uT0 != null ? `${fmtTok(uT0)}${mT != null ? ' / ' + fmtTok(mT) : ''} tok` : EM]]) tId(id, v);
+    sb && (sb.hidden = !sL, sL && sT(sb, sL));
+    sT(mEl, mm && rmD ? `${smD && smD !== rmD ? `${smD} \u2192 ` : ''}\u26a1 ${rmD}` : dModel); sOpt(mEl, 'data-mismatch', mm && rmD && '1'); sOpt(mEl, 'title', rTip);
+    mmEl && (mmEl.hidden = !mm, sOpt(mmEl, 'title', mm && rTip)); it.xC && (sOpt(it.xC, 'data-route-mismatch', mm && '1'), sOpt(it.xC, 'title', mm && !cardOpen && rTip));
+    nE && (nE.hidden = !isAk, sT(nE, isAk ? str.apiKeyHint || 'Using local Gemini API Key' : ''), sOpt(nE, 'data-ag-ak', isAk && '1'));
+    fl?.style && (fl.style.width = (pct ?? 0) + '%'); gE(C2 + 'ring')?.style?.setProperty?.('--used-angle', rd((uf || 0) * 360) + 'deg'); gA(fbEl, 'data-pv-mode') || sOpt(fbEl, 'data-pv-crit', uf >= 0.85 && '1');
+    const qGs = Array.isArray(sn?.groups) && (sn.groups.length || (!clr && !isLe)) ? (it.lG = sn.groups) : it.lG, g = resolveQuotaGroup(qGs, qModel, win), gn = g?.name || g?.id || '';
+    const w5 = readQuotaWindow(g, '5h', 'fiveHour'), wW = readQuotaWindow(g, 'weekly', 'weekly'), hasM = (k) => mSet?.has(k), exp = mSet && (!hasM('auto') || (hasM('five') && hasM('week')));
+    let s5 = !!w5 && (!exp || hasM('five')), sW = !!wW && (!exp || hasM('week')); w5 && wW && !exp && (mSet || qm !== 'both') && (wW.r < w5.r ? (s5 = !1) : (sW = !1));
     for (const [chip, id, qId, w0, lbl, vis] of [[it.fC, 'five-balance', C2 + 'five-quota', w5, str.fiveShort, s5], [it.wC, 'week-balance', C2 + 'week-quota', wW, str.weekShort, sW]]) {
       const qEl = gE(qId);
-      if (!w0) {
-        if (chip) { chip.hidden = true; rA(chip, WARN_ATTR); rA(chip, 'aria-label'); rA(chip, 'title'); tId(id, '—'); }
-        if (qEl) { sT(qEl, '—'); rA(qEl, WARN_ATTR); }
-        continue;
-      }
+      if (!w0) { chip && (chip.hidden = !0, rA(chip, WARN_ATTR), rA(chip, 'aria-label'), rA(chip, 'title'), tId(id, EM)); qEl && (sT(qEl, EM), rA(qEl, WARN_ATTR)); continue; }
       const p = rd(w0.r * 100), e = qEta(w0.t), lb = `${gn ? gn + ' · ' : ''}${lbl} ${p}%${e ? ` (${e})` : ''}`;
-      if (chip) {
-        chip.hidden = !vis; tId(id, p + '%'); wLvl(chip, w0.r); sA(chip, 'aria-label', lb);
-        sOpt(chip, 'title', !it.nT && !cardOpen && lb);
-      }
-      if (qEl) { sT(qEl, `${p}%${e ? ` · ${e}` : ''}`); wLvl(qEl, w0.r); }
+      chip && (chip.hidden = !vis, tId(id, p + '%'), wLvl(chip, w0.r), sA(chip, 'aria-label', lb), sOpt(chip, 'title', !it.nT && !cardOpen && lb));
+      qEl && (sT(qEl, `${p}%${e ? ` · ${e}` : ''}`), wLvl(qEl, w0.r));
     }
     sA(fbEl, 'data-quota-mode', qm);
-    const sR = tps ? `${tps} tok/s` : isN(sp.latestTps) && sp.latestTps > 0 ? `${formatDecimal(sp.latestTps)} tok/s` : '';
-    const sF = tf ? `TTFT ${tf}` : '';
-    tId(C2 + 'speed', sR && sF ? `${sR} · ${sF}` : sR || sF || '—');
-    const cH = hitPctText ? (hS ? `${hitPctText} (${str.cum} ${formatDecimal(ch * 100)}%)` : hitPctText) : '';
-    tId(C2 + CACHE_KEY, cH && subagentLabel ? `${cH} · ${subagentLabel}` : cH || subagentLabel || '—');
-    for (const el of [it.cC, gE(C2 + CACHE_KEY)]) sOpt(el, WARN_ATTR, hB);
-    return { s5, sW };
+    const sR = tps ? `${tps} tok/s` : isN(sp.latestTps) && sp.latestTps > 0 ? `${formatDecimal(sp.latestTps)} tok/s` : '', sF = tf ? `TTFT ${tf}` : '';
+    tId(C2 + 'speed', [sR, sF].filter(Boolean).join(' · ') || EM); tId(C2 + CACHE_KEY, [hT ? (hS ? `${hT} (${str.cum} ${formatDecimal(ch * 100)}%)` : hT) : '', sL].filter(Boolean).join(' · ') || EM);
+    [it.cC, gE(C2 + CACHE_KEY)].forEach((el) => sOpt(el, WARN_ATTR, hB)); return { s5, sW };
   };
 
   const createStaticSkins = (doc, theme, accent) => {
-    const m = new Map();
-    const remove = (h) => { const e = m.get(h); e?.s?.remove?.(); m.delete(h); return e; };
+    const m = new Map(), remove = (h) => { const e = m.get(h); e?.s?.remove?.(); m.delete(h); return e; };
     const paint = (h, frac, warn) => {
-      const rt = h?.shadowRoot;
+      const rt = h?.shadowRoot, lb = rt && (rt.getElementById?.('context-percent') || rt.querySelector?.('#context-percent'))?.textContent;
       if (!rt) return;
-      const lb = (rt.getElementById?.('context-percent') || rt.querySelector?.('#context-percent'))?.textContent;
       let k = m.get(h);
-      if (!k) {
-        if (!doc?.createElement) return;
-        const s = doc.createElement('style'); sA(s, 'data-pv-static', '1'); rt.appendChild(s);
-        m.set(h, k = { s, f: 0 });
-      }
-      if (frac != null) k.f = frac; else if (lb !== k.l) k.f = (parseFloat(lb) || 0) / 100;
+      if (!k) { if (!doc?.createElement) return; const s = doc.createElement('style'); sA(s, 'data-pv-static', '1'); rt.appendChild(s); m.set(h, k = { s, f: 0 }); }
+      frac != null ? (k.f = frac) : lb !== k.l && (k.f = (parseFloat(lb) || 0) / 100);
       k.l = lb; k.w = warn ?? (k.w ? k.f > .78 : k.f >= .8);
       const wp = readWpVialState(doc).on, [b, t, e] = palette(isDark(h, doc), theme(), accent(), k.w, doc);
       const css = CAP + (wp && k.w ? WCAP : '') + `#context-ring{--capsule-base:${b};--capsule-tint:${t}${e ? ';--capsule-em:' + e : ''};--capsule-fill:${formatDecimal(mx(0, mn(100, k.f * 100)))}%}`;
-      if (k.s.textContent !== css) k.s.textContent = css;
+      k.s.textContent !== css && (k.s.textContent = css);
     };
     return {
-      paint, remove,
-      clear() { for (const h of m.keys()) remove(h); },
-      refresh() { for (const h of m.keys()) h.isConnected === false ? remove(h) : paint(h); },
+      paint, remove, clear: () => [...m.keys()].forEach(remove),
+      refresh: () => m.forEach((_, h) => (h.isConnected === false ? remove(h) : paint(h))),
       reconcile(hs, sel, prev, vis) {
         const ls = Array.isArray(hs) ? hs : [];
-        for (const h of m.keys()) if (!ls.includes(h) || !vis(h)) remove(h);
-        for (const h of ls) if (h !== sel && h !== prev && vis(h)) paint(h);
+        m.forEach((_, h) => (!ls.includes(h) || !vis(h)) && remove(h));
+        ls.forEach((h) => h !== sel && h !== prev && vis(h) && paint(h));
       },
     };
   };
@@ -470,22 +346,22 @@
     const ap = (p, v, r = '') => (s.setProperty ? s.setProperty(p, v, r) : (s[p === 'pointer-events' ? 'pointerEvents' : p] = v));
     if (hide) {
       if (gA(b, HA) !== '1' && s) {
-        const t = HP_KEYS.map((p) => { const v = s.getPropertyValue?.(p); return v && [p, v, s.getPropertyPriority?.(p) || '']; }).filter(Boolean);
-        if (t.length) sA(b, OPX + 'st', JSON.stringify(t));
+        const t = HP_KEYS.map((p) => (v => v && [p, v, s.getPropertyPriority?.(p) || ''])(s.getPropertyValue?.(p))).filter(Boolean);
+        t.length && sA(b, OPX + 'st', JSON.stringify(t));
       }
       sA(b, HA, '1');
-      if (s) { s.removeProperty?.('display'); for (const [p, v] of EXT_HP) ap(p, v, 'important'); }
+      if (s) { s.removeProperty?.('display'); EXT_HP.forEach(([p, v]) => ap(p, v, 'important')); }
       return;
     }
     rA(b, HA);
     const os = gA(b, OPX + 'st'), od = gA(b, OPX + 'disp'), op = gA(b, OPX + 'pos');
     if (s) {
-      for (const p of HP_KEYS) s.removeProperty ? s.removeProperty(p) : ap(p, '');
+      HP_KEYS.forEach((p) => (s.removeProperty ? s.removeProperty(p) : ap(p, '')));
       let ok = 0;
-      if (os) try { for (const [p, v, r] of JSON.parse(os)) if (p) { ok = 1; ap(p, v ?? '', r || ''); } } catch {}
-      if (!ok) { od && ap('display', od); op && ap('position', op); }
+      if (os) try { for (const [p, v, r] of JSON.parse(os)) p && (ok = 1, ap(p, v ?? '', r || '')); } catch {}
+      ok || (od && ap('display', od), op && ap('position', op));
     }
-    for (const a of ['st', 'disp', 'pos']) rA(b, OPX + a);
+    ['st', 'disp', 'pos'].forEach((a) => rA(b, OPX + a));
   };
   return {
     WP_ATTRS, wpCss, rmCss: RM_CSS, TIER_CSS, SHADOW_CSS, FB_ROWS, FB_I18N,

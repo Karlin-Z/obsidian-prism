@@ -11,14 +11,54 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
-export const defaultCdp = require(path.join(DEFAULT_ROOT_DIR, 'cdp.js'));
+
+let _defaultCdpCache = null;
+
+export function getDefaultCdp() {
+  if (!_defaultCdpCache) {
+    _defaultCdpCache = require(path.join(DEFAULT_ROOT_DIR, 'cdp.js'));
+  }
+  return _defaultCdpCache;
+}
+
+export const defaultCdp = new Proxy(Object.create(null), {
+  get(_target, prop) {
+    const mod = getDefaultCdp();
+    return Reflect.get(mod, prop, mod);
+  },
+  set(_target, prop, value) {
+    const mod = getDefaultCdp();
+    return Reflect.set(mod, prop, value, mod);
+  },
+  deleteProperty(_target, prop) {
+    return Reflect.deleteProperty(getDefaultCdp(), prop);
+  },
+  has(_target, prop) {
+    return Reflect.has(getDefaultCdp(), prop);
+  },
+  ownKeys() {
+    return Reflect.ownKeys(getDefaultCdp());
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    const mod = getDefaultCdp();
+    const desc = Object.getOwnPropertyDescriptor(mod, prop);
+    if (!desc) return undefined;
+    return desc.configurable ? desc : { ...desc, configurable: true };
+  },
+  defineProperty(_target, prop, desc) {
+    return Reflect.defineProperty(getDefaultCdp(), prop, desc);
+  },
+  getPrototypeOf() {
+    return Reflect.getPrototypeOf(getDefaultCdp());
+  },
+});
 
 export const PKG_VERSION = (() => {
   try {
     const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '1.1.1';
+  return '1.1.7-beta.5';
 })();
 
 export const METRICS_BINDING = '__agPrismMetricsCall';
@@ -26,6 +66,7 @@ export const REPO_BINDING = '__agPrismRepoCall';
 export const THOUGHT_BINDING = '__agPrismThoughtCall';
 export const USAGE_BINDING = '__agPrismUsageCall';
 export const INLINE_DIFF_BINDING = '__agPrismInlineDiffCall';
+export const OMNI_BINDING = '__agPrismOmniCall';
 export const SIDEBAR_BINDING = '__agPrismSidebarCall';
 export const WALLPAPER_BINDING = '__agPrismWallpaperCall';
 export const SUGGESTER_BINDING = '__agPrismSuggestCall';
@@ -131,9 +172,9 @@ export const COMPOSER_DRAFTS_ALLOWED_ACTIONS = new Set([
 export const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const RPC_ROUTE_STORAGE = new AsyncLocalStorage();
 export const USAGE_CACHE_MAX_BYTES = 4 * 1024 * 1024;
-export const USAGE_CACHE_MAX_PER_SCOPE = 1200;
+export const USAGE_CACHE_MAX_PER_SCOPE = 4000;
 export const USAGE_CACHE_MAX_SCOPES = 32;
-export const USAGE_CACHE_MAX_TOTAL_RECORDS = 2400;
+export const USAGE_CACHE_MAX_TOTAL_RECORDS = 8000;
 export const LOCAL_COLD_WAKEUP_CAP = 12;
 export const FORBIDDEN_SCOPE_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -241,7 +282,7 @@ export function discoverActivePort(overridePort = null, customPortFile = null) {
 }
 
 export function isEligibleTarget(target) {
-  return defaultCdp.isEligibleTarget(target);
+  return getDefaultCdp().isEligibleTarget(target);
 }
 
 export function isPluginEnabledInHostConfig(customConfigPath = null) {

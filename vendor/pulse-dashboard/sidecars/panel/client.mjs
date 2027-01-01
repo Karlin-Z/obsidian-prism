@@ -1,3 +1,4 @@
+import { cacheableTrajectory, reuseTrajectory } from './renderer-rpc-normalizers.mjs';
 // Upstream: ATtacK030130/antigrative-dashboard v0.9.1 (MIT License — Copyright (c) 2026 AG Pulse contributors)
 // Integrated & adapted for Obsidian Prism under GPL-3.0-only compatibility terms.
 // Risk #0 Hardened: 100% Host In-Renderer renderer-proxy transport (zero bare node:http LS connections or process/log token probing).
@@ -264,6 +265,7 @@ export class AntigravityClient {
     let totalGm = null;
     let gmSteps = 0;
     let offset = 0;
+    let reachedEnd = false;
     for (let pageIdx = 0; pageIdx < HEAVY_GM_MAX_PAGES; pageIdx += 1) {
       const page = await this.rendererRpc('GetCascadeTrajectoryGeneratorMetadata', {
         cascadeId,
@@ -277,30 +279,51 @@ export class AntigravityClient {
       if (page?.numTotalSteps !== undefined && page?.numTotalSteps !== null) {
         gmSteps = Math.max(gmSteps, Number(page.numTotalSteps) || 0);
       }
-      if (!Array.isArray(chunk) || chunk.length === 0) break;
-      heavyGms.push(...chunk);
-      offset += chunk.length;
-      if (totalGm !== null && offset >= totalGm) break;
+      const rawStep = page?.rawCount !== undefined && page?.rawCount !== null ? Number(page.rawCount) : (Array.isArray(chunk) ? chunk.length : 0);
+      if (!Number.isFinite(rawStep) || rawStep <= 0) {
+        if (totalGm === null || offset >= totalGm) reachedEnd = true;
+        break;
+      }
+      if (Array.isArray(chunk) && chunk.length > 0) heavyGms.push(...chunk);
+      offset += rawStep;
+      if (totalGm !== null && offset >= totalGm) {
+        reachedEnd = true;
+        break;
+      }
     }
     const base = cached?.data && typeof cached.data === 'object' ? cached.data : null;
     const baseGms = Array.isArray(base?.trajectory?.generatorMetadata) ? base.trajectory.generatorMetadata : [];
     const gms = heavyGms.length > 0 ? heavyGms : baseGms;
-    const stepCount = Number(peek?.stepCount ?? Math.max(gmSteps, Number(base?.numTotalSteps ?? optsObj?.summary?.stepCount ?? optsObj?.stepCount ?? 0) || 0)) || 0;
+    const keepForkSliced = Boolean(base?.trajectory?._forkSliced === true && heavyGms.length === 0 && baseGms.length > 0);
+    const forkBase = Math.max(0, Number(base?.trajectory?._forkBase ?? base?.forkBase ?? optsObj?.summary?.forkBase ?? 0) || 0);
+    const baseSteps = Math.max(0, Number(base?.numTotalSteps || 0) || 0);
+    const rawStepCount = Number(peek?.stepCount ?? Math.max(gmSteps, Number(base?.numTotalSteps ?? optsObj?.summary?.stepCount ?? optsObj?.stepCount ?? 0) || 0)) || 0;
+    const stepCount = keepForkSliced
+      ? (forkBase > 0 ? Math.max(baseSteps, Math.max(0, rawStepCount - forkBase)) : baseSteps)
+      : rawStepCount;
+    const nextTraj = {
+      ...(base?.trajectory || {}),
+      cascadeId,
+      steps: [],
+      generatorMetadata: gms,
+      _metadataOnly: true,
+    };
+    if (keepForkSliced) {
+      nextTraj._forkSliced = true;
+      if (forkBase > 0) nextTraj._forkBase = forkBase;
+    } else {
+      delete nextTraj._forkSliced;
+      delete nextTraj._forkBase;
+    }
     return {
       ...(base || {}),
       heavyCircuitOpen: true,
       status: peek?.status ?? base?.status ?? optsObj?.summary?.status ?? '',
       numTotalSteps: stepCount,
-      numTotalGeneratorMetadata: heavyGms.length > 0 ? (totalGm ?? heavyGms.length) : (base?.numTotalGeneratorMetadata ?? gms.length),
+      numTotalGeneratorMetadata: heavyGms.length > 0 ? (reachedEnd ? heavyGms.length : (totalGm ?? heavyGms.length)) : (base?.numTotalGeneratorMetadata ?? gms.length),
       ...(peek?.contextWindowUsage ? { contextWindowUsage: peek.contextWindowUsage } : {}),
       ...(Array.isArray(peek?.compactedAtStepIndices) ? { compactedAtStepIndices: peek.compactedAtStepIndices } : {}),
-      trajectory: {
-        ...(base?.trajectory || {}),
-        cascadeId,
-        steps: [],
-        generatorMetadata: gms,
-        _metadataOnly: true,
-      },
+      trajectory: nextTraj,
     };
   }
 
@@ -409,7 +432,7 @@ export class AntigravityClient {
       if (data && data.unchanged === true) {
         const fetchedAt = this.now();
         if (cached) { cached.at = fetchedAt; cached.peekAt = fetchedAt; if (sumStamp) cached.sumStamp = sumStamp; }
-        return cached?.data || data;
+        return cached?.data ? reuseTrajectory(cached.data, data) : data;
       }
       if (data?.heavyCircuitOpen === true || Number(data?.numTotalSteps || 0) >= HEAVY_TRAJECTORY_STEP_THRESHOLD) {
         this._markHeavyProxyTrajectory(key);
@@ -431,7 +454,7 @@ export class AntigravityClient {
       this._proxyTrajCache.delete(key);
       this._proxyTrajCache.set(key, oversize
         ? { at: fetchedAt, peekAt: fetchedAt, oversize: true, bytes, ctxSig, sumStamp, lastStepMs, status: data?.status, lastStepCount: data?.numTotalSteps, lastGmCount: data?.numTotalGeneratorMetadata, lastStepSig: data?.lastStepSig, cwu: data?.contextWindowUsage, cmp: data?.compactedAtStepIndices }
-        : { at: fetchedAt, data, bytes, sumStamp, ctxSig, lastStepMs, peekAt: fetchedAt, peekMod: '' });
+        : { at: fetchedAt, data: cacheableTrajectory(data), bytes, sumStamp, ctxSig, lastStepMs, peekAt: fetchedAt, peekMod: '' });
       while (this._proxyTrajCache.size > 32) this._proxyTrajCache.delete(this._proxyTrajCache.keys().next().value);
       return data;
     })().finally(() => { if (this._proxyTrajInFlight.get(key) === req) this._proxyTrajInFlight.delete(key); });
@@ -525,24 +548,27 @@ export class AntigravityClient {
   // Backward-compatible lightweight metadata-only fetcher used by PrismDaemon.fetchUsageRollupBatch
   async _fetchMetadataOnly(id) {
     const generatorMetadata = [];
+    let offset = 0;
     let total = null;
     while (true) {
       const page = await this.call('GetCascadeTrajectoryGeneratorMetadata', {
         cascadeId: id,
-        generatorMetadataOffset: generatorMetadata.length,
+        generatorMetadataOffset: offset,
         includeMessages: false,
       });
       const items = page?.generatorMetadata || page?.generatorMetadatas || [];
       if (page?.numTotalGeneratorMetadata !== undefined && page?.numTotalGeneratorMetadata !== null) {
         total = Number(page.numTotalGeneratorMetadata);
       }
-      if (!items.length) {
+      const rawStep = page?.rawCount !== undefined && page?.rawCount !== null ? Number(page.rawCount) : (Array.isArray(items) ? items.length : 0);
+      if (!Number.isFinite(rawStep) || rawStep <= 0) {
         if (generatorMetadata.length === 0 && total === null) throw new Error('会话暂时没有可用统计');
-        if (total !== null && generatorMetadata.length < total) throw new Error('完整会话统计分页暂不可用');
+        if (total !== null && offset < total) throw new Error('完整会话统计分页暂不可用');
         break;
       }
-      generatorMetadata.push(...items);
-      if (total !== null && generatorMetadata.length >= total) break;
+      if (Array.isArray(items) && items.length) generatorMetadata.push(...items);
+      offset += rawStep;
+      if (total !== null && offset >= total) break;
     }
     const inferredSteps = generatorMetadata.reduce((max, g) => {
       for (const i of g.stepIndices || []) if (Number.isInteger(i) && i >= max) max = i + 1;

@@ -621,6 +621,127 @@ test('Layer 1 auto-yield: known global flags, root attributes, and html[lang="zh
   assert.equal(envLang.observerInstances.length, 0);
 });
 
+test('2.43 native host i18n yields in auto, on, and off for non-English lang or the locale bar', () => {
+  const dict = { exact: { Settings: '设置' }, patterns: [] };
+  for (const lang of ['zh-CN', 'zh-TW', 'ja', 'de', 'fr', 'ko', 'en', 'EN-us', '', null]) {
+    const env = createTestEnv();
+    if (lang !== null) env.doc.documentElement.setAttribute('lang', lang);
+    const btn = env.makeEl('button', { text: 'Settings' });
+    env.doc.body.append(btn);
+    if (lang === null) env.doc.body.append(env.makeEl('div', { attrs: { 'data-testid': 'auto-locale-butter-bar' } }));
+    const inst = runtime.mountHostI18n({ root: env.win, doc: env.doc, dict, mode: 'auto' });
+    const native = !['en', 'EN-us', ''].includes(lang);
+    assert.equal(inst.getStatus().detectedProvider, native ? 'native-host-i18n' : null, lang);
+    assert.equal(inst.getStatus().yielded, native, lang);
+    assert.equal(btn.textContent, native ? 'Settings' : '设置', lang);
+    if (native) assert.equal(env.observerInstances.length, 0);
+    inst.setMode('on');
+    assert.equal(inst.getStatus().yielded, native, `on:${lang}`);
+    assert.equal(inst.getStatus().detectedProvider, native ? 'native-host-i18n' : null, `on:${lang}`);
+    assert.equal(btn.textContent, native ? 'Settings' : '设置', `on:${lang}`);
+    inst.setMode('off');
+    assert.equal(inst.getStatus().yielded, native, `off:${lang}`);
+    assert.equal(inst.getStatus().detectedProvider, native ? 'native-host-i18n' : null, `off:${lang}`);
+    assert.equal(btn.textContent, native ? 'Settings' : 'Settings', `off:${lang}`);
+    inst.destroy();
+  }
+});
+
+test('2.43 native host i18n takes priority over Ch4 locale writes and rolls back late detection', () => {
+  for (const locale of ['tr', 'vi', 'pt-BR']) {
+    const env = createTestEnv(1000);
+    const html = env.doc.documentElement;
+    html.setAttribute('lang', 'ja');
+    const btn = env.makeEl('button', { text: 'Settings' });
+    env.doc.body.append(btn);
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, locale, mode: 'auto', dict: { exact: { Settings: 'Translated' } },
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+    });
+    assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n');
+    assert.equal(html.getAttribute('lang'), 'ja');
+    html.setAttribute('lang', 'en');
+    inst.setMode('auto', true);
+    env.advanceTime(500);
+    assert.equal(html.getAttribute('lang'), locale);
+    assert.equal(btn.textContent, 'Translated');
+    inst.setMode('on', true);
+    inst.setMode('auto', true);
+    env.advanceTime(500);
+    assert.equal(inst.getStatus().active, true, locale);
+    assert.equal(inst.getStatus().detectedProvider, null, locale);
+    assert.equal(html.getAttribute('lang'), locale, locale);
+    env.doc.body.append(env.makeEl('div', { attrs: { 'data-testid': 'auto-locale-butter-bar' } }));
+    env.advanceTime(700);
+    assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n');
+    assert.equal(btn.textContent, 'Settings');
+    assert.equal(html.getAttribute('lang'), 'en');
+    inst.destroy();
+  }
+});
+
+test('2.43 native host i18n rolls back auto translations after the startup detection window', () => {
+  for (const signal of ['lang', 'bar']) {
+    const env = createTestEnv(1000);
+    const btn = env.makeEl('button', { text: 'Settings' });
+    env.doc.body.append(btn);
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, mode: 'auto', dict: { exact: { Settings: '设置' } },
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+    });
+    env.advanceTime(2000);
+    assert.equal(btn.textContent, '设置');
+    if (signal === 'lang') {
+      env.doc.documentElement.setAttribute('lang', 'fr');
+      const observer = env.observerInstances.find(o => o.options?.attributeFilter?.includes('lang'));
+      observer?.cb([{ type: 'attributes', attributeName: 'lang', target: env.doc.documentElement }]);
+    } else {
+      env.doc.body.append(env.makeEl('div', { attrs: { 'data-testid': 'auto-locale-butter-bar' } }));
+      env.flushObservers();
+    }
+    assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n', signal);
+    assert.equal(btn.textContent, 'Settings');
+    inst.destroy();
+  }
+});
+
+for (const standaloneCharData of [false, true]) {
+  test(`late attribute-only html.lang yields only after Prism releases ownership (${standaloneCharData ? 'standalone' : 'domBus'})`, () => {
+    for (const owned of [false, true]) {
+      const env = createConflictDomEnv({ standaloneCharData });
+      const html = env.doc.documentElement;
+      const btn = env.body.append(env.mkEl('button', { text: 'Settings' }));
+      const inst = runtime.mountHostI18n({
+        root: env.win, doc: env.doc, mode: 'auto', dict: { exact: { Settings: '设置' } },
+        nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+        rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+      });
+      try {
+        env.setTimeoutFn(() => {}, 2000);
+        env.drainAllTimers();
+        assert.equal(btn.textContent, '设置');
+        if (owned) html.setAttribute('data-ag-prism-lang-owned', '1');
+        html.setAttribute('lang', 'ja');
+        env.drainMicrotasks();
+        if (owned) {
+          assert.equal(inst.getStatus().active, true);
+          assert.equal(btn.textContent, '设置');
+          html.removeAttribute('data-ag-prism-lang-owned');
+          env.drainMicrotasks();
+        }
+        assert.equal(inst.getStatus().detectedProvider, 'native-host-i18n');
+        assert.equal(inst.getStatus().yielded, true);
+        assert.equal(btn.textContent, 'Settings');
+        assert.equal(html.getAttribute('lang'), 'ja');
+        assert.ok(env.observers.every(o => !o.active), 'yield disconnects observers');
+      } finally {
+        inst.destroy();
+        env.dispose();
+      }
+    }
+  });
+}
+
 test('Layer 2 zero-signature unknown external plugin auto-yield via Chrome UI sampling & anchor words', () => {
   const dict = { exact: { Settings: '设置', Cancel: '取消', Save: '保存' }, patterns: [] };
 
@@ -4881,8 +5002,8 @@ test('side-question header promote & stop tooltips and aria-labels translate in 
   const expectedPairs = [
     ['Continue as a New Conversation', '作为新会话继续', 'Yeni sohbet olarak devam et'],
     ['Continue as a new conversation', '作为新会话继续', 'Yeni sohbet olarak devam et'],
-    ['Stop Side Question', '停止旁路提问', 'Yan soruyu durdur'],
-    ['Stop side question', '停止旁路提问', 'Yan soruyu durdur'],
+    ['Stop Side Question', '停止侧边提问', 'Yan soruyu durdur'],
+    ['Stop side question', '停止侧边提问', 'Yan soruyu durdur'],
   ];
   const cjkRe = /[\u3400-\u9FFF\uF900-\uFAFF]/;
   for (const [enText, zhText, trText] of expectedPairs) {
@@ -4916,7 +5037,7 @@ test('side-question header promote & stop tooltips and aria-labels translate in 
 
   try {
     assert.equal(promoteBtn.getAttribute('aria-label'), '作为新会话继续');
-    assert.equal(stopBtn.getAttribute('aria-label'), '停止旁路提问');
+    assert.equal(stopBtn.getAttribute('aria-label'), '停止侧边提问');
 
     const promoteTooltip = env.makeEl('div', {
       text: 'Continue as a New Conversation',
@@ -4931,7 +5052,7 @@ test('side-question header promote & stop tooltips and aria-labels translate in 
     env.advanceTime(80);
 
     assert.equal(promoteTooltip.textContent, '作为新会话继续');
-    assert.equal(stopTooltip.textContent, '停止旁路提问');
+    assert.equal(stopTooltip.textContent, '停止侧边提问');
 
     inst.destroy();
     assert.equal(promoteBtn.getAttribute('aria-label'), 'Continue as a new conversation');
@@ -5660,7 +5781,7 @@ function createConflictDomEnv(envOpts = {}) {
   };
 
   return {
-    doc, win, body, mkEl, mkText, MicroMO, revMod, timers,
+    doc, win, body, mkEl, mkText, MicroMO, revMod, timers, observers,
     nowFn: () => now, setTimeoutFn, clearTimeoutFn, rafFn, cancelRafFn,
     drainMicrotasks, drainAllTimers,
     dispose: () => domBusMod.dispose(doc, win),

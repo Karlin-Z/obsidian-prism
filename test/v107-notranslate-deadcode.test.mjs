@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readSidebarClientSource } from './helpers/read-bundle-sources.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -439,8 +440,9 @@ test('3) host-workbench-enhancer.js marks fold button and nav outline popover on
   convView.appendChild(viewport);
 
   const navRail = env.createElement('div', { 'data-testid': 'conversation-navigator' });
-  const dot = env.createElement('button', { 'aria-label': 'Turn 1' });
+  const dot = env.createElement('button', { 'data-testid': 'conversation-navigator-turn', 'aria-label': 'Turn 1' });
   navRail.appendChild(dot);
+  for (let i = 2; i <= 4; i++) navRail.appendChild(env.createElement('button', { 'data-testid': 'conversation-navigator-turn', 'aria-label': `Turn ${i}` }));
   convView.appendChild(navRail);
   env.body.appendChild(convView);
 
@@ -458,7 +460,7 @@ test('3) host-workbench-enhancer.js marks fold button and nav outline popover on
     assert.equal(foldBtn.getAttribute('data-ag-no-i18n'), '');
 
     navRail.dispatchEvent({ type: 'pointerenter', target: navRail });
-    const pop = convView.querySelector('.ag-cs-nav-outline-popover');
+    const pop = env.doc.querySelector('.ag-cs-nav-outline-popover') || convView.querySelector('.ag-cs-nav-outline-popover');
     assertHasAllNoTranslateAttrs(pop, 'host-workbench-enhancer .ag-cs-nav-outline-popover');
     assert.equal(pop.getAttribute('data-ag-no-i18n'), '');
 
@@ -576,7 +578,7 @@ test('4) thought-client.js & thought-settings-ui.js mark owned UI roots/badges/b
 });
 
 test('5) sidebar-client.js marks owned top-level roots (dock, chat-pane, chat-home, topbar, chip, modal, popover, toast) without tagging host containers', async () => {
-  const clientSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'sidebar-studio', 'sidebar-client.js'), 'utf8');
+  const clientSrc = readSidebarClientSource(ROOT);
   const env = createDomEnv();
 
   // Build minimal host sidebar + main canvas + topbar + composer box

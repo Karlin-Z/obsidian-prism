@@ -43,6 +43,7 @@
     de: 'Analysiert|Gesucht|Ausgeführt|Läuft|Bearbeitet|Angesehen|Erkundet|Erstellt|Aktualisiert|Gelöscht|Aufgelistet|Geprüft|Gelesen|Beendet|Gepostet|Wartet|Fragt|Gestartet|Wird gestartet|Geschrieben|Abgerufen|Gestoppt|Abgebrochen|Abgebrochen',
     tr: 'İncelendi|Arandı|Çalıştırıldı|Çalışıyor|Düzenlendi|Görüntülendi|Keşfedildi|Oluşturuldu|Güncellendi|Silindi|Listelendi|Kontrol edildi|Okundu|Sonlandırıldı|Gönderildi|Bekleniyor|Soruluyor|Başlatıldı|Başlatılıyor|Yazıldı|Alındı|Durduruldu|İptal edildi|İptal edildi',
     vi: 'Đã phân tích|Đã tìm kiếm|Đã chạy|Đang chạy|Đã chỉnh sửa|Đã xem|Đã khám phá|Đã tạo|Đã cập nhật|Đã xóa|Đã liệt kê|Đã kiểm tra|Đã đọc|Đã dừng|Đã đăng|Đang chờ|Đang hỏi|Đã khởi chạy|Đang khởi chạy|Đã ghi|Đã tải|Đã dừng|Đã hủy|Đã hủy',
+    ru: 'Проанализировано|Выполнен поиск|Выполнено|Выполняется|Изменено|Просмотрено|Изучено|Создано|Обновлено|Удалено|Перечислено|Проверено|Прочитано|Завершено|Опубликовано|Ожидает|Запрашивает|Запущено|Запускается|Записано|Загружено|Остановлено|Отменено|Отменено',
     'pt-BR': 'Analisado|Pesquisado|Executado|Executando|Editado|Visualizado|Explorado|Criado|Atualizado|Excluído|Listado|Verificado|Lido|Encerrado|Publicado|Aguardando|Perguntando|Iniciado|Iniciando|Gravado|Obtido|Parado|Cancelado|Cancelado',
   });
 
@@ -69,6 +70,7 @@
     if (s === 'tr' || s.startsWith('tr-') || s === 'turkish' || s === 'türkçe' || s === 'turkce') return 'tr';
     if (s === 'vi' || s.startsWith('vi-') || s === 'vietnamese' || s === 'tiếng việt' || s === 'tieng viet') return 'vi';
     if (s === 'pt' || s.startsWith('pt-') || s === 'portuguese' || s === 'português' || s === 'portugues') return 'pt-BR';
+    if (s === 'ru' || s.startsWith('ru-') || s === 'russian' || s === 'русский' || s === 'russkiy') return 'ru';
     if (s === 'en' || s.startsWith('en-')) return 'en';
     return '';
   }
@@ -217,16 +219,16 @@
   }
   function runFastBackfill(recs, c) {
     const dl = c.now() + 1.5, seenTi = new Set();
-    let n = 0, coldTi = false, syncTi = false;
+    let n = 0, coldTi = false, syncTi = false, coldTl = false;
     const hitTi = (el) => { if (!seenTi.has(el)) { seenTi.add(el); if (c.onTi(el)) coldTi = true; } };
-    const hitTl = (el) => { c.onTl(el); if (ga(el, 'aria-expanded') === 'true') { const bd = findToolCollapsibleBody(el) || nextSib(el); if (bd) c.onTl(bd); } };
+    const hitTl = (el) => { if (c.onTl(el)) coldTl = true; if (ga(el, 'aria-expanded') === 'true') { const bd = findToolCollapsibleBody(el) || nextSib(el); if (bd && c.onTl(bd)) coldTl = true; } };
     const onEl = (el) => {
       if (!el || el.nodeType !== 1 || !c.conn(el) || c.ign(el) || n >= 32 || c.now() >= dl) return;
       n++;
       const tid = ga(el, 'data-testid') || '';
       if (tid === 'thinking-collapsible-trigger') { c.onTh(el); return; }
       if (c.doTi && c.isTi(el)) { hitTi(el); if (!c.hasRoots) syncTi = true; return; }
-      if (c.doTl && (tid === 'tool-group-collapsible' || tid === 'worked-for-collapsible' || tid === 'tool-call-row' || ga(el, 'data-ag-tool-row') === '1')) { hitTl(el); return; }
+      if (c.doTl && (tid === 'tool-group-collapsible' || tid === 'worked-for-collapsible' || tid === 'tool-call-row' || tid === 'step-plan-item' || ga(el, 'data-ag-tool-row') === '1')) { hitTl(el); return; }
       if (typeof el.querySelectorAll !== 'function') return;
       for (const b of el.querySelectorAll(c.selTh)) { if (c.now() >= dl) break; c.onTh(b); }
       if (c.doTl && c.now() < dl) for (const tc of el.querySelectorAll(c.selTl)) { if (c.now() >= dl) break; hitTl(tc); }
@@ -240,11 +242,11 @@
         const pv = t.previousElementSibling;
         if (pv && ga(pv, 'data-testid') === 'thinking-collapsible-trigger') c.onTh(pv);
         else if (c.doTi) { const ta = c.ancTi(t); if (ta) hitTi(ta); }
-        if (c.doTl && typeof t.closest === 'function') { const ta = t.closest(c.selTl); if (ta) c.onTl(ta); }
+        if (c.doTl && typeof t.closest === 'function') { const ta = t.closest(c.selTl); if (ta && c.onTl(ta)) coldTl = true; }
       }
       if (r.addedNodes) for (let j = 0; j < r.addedNodes.length && n < 32 && c.now() < dl; j++) onEl(r.addedNodes[j]);
     }
-    return { coldTi, syncTi };
+    return { coldTi, syncTi, coldTl };
   }
   function runTitleMutBackfill(recs, c) {
     const seen = new Set(); let rel = false, cold = false;

@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { getFileSig, sha256Text, computeHash, serializeJsonForEval } = require('../utils/fs-safe.cjs');
+const { UI_CORE_PARTS } = require('../utils/ui-runtime-assembler.cjs');
+const { RIPPLE_CORE_PARTS } = require('../utils/ripple-core-assembler.cjs');
 const { flattenNestedCss, minifyCss, packCssJsExpr } = require('./css-pack.cjs');
 const { PACK_DEFLATE_B91_DEC, packDeflateBase91Expr } = require('./pack-deflate-b91.cjs');
 const { tokenizeJs } = require('./js-tokenizer.cjs');
@@ -22,6 +24,7 @@ const {
 } = require('./js-string-pool.cjs');
 const {
   RUNTIME_PARTS,
+  getCh1CssFiles,
   stripUnusedUpstreamMenuObserver,
   preprocessPartToUnits,
   desugarInterpolatedTemplateTokens,
@@ -54,21 +57,21 @@ function createCh1Compiler({
     return Boolean(_unifiedBundleCache.bundleCode);
   }
 
+  const cssFiles = getCh1CssFiles(rootDir);
+
   function getCssSig() {
-    const tPath = path.join(rootDir, 'src', 'theme', 'prism-theme-tokens.css');
-    const styleSig = getFileSig(path.join(rootDir, 'style.css'));
-    const tokSig = fs.existsSync(tPath) ? getFileSig(tPath) : '';
-    return tokSig ? `${tokSig}|${styleSig}` : styleSig;
+    return cssFiles.map(({ fullPath, optional }) =>
+      optional && !fs.existsSync(fullPath) ? '' : getFileSig(fullPath)
+    ).join('|');
   }
 
   function readCss() {
-    const p = path.join(rootDir, 'style.css');
-    const tPath = path.join(rootDir, 'src', 'theme', 'prism-theme-tokens.css');
     const sig = getCssSig();
     if (_cssCache.sig !== sig) {
       if (stats) stats.cssMinifyRuns += 1;
-      const rawTokens = fs.existsSync(tPath) ? `${fs.readFileSync(tPath, 'utf8')}\n` : '';
-      const minCss = minifyCss(`${rawTokens}${fs.readFileSync(p, 'utf8')}`);
+      const minCss = minifyCss(cssFiles.map(({ fullPath, optional }) =>
+        optional && !fs.existsSync(fullPath) ? '' : fs.readFileSync(fullPath, 'utf8')
+      ).join('\n'));
       _cssCache = { sig, minCss, flatMinCss: '', packedExpr: '' };
     }
     return _cssCache.minCss;
@@ -120,6 +123,16 @@ function createCh1Compiler({
       } else if (partName === 'src/runtime/third-party-guard.js') {
         const compatPath = path.join(rootDir, 'src', 'compat', 'third-party-compat.cjs');
         if (fs.existsSync(compatPath)) sig += '|' + getFileSig(compatPath);
+      } else if (partName === 'ui-runtime.js') {
+        for (const corePart of UI_CORE_PARTS) {
+          const corePath = path.join(rootDir, corePart);
+          if (fs.existsSync(corePath)) sig += '|' + getFileSig(corePath);
+        }
+      } else if (partName === 'ripple-core.js') {
+        for (const corePart of RIPPLE_CORE_PARTS) {
+          const corePath = path.join(rootDir, corePart);
+          if (fs.existsSync(corePath)) sig += '|' + getFileSig(corePath);
+        }
       }
       sigParts.push(`${partName}:${sig}`);
       partMeta.push({ partName, fullPath, sig });
@@ -170,7 +183,7 @@ function createCh1Compiler({
           const varNames = activeItems.map((x) => x.varName);
           bindings = activeItems;
           const bodySep = bodyCode.endsWith(';') || bodyCode.endsWith('}') ? bodyCode : bodyCode + ';';
-          return `{let[${varNames.join(',')}]=__agSP.slice(${pool.length},${pool.length + activeItems.length});${bodySep}}`;
+          return `{let[${varNames.join(',')}]=globalThis.__agSP.slice(${pool.length},${pool.length + activeItems.length});${bodySep}}`;
         });
         const usePool = bindings && Buffer.byteLength(pooledCode) < Buffer.byteLength(plainMin);
         if (usePool) for (const item of bindings) pool.push(item.strVal);
@@ -225,7 +238,7 @@ function createCh1Compiler({
         const wrapperMin = minifySingleSource(rawSource);
         return `globalThis.__agCodexEffortSliderDisableAutoBoot=!0;if(typeof window!=="undefined")window.__agCodexEffortSliderDisableAutoBoot=!0;\n${upstreamMin}\n${wrapperMin}`;
       }
-    } else if (normName === 'src/runtime/third-party-guard.js') {
+    } else if (normName === 'src/runtime/third-party-guard.js' || normName === 'ui-runtime.js' || normName === 'ripple-core.js') {
       prepped = preprocessPartToUnits(normName, prepped, rootDir)[0].src;
     }
     const singleOpts = CH1_NO_MEMBER_PROP_POOL_PARTS.has(normName) ? { allowMemberProps: false } : null;
@@ -240,7 +253,8 @@ function createCh1Compiler({
     const unified = compileUnifiedBundle();
     const flatMinCss = readFlatMinCss();
     const combinedRaw = `${flatMinCss.length}|${flatMinCss}${unified.sharedPoolRaw || ''}`;
-    const b91Call = packDeflateBase91Expr(combinedRaw, { forceB91: true, callee: 'G.__agB91' });
+    // Smaller DEFLATE blocks compress the combined stylesheet and string pool better.
+    const b91Call = packDeflateBase91Expr(combinedRaw, { forceB91: true, callee: 'G.__agB91', memLevel: 6 });
     const useCombinedB91 = b91Call.startsWith('G.__agB91(');
     const packedCss = useCombinedB91
       ? `((W.__agB91=G.__agB91=${PACK_DEFLATE_B91_DEC}),${b91Call})`

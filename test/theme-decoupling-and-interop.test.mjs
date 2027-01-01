@@ -557,3 +557,39 @@ test('resolveCoverAssetPayloadAsync fetches remote WebP covers with atomic cover
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Ch30 themePack propagates targetFps and batterySaver in configKeys, cfgSig, and syncConfig/sync payloads', async () => {
+  const { THEME_PACK_SPECS } = require('../src/channels/channel-specs-theme-pack.cjs');
+  const spec = THEME_PACK_SPECS[0];
+  assert.ok(spec.configKeys.includes('targetFps'), 'configKeys must include targetFps');
+  assert.ok(spec.configKeys.includes('batterySaver'), 'configKeys must include batterySaver');
+
+  const base = { themeId: 'borealis', borealisHomePreset: 'porcelain', themeOverride: 'dark', language: 'en', motionLevel: 'balanced', performanceMode: false, targetFps: '180', batterySaver: 'off' };
+  const sigBase = spec.cfgSig(base);
+  const sigFps = spec.cfgSig({ ...base, targetFps: '60' });
+  const sigBatt = spec.cfgSig({ ...base, batterySaver: 'on' });
+  assert.notEqual(sigBase, sigFps);
+  assert.notEqual(sigBase, sigBatt);
+  assert.notEqual(sigFps, sigBatt);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-ch30-fps-'));
+  try {
+    const dlcDir = path.join(tmp, 'dlc');
+    const { privateKey, pubB64 } = makeEd25519Pair();
+    writeSignedThemeDir(path.join(dlcDir, 'theme-aurora'), {
+      id: 'theme-aurora',
+      themeId: 'aurora',
+      files: {
+        'base.css': ':root{--aurora-fps:1;}',
+        'runtime.js': 'window.__agPrismThemePack={init(c){this._i=c;},sync(c){this._s=c;},syncConfig(c){this._sc=c;},destroy(){},getStatus(){return{status:"active"};}};',
+      },
+      entry: { styles: { core: ['base.css'], home: [], workspace: [] }, engines: [], scripts: ['runtime.js'] },
+      privateKey,
+    });
+    const expr = buildThemePackChannel({ ...DEFAULT_CONFIG, themeId: 'aurora', targetFps: '60', batterySaver: 'on' }, { dlcDir, trustedEd25519Pubkeys: [pubB64] });
+    assert.ok(expr.includes('"targetFps":"60"'), 'bootCfg must include targetFps');
+    assert.ok(expr.includes('"batterySaver":"on"'), 'bootCfg must include batterySaver');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

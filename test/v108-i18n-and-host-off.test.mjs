@@ -6,6 +6,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readCommonCs, readSetupCs } from './helpers/read-cs-sources.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,7 +19,7 @@ const hostI18nRuntime = require(path.join(ROOT, 'vendor/host-i18n/host-i18n-runt
 const reversePatterns = require(path.join(ROOT, 'vendor/host-i18n/reverse-patterns.js'));
 const zhDict = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor/host-i18n/zh-CN.json'), 'utf8'));
 
-const SUPPORTED_8 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
+const SUPPORTED_8 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru'];
 const CJK_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/;
 
 function createMiniDom(htmlLang = 'en') {
@@ -359,8 +360,8 @@ test('Battle 2 CI Guard: 100% 11-locale parity in i18n-locales.js and 0 CJK leak
 
   for (const key of keys) {
     const row = i18nLocales.UI_TABLE[key];
-    assert.ok(Array.isArray(row) && row.length === 11, `UI_TABLE.${key} must have exactly 11 locales`);
-    for (let i = 0; i < 11; i++) {
+    assert.ok(Array.isArray(row) && row.length === 12, `UI_TABLE.${key} must have exactly 12 locales`);
+    for (let i = 0; i < 12; i++) {
       assert.equal(typeof row[i], 'string', `UI_TABLE.${key}[${i}] must be string`);
       assert.ok(row[i].trim().length > 0, `UI_TABLE.${key}[${i}] must be non-empty`);
     }
@@ -918,7 +919,7 @@ test('PR #50 Integration: _resolveStorageGuardLanguage honors Windows UI Display
   }
 
   // Installer C# / Swift source contracts
-  const cdpCs = fs.readFileSync(path.join(ROOT, 'installer/common/CdpClient.cs'), 'utf8');
+  const cdpCs = readCommonCs();
   assert.ok(cdpCs.includes("navigator.languages && navigator.languages[0]"), 'CdpClient.cs must prioritize navigator.languages[0]');
   assert.ok(cdpCs.includes("if (hiMode === 'off') window.__agPrismHostI18n?.setMode?.('off')"), 'CdpClient.cs must preserve hostLocalization="off" setMode("off") reverse channel');
 
@@ -926,7 +927,7 @@ test('PR #50 Integration: _resolveStorageGuardLanguage honors Windows UI Display
   assert.ok(cdpSwift.includes("navigator.languages && navigator.languages[0]"), 'CdpClient.swift must prioritize navigator.languages[0]');
   assert.ok(cdpSwift.includes("if (hiMode === 'off') window.__agPrismHostI18n?.setMode?.('off')"), 'CdpClient.swift must preserve hostLocalization="off" setMode("off") reverse channel');
 
-  const winSetup = fs.readFileSync(path.join(ROOT, 'installer/setup/Program.cs'), 'utf8');
+  const winSetup = readSetupCs();
   assert.ok(winSetup.includes('activeCfg.ContainsKey("language") ? activeCfg["language"] : "auto"'), 'Windows Setup Program.cs must fallback language to "auto"');
 
   const macSetup = fs.readFileSync(path.join(ROOT, 'installer/macos/Setup/main.swift'), 'utf8');

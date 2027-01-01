@@ -22,11 +22,26 @@ const INSTALL_MANIFEST_SCHEMA_VERSION = 2;
 const INSTALL_MANIFEST_LAYOUT_VERSION = 2;
 const VALID_SCOPES = Object.freeze(['install', 'plugin', 'both']);
 const PERIODIC_3D_ONLY_PATHS = Object.freeze(PERIODIC_3D_ONLY_FILES.map((name) => `vendor/periodic-picker/${name}`));
+const PERIODIC_3D_EXTRA_SOURCE_PATHS = Object.freeze([
+  'vendor/periodic-picker/pbr-grain-assets.json',
+  'vendor/periodic-picker/gl',
+  'vendor/periodic-picker/picker',
+]);
+const PERIODIC_3D_SOURCE_PREFIXES = Object.freeze([
+  'vendor/periodic-picker/gl/',
+  'vendor/periodic-picker/picker/',
+]);
 const THEME_PACK_DLC_PREFIXES = Object.freeze(['vendor/borealis/']);
 const THEME_PACK_BRIDGE_KEEP = new Set(['vendor/borealis/borealis-asset-bridge.js', 'src/runtime/theme-asset-bridge.js']);
 
 function isPeriodic3dSourcePath(relPath) {
-  return PERIODIC_3D_ONLY_PATHS.includes(relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase());
+  const clean = String(relPath || '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+|\/+$/g, '').toLowerCase().replace(/^native-plugin\//, '').replace(/^(?:\.\/)+/, '');
+  if (!clean) return false;
+  return (
+    PERIODIC_3D_ONLY_PATHS.includes(clean) ||
+    PERIODIC_3D_EXTRA_SOURCE_PATHS.includes(clean) ||
+    PERIODIC_3D_SOURCE_PREFIXES.some((pre) => clean.startsWith(pre))
+  );
 }
 
 function isThemePackDlcSourcePath(relPath) {
@@ -56,6 +71,7 @@ const PURGE_DATA_FILES = Object.freeze([
   'obsidian-prism-thought.json',
   'obsidian-prism-thought-cache.json',
   'obsidian-prism-usage-rollup-cache.json',
+  'obsidian-prism-usage-rollup-cache.json.wal.jsonl',
   'obsidian-prism-storage-guard-state.json',
   'obsidian-prism-sidebar.json',
   'obsidian-prism-sidebar.json.lock',
@@ -103,6 +119,7 @@ const DEFAULT_OBSOLETE_PATHS = Object.freeze([
   'src/daemon/wallpaper-scene-tex.mjs',
   'src/daemon/wallpaper-scene-util.mjs',
   ...PERIODIC_3D_ONLY_PATHS,
+  'vendor/clawd-mascot/tavern-atlas-data.js',
   // 已迁出至独立私有仓/签名 DLC 的 Borealis 主题旧源码（安全清理老插件目录残留）
   'vendor/borealis/assets/google-sans-flex-latin-full-normal.woff2',
   'vendor/borealis/assets/sticker_banana.png',

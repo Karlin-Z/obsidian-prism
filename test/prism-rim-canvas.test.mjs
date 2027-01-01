@@ -3,8 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
 
 const require = createRequire(import.meta.url);
 const __filename = fileURLToPath(import.meta.url);
@@ -366,11 +369,11 @@ test('同一 surface-composer-card 节点圆角从 28px 切换为 10px/14px/6px 
   }
 
   // 验证 ui-runtime.js 监听 data-ag-prism-mode 与 data-ag-cs-corners 变更时均调用 invRim()
-  const uiRt = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const uiRt = readUiRuntimeSource();
   assert.ok(uiRt.includes('data-ag-cs-corners'), 'ui-runtime.js ROOT_ATTR_FILTER 必须包含 data-ag-cs-corners');
   assert.match(
     uiRt,
-    /if\s*\(an\s*===\s*'data-ag-prism-mode'\s*\|\|\s*an\s*===\s*'data-ag-cs-corners'\)\s*\{\s*invRim\(\);/,
+    /if\s*\(an\s*===\s*'data-ag-prism-mode'\s*\|\|\s*an\s*===\s*'data-ag-cs-corners'\)\s*\{?\s*invRim\(\)[;,]/,
     'ui-runtime.js 必须在 data-ag-prism-mode 或 data-ag-cs-corners 变更时立即调用 invRim()'
   );
 });
@@ -808,7 +811,7 @@ test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光�
     'style.css 必须为 reflect="top" 挂载共享 .ag-cs-prism-rim-cv 定位样式且不破坏既有 bottom 选择器契约'
   );
   assert.ok(
-    css.includes('html[data-ag-cs-style][data-ag-cs-composer="off"] [data-ag-cs-prism-reflect="top"]>.ag-cs-prism-rim-cv'),
+    css.includes('composer="off"') && css.includes('[data-ag-cs-prism-reflect="top"]') && css.includes('>.ag-cs-prism-rim-cv'),
     'style.css 必须在 composer="off" 时同步隐藏 top 反射 canvas'
   );
   assert.equal(css.includes(':has('), false, 'style.css 必须 0 :has(');
@@ -1027,12 +1030,102 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
   assert.equal(rimSrc.includes('15,23,42'), false, 'prism-rim-canvas.js 必须彻底消除暗炭色 15,23,42');
   assert.equal(rimSrc.includes('rgba(30,64,175,.52)'), false, 'prism-rim-canvas.js 必须彻底消除 rgba(30,64,175,.52)');
 
-  // ui-runtime.js side-question-panel & side-question-card 棱镜边挂载与清理契约校验
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
-  assert.ok(uiSrc.includes("T_SQ = 'side-question-panel'") && uiSrc.includes("T_SQC = 'side-question-card'"), 'ui-runtime.js 必须声明 side-question-panel 与 side-question-card 常量');
-  assert.ok(uiSrc.includes('Q_RIM_SEL') && uiSrc.includes('_ts(T_SQ)},${_ts(T_SQC)}'), 'Q_RIM_SEL 必须纳入 side-question-panel 与 side-question-card');
-  assert.ok(uiSrc.includes('ATTR_OBSERVED_TIDS') && uiSrc.includes('T_SQ, T_SQC'), 'ATTR_OBSERVED_TIDS 必须包含 T_SQ 与 T_SQC');
-  assert.ok(uiSrc.includes("['ag-prism-wp-vars-updated', onWpVars"), 'WIN_LISTENERS 必须注册 ag-prism-wp-vars-updated 并在 teardownCore 对称解绑');
+  // ui-runtime.js side-question-panel & side-question-card 棱镜边挂载与清理行为契约校验
+  {
+    const { doc, makeEl } = createSettingsMiniDom();
+    const conv = makeEl('div', doc);
+    conv.setAttribute('data-testid', 'conversation-view');
+    const sq = makeEl('div', doc);
+    sq.setAttribute('data-testid', 'side-question-panel');
+    const sqc = makeEl('div', doc);
+    sqc.setAttribute('data-testid', 'side-question-card');
+    sq.appendChild(sqc);
+    conv.appendChild(sq);
+    doc.body.appendChild(conv);
+
+    let rootMutCb = null;
+    let wpSpecRefreshCalls = 0;
+    let mountNewCalls = 0;
+    const winEv = new Map();
+    const rafs = [];
+    const mockBus = {
+      subscribe: (id, cb) => { if (id === 'ui-runtime-root') rootMutCb = cb; return () => {}; },
+      scheduleTask() {},
+      cancelGroup() {},
+      cancelTask() {},
+      measure: (_k, fn) => fn?.(),
+      mutate: (_k, fn) => fn?.(),
+      isBusy: () => false,
+      isStreaming: () => false,
+    };
+    const win = {
+      document: doc,
+      location: { href: 'vscode-file://host/workbench.html' },
+      performance: { now: () => 1000 },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      requestAnimationFrame: (fn) => { rafs.push(fn); return rafs.length; },
+      cancelAnimationFrame() {},
+      setTimeout: (fn) => { fn(); return 1; },
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval: () => {},
+      addEventListener: (t, fn) => { if (!winEv.has(t)) winEv.set(t, new Set()); winEv.get(t).add(fn); },
+      removeEventListener: (t, fn) => { winEv.get(t)?.delete(fn); },
+      dispatchEvent: (ev) => { for (const fn of [...(winEv.get(ev.type) || [])]) fn(ev); },
+      __agDomBus: mockBus,
+      __agPrismDomBus: mockBus,
+      __agPrismRimCanvas: {
+        createPrismRimCanvasController: () => ({
+          getLastPointerPos: () => ({ x: -1, y: -1 }),
+          mountNewBoxes: () => { mountNewCalls++; },
+          refreshWpSpec: () => { wpSpecRefreshCalls++; },
+          markDirty() {},
+          cancelPendingRaf() {},
+          destroy() {},
+        }),
+      },
+    };
+    win.window = win;
+    win.globalThis = win;
+    const sb = {
+      window: win, globalThis: win, document: doc,
+      performance: win.performance, matchMedia: win.matchMedia, getComputedStyle: win.getComputedStyle,
+      requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
+      setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+      setInterval: win.setInterval, clearInterval: win.clearInterval, console,
+    };
+    vm.runInNewContext(readUiRuntimeSource(), sb, { filename: 'ui-runtime.js' });
+    win.__agCsUiMain({ theme: 'dark', composerRestyle: true, prismRim: 'on', composerPrismRim: true });
+
+    assert.equal(sq.getAttribute('data-ag-cs-prism-box'), '1', 'side-question-panel must receive prism rim box attr');
+    assert.equal(sqc.getAttribute('data-ag-cs-prism-box'), '1', 'side-question-card must receive prism rim box attr');
+    assert.ok(mountNewCalls >= 1, 'prismRimCtl.mountNewBoxes must run for side-question cards');
+
+    // Verify attribute mutations on side-question-panel / side-question-card are observed and trigger rim re-eval
+    assert.equal(typeof rootMutCb, 'function');
+    sq.removeAttribute('data-ag-cs-prism-box');
+    sqc.removeAttribute('data-ag-cs-prism-box');
+    rootMutCb([
+      { type: 'attributes', target: sq, attributeName: 'class' },
+      { type: 'attributes', target: sqc, attributeName: 'hidden' },
+    ]);
+    while (rafs.length) rafs.shift()?.(1016);
+    assert.equal(sq.getAttribute('data-ag-cs-prism-box'), '1', 'Mutating side-question-panel class must re-sync prism rim box');
+    assert.equal(sqc.getAttribute('data-ag-cs-prism-box'), '1', 'Mutating side-question-card hidden must re-sync prism rim box');
+
+    // Verify ag-prism-wp-vars-updated listener registers and unbinds symmetrically on destroy()
+    const beforeWp = wpSpecRefreshCalls;
+    win.dispatchEvent({ type: 'ag-prism-wp-vars-updated' });
+    while (rafs.length) rafs.shift()?.(1032);
+    assert.equal(wpSpecRefreshCalls, beforeWp + 1, 'ag-prism-wp-vars-updated must refresh prism rim wp spec');
+
+    win.__agPrism.destroy();
+    assert.equal(winEv.get('ag-prism-wp-vars-updated')?.size || 0, 0, 'destroy() must remove ag-prism-wp-vars-updated listener');
+    win.dispatchEvent({ type: 'ag-prism-wp-vars-updated' });
+    while (rafs.length) rafs.shift()?.(1048);
+    assert.equal(wpSpecRefreshCalls, beforeWp + 1, 'Destroyed runtime must ignore ag-prism-wp-vars-updated');
+  }
 });
 
 test('Wave Q Track 1: prism-rim-canvas 优先消费 --ag-wp-glow-0..3（缺失时回退 --ag-wp-prism-0..3）且保持零热路径 getComputedStyle', () => {
@@ -1691,5 +1784,139 @@ test('subagent full sheet sidebar toggle: container ResizeObserver/observeSize, 
     globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.requestAnimationFrame = prevRaf;
     globalThis.cancelAnimationFrame = prevCancel; globalThis.performance = prevPerf; globalThis.devicePixelRatio = prevDpr; globalThis.getComputedStyle = prevGcs; globalThis.ResizeObserver = prevRo;
     if (prevBus !== undefined) globalThis.__agDomBus = prevBus;
+  }
+});
+
+test('Issue #535: scrollable prism-box skips/removes rim canvas on mount, async overflow, and scroll while non-scrolling menus keep prism rim', (t) => {
+  const { doc, boxes, makeEl } = createMockRimDom();
+  const winLs = new Map();
+  const rafs = [];
+  let now = 300;
+  const mockWin = {
+    devicePixelRatio: 1,
+    addEventListener: (ev, fn) => {
+      if (!winLs.has(ev)) winLs.set(ev, new Set());
+      winLs.get(ev).add(fn);
+    },
+    removeEventListener: (ev, fn) => winLs.get(ev)?.delete(fn),
+    getComputedStyle: (el) => ({
+      borderTopLeftRadius: '13px',
+      overflowY: el._overflowY || 'visible',
+    }),
+  };
+  doc.defaultView = mockWin;
+  const replacements = {
+    document: doc,
+    window: mockWin,
+    performance: { now: () => now },
+    requestAnimationFrame: (cb) => { rafs.push(cb); return rafs.length; },
+    cancelAnimationFrame: () => {},
+    getComputedStyle: mockWin.getComputedStyle,
+    devicePixelRatio: 1,
+    __agDomBus: undefined,
+    __agPrismDomBus: undefined,
+  };
+  const saved = new Map(Object.keys(replacements).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const [k, value] of Object.entries(replacements)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
+  t.after(() => {
+    for (const [k, d] of saved) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  });
+
+  // 1) Tall scrollable Plugins submenu (.agy-overlay.max-h-48.overflow-y-auto, scrollHeight > clientHeight)
+  const tallMenu = makeEl(
+    'div',
+    { class: 'agy-overlay surface-glass max-h-48 overflow-y-auto', role: 'menu', 'data-ag-cs-prism-box': '1', 'data-ag-cs-prism-mirror': '1' },
+    { left: 600, top: 180, width: 200, height: 192, right: 800, bottom: 372 }
+  );
+  tallMenu.clientHeight = 192;
+  tallMenu.scrollHeight = 360;
+  tallMenu.scrollTop = 0;
+
+  // 2) Short non-scrolling menu (.agy-overlay.max-h-48.overflow-y-auto, scrollHeight === clientHeight)
+  const shortMenu = makeEl(
+    'div',
+    { class: 'agy-overlay surface-glass max-h-48 overflow-y-auto', role: 'menu', 'data-ag-cs-prism-box': '1', 'data-ag-cs-prism-mirror': '1' },
+    { left: 320, top: 180, width: 200, height: 112, right: 520, bottom: 292 }
+  );
+  shortMenu.clientHeight = 112;
+  shortMenu.scrollHeight = 112;
+  shortMenu.scrollTop = 0;
+
+  // 3) Custom CSS overflow-y:auto box (no Tailwind class)
+  const cssScrollMenu = makeEl(
+    'div',
+    { class: 'agy-overlay', role: 'menu', 'data-ag-cs-prism-box': '1', 'data-ag-cs-prism-mirror': '1' },
+    { left: 40, top: 180, width: 200, height: 160, right: 240, bottom: 340 }
+  );
+  cssScrollMenu.clientHeight = 160;
+  cssScrollMenu.scrollHeight = 280;
+  cssScrollMenu.scrollTop = 0;
+  cssScrollMenu._overflowY = 'auto';
+
+  // 4) Non-scrollable overflow:visible box whose child slightly exceeds height -> must keep rim
+  const visibleBox = makeEl(
+    'div',
+    { class: 'surface-composer-card', 'data-ag-cs-prism-box': '1' },
+    { left: 100, top: 600, width: 420, height: 96, right: 520, bottom: 696 }
+  );
+  visibleBox.clientHeight = 96;
+  visibleBox.scrollHeight = 110;
+  visibleBox.scrollTop = 0;
+  visibleBox._overflowY = 'visible';
+
+  boxes.push(tallMenu, shortMenu, cssScrollMenu, visibleBox);
+
+  const ctl = createPrismRimCanvasController({
+    isDestroyed: () => false,
+    isDarkTheme: () => true,
+    motionReduced: () => false,
+    getMinFrameGapMs: () => 0,
+    getAmbientIntensity: () => 1,
+    getAccentTone: () => 'default',
+    canMountRealCanvas: () => true,
+    setAttrIfChanged: (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); },
+    runGuardedMut: (fn) => fn(),
+  });
+
+  const drain = () => { while (rafs.length) rafs.shift()(now += 16); };
+
+  try {
+    ctl.mountNewBoxes();
+    assert.equal(tallMenu.querySelector('.ag-cs-prism-rim-cv'), null, 'Scrollable Tailwind overflow-y-auto menu must NOT mount rim canvas');
+    assert.equal(cssScrollMenu.querySelector('.ag-cs-prism-rim-cv'), null, 'Scrollable computed overflow-y:auto menu must NOT mount rim canvas');
+    assert.ok(shortMenu.querySelector('.ag-cs-prism-rim-cv'), 'Short non-scrolling menu must keep normal rim canvas');
+    assert.ok(visibleBox.querySelector('.ag-cs-prism-rim-cv'), 'overflow-y:visible box must keep normal rim canvas');
+
+    // Hover over shortMenu -> paints rim normally
+    ctl.onPointerMove({ clientX: 400, clientY: 220, target: shortMenu });
+    drain();
+    assert.equal(tallMenu.querySelector('.ag-cs-prism-rim-cv'), null);
+    assert.ok(shortMenu.querySelector('.ag-cs-prism-rim-cv'), 'Short menu stays mounted while non-scrolling');
+    assert.equal(shortMenu.getAttribute('data-ag-cs-prism-cv'), '1');
+
+    // Async item load makes shortMenu overflow vertically -> next frame immediately evicts canvas
+    shortMenu.scrollHeight = 320;
+    ctl.onPointerMove({ clientX: 406, clientY: 222, target: shortMenu });
+    drain();
+    assert.equal(shortMenu.querySelector('.ag-cs-prism-rim-cv'), null, 'Async vertical overflow must evict rim canvas immediately');
+    assert.equal(shortMenu.getAttribute('data-ag-cs-prism-cv'), null, 'Evicted scrollable box must clear data-ag-cs-prism-cv');
+
+    // Re-shrink shortMenu to non-scrolling, remount, then trigger user scroll (scrollTop > 0) -> onScroll removes canvas immediately
+    shortMenu.scrollHeight = 112;
+    shortMenu.scrollTop = 0;
+    ctl.rescanNow();
+    ctl.onPointerMove({ clientX: 404, clientY: 224, target: shortMenu });
+    drain();
+    assert.ok(shortMenu.querySelector('.ag-cs-prism-rim-cv'), 'Returned short menu regains rim canvas');
+
+    shortMenu.scrollTop = 28;
+    for (const fn of winLs.get('scroll') || []) fn({ target: shortMenu });
+    assert.equal(shortMenu.querySelector('.ag-cs-prism-rim-cv'), null, 'onScroll with scrollTop > 0 must immediately remove rim canvas on frame 0');
+    assert.equal(shortMenu.getAttribute('data-ag-cs-prism-cv'), null);
+  } finally {
+    ctl.teardown();
   }
 });

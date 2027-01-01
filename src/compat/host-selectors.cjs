@@ -1,15 +1,15 @@
 // Antigravity 宿主 UI 弹性选择器契约注册表（L0 纯数据与只读求值叶子模块，0 副作用、0 外部依赖）
 'use strict';
 
-const CONTRACT_TIERS = Object.freeze({ CRITICAL: 'critical', MAJOR: 'major', OPTIONAL: 'optional' });
 const PROBE_STATUSES = Object.freeze({ OK: 'OK', FALLBACK_ONLY: 'FALLBACK_ONLY', BROKEN_CRITICAL: 'BROKEN_CRITICAL' });
 
-const mkContract = (id, tier, scope, sinceHostVersion, affectedModules, primary, fallback, structural) =>
+const mkContract = (id, tier, scope, sinceHostVersion, affectedModules, primary, fallback, structural, deferOn) =>
   Object.freeze({
     id,
     tier,
     scope,
     sinceHostVersion,
+    ...(deferOn && { deferOn }),
     affectedModules: Object.freeze(affectedModules),
     primary: Object.freeze({ selector: primary[0], description: primary[1] }),
     fallback: Object.freeze({ selector: fallback[0], description: fallback[1] }),
@@ -75,11 +75,12 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
     ['[data-testid="conversation-view"] .overflow-y-auto', 'Tailwind 纵滚类结构兜底']
   ),
   mkContract(
-    'overviewPanelHost', 'major', 'shell', '2.34.0',
+    'overviewPanelHost', 'major', 'conversation', '2.34.0',
     ['style.css', 'ui-runtime.js', 'vendor/omni-viewer/omni-client.js'],
     ['[data-testid="overview-panel-host"], [data-testid="overview-panel"]', '右侧概览/辅助宿主面板锚点'],
     ['[data-testid="aux-pane-split"], [data-testid="overview-panel-host-sibling"]', '辅助分屏或兄弟容器锚点'],
-    ['.agy-shell aside:last-of-type', '外壳尾部侧栏结构兜底']
+    ['.agy-shell aside:last-of-type', '外壳尾部侧栏结构兜底'],
+    '.agy-home' // 2.43 keeps aux-pane-split mounted on home without an overview panel.
   ),
   mkContract(
     'chatBackdropChain', 'critical', 'shell', '2.33.0',
@@ -149,8 +150,9 @@ function evaluateSelectorsInDoc(doc, opts = {}) {
   for (let i = 0; i < contracts.length; i++) {
     const c = contracts[i];
     const pNodes = safeQueryAll(doc, c.primary?.selector);
-    const fNodes = pNodes.length ? [] : safeQueryAll(doc, c.fallback?.selector);
-    const sNodes = pNodes.length || fNodes.length ? [] : safeQueryAll(doc, c.structural?.selector);
+    const defer = !pNodes.length && c.deferOn && safeQueryAll(doc, c.deferOn).length;
+    const fNodes = pNodes.length || defer ? [] : safeQueryAll(doc, c.fallback?.selector);
+    const sNodes = pNodes.length || defer || fNodes.length ? [] : safeQueryAll(doc, c.structural?.selector);
 
     let matchedLayer = 'none', matchedNodes = [], status = 'MISSING', fragile = false, matchedSelector = '';
     if (pNodes.length > 0) {
@@ -162,7 +164,7 @@ function evaluateSelectorsInDoc(doc, opts = {}) {
       matchedLayer = 'structural'; matchedNodes = sNodes; status = 'FALLBACK_ONLY'; fragile = c.structural?.fragile !== false;
       matchedSelector = c.structural.selector; structural += 1;
       if (c.tier === 'critical' || c.tier === 'major') degradedCore += 1;
-    } else if (snapshotShellOnly && c.scope !== 'shell') {
+    } else if (defer || (snapshotShellOnly && c.scope !== 'shell')) {
       status = 'DEFERRED_DYNAMIC'; deferred += 1;
     } else {
       status = c.tier === 'critical' ? 'BROKEN_CRITICAL' : 'MISSING'; missing += 1;
@@ -197,7 +199,7 @@ function buildLiveProbeExpression(contracts = HOST_SELECTOR_CONTRACTS, opts = {}
     contracts.map((c) => ({
       id: c.id, tier: c.tier, scope: c.scope || 'shell', sinceHostVersion: c.sinceHostVersion,
       affectedModules: c.affectedModules, primary: c.primary.selector, fallback: c.fallback.selector,
-      structural: c.structural.selector, structuralFragile: c.structural.fragile !== false,
+      deferOn: c.deferOn, structural: c.structural.selector, structuralFragile: c.structural.fragile !== false,
     }))
   );
   const shellOnlyFlag = opts.snapshotShellOnly === true ? 'true' : 'false';
@@ -219,12 +221,13 @@ function buildLiveProbeExpression(contracts = HOST_SELECTOR_CONTRACTS, opts = {}
   };
   let primary = 0, fallback = 0, structural = 0, missing = 0, deferred = 0, brokenCritical = 0, degradedCore = 0;
   const results = contracts.map((c) => {
-    const p = qsa(c.primary), f = p.length ? [] : qsa(c.fallback), s = p.length || f.length ? [] : qsa(c.structural);
+    const p = qsa(c.primary), defer = !p.length && c.deferOn && qsa(c.deferOn).length;
+    const f = p.length || defer ? [] : qsa(c.fallback), s = p.length || defer || f.length ? [] : qsa(c.structural);
     let matchedLayer = 'none', nodes = [], status = 'MISSING', fragile = false, matchedSelector = '';
     if (p.length) { matchedLayer = 'primary'; nodes = p; status = 'OK'; matchedSelector = c.primary; primary += 1; }
     else if (f.length) { matchedLayer = 'fallback'; nodes = f; status = 'FALLBACK_ONLY'; matchedSelector = c.fallback; fallback += 1; if (c.tier === 'critical' || c.tier === 'major') degradedCore += 1; }
     else if (s.length) { matchedLayer = 'structural'; nodes = s; status = 'FALLBACK_ONLY'; fragile = c.structuralFragile; matchedSelector = c.structural; structural += 1; if (c.tier === 'critical' || c.tier === 'major') degradedCore += 1; }
-    else if (shellOnly && c.scope !== 'shell') { status = 'DEFERRED_DYNAMIC'; deferred += 1; }
+    else if (defer || (shellOnly && c.scope !== 'shell')) { status = 'DEFERRED_DYNAMIC'; deferred += 1; }
     else { status = c.tier === 'critical' ? 'BROKEN_CRITICAL' : 'MISSING'; missing += 1; if (c.tier === 'critical') brokenCritical += 1; }
     const g = geom(nodes);
     return { id: c.id, tier: c.tier, scope: c.scope, status, matchedLayer, fragile, count: nodes.length, visibleCount: g.visibleCount, sampleRect: g.sampleRect, sinceHostVersion: c.sinceHostVersion, affectedModules: c.affectedModules, matchedSelector };
@@ -338,7 +341,6 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
 });
 
 module.exports = {
-  CONTRACT_TIERS,
   PROBE_STATUSES,
   HOST_SELECTOR_CONTRACTS,
   HOST_INTERACTION_SELECTORS,

@@ -1,4 +1,4 @@
-// Obsidian Prism — Phase 1 Theme Override & ViewTransition Controller (11 locales, 0 innerHTML)
+// Obsidian Prism — Phase 1 Theme Override & ViewTransition Controller (12 locales, 0 innerHTML)
 (function (root, factory) {
   const api = factory();
   if (root) root.__agPrismThemeToggle = api;
@@ -19,6 +19,7 @@
     tr: 'Açık|Koyu|Sağ tık: Oto|Duvar kağıdı modu (koyu optik) · Açık mod için tıklayın|Açık moda geçildi, duvar kağıdı duraklatıldı|Duvar kağıdına dön',
     vi: 'Sáng|Tối|Chuột phải: Tự động|Chế độ hình nền (quang học tối) · Nhấp để sang Sáng|Đã chuyển sang chế độ Sáng, tạm dừng hình nền|Về chế độ hình nền',
     'pt-BR': 'Claro|Escuro|Botão dir.: Auto|Modo papel de parede (ótica escura) · Clique para claro|Modo claro ativado, papel de parede pausado|Voltar ao papel de parede',
+    ru: 'Светлая|Тёмная|ПКМ: Авто|Режим обоев (тёмная оптика) · Нажмите для светлого|Включён светлый режим, обои на паузе|Вернуться к обоям',
   };
   const TC = 'theme-dark|theme-light|dark|light|dark-theme|light-theme'.split('|');
   const NT = 'ag-th-sw';
@@ -63,35 +64,93 @@
       }
       setVfCss(on);
     };
+    const htb = () => W?.__agPrismHostThemeBridge || (typeof globalThis !== 'undefined' ? globalThis.__agPrismHostThemeBridge : null);
+    const hasHost = () => Boolean(htb()?.isAvailable?.(D, W));
     const clrTr = (emitRes) => { CT(gT); gT = 0; pd = null; de()?.classList?.remove?.(NT); if (ownFrz) { ownFrz = false; vtFrz(false); if (emitRes) emitVt('ag-br:vt-resume'); } };
     const osD = () => (typeof W.matchMedia === 'function' ? W.matchMedia('(prefers-color-scheme: dark)')?.matches : undefined);
-    const ov = () => gC().themeOverride || 'auto';
+    const ov = () => (hasHost() ? htb().getMode?.(D, W) || 'auto' : gC().themeOverride || 'auto');
     const isWpOn = () => {
       const h = de(), l = h?.getAttribute?.('data-ag-wp-live');
       return Boolean(h && (h.getAttribute?.('data-ag-prism-wallpaper') === 'on' || l === '1' || l === 'dark' || l === 'light'));
     };
     const rdC = (e) => TC.filter((c) => clHas(e, c));
     const hd = (a, b) => !(a.length ? a : b).some((c) => c.includes('l'));
-    const dk = () => (ov() === 'auto' ? hd(rdC(D.body), rdC(de())) : ov() === 'dark');
+    const dk = () => {
+      if (hasHost()) {
+        const resolved = htb().getResolvedDark?.(D, W);
+        if (typeof resolved === 'boolean') return resolved;
+      }
+      const curOv = gC().themeOverride || 'auto';
+      return curOv === 'auto' ? hd(rdC(D.body), rdC(de())) : curOv === 'dark';
+    };
     const tx = () => (TI[gL()] || TI.en).split('|');
+    const findInnerRoot = () => {
+      const darkHit = qs('div.h-full.w-full.dark');
+      if (darkHit && darkHit !== D.body && darkHit !== de()) return darkHit;
+      const rootEl = D.getElementById?.('root') || qs('#root');
+      const fallbackHit = qs('div.h-full.w-full', rootEl || D);
+      return fallbackHit && fallbackHit !== D.body && fallbackHit !== de() ? fallbackHit : null;
+    };
 
     const dom = (o, h) => {
-      const es = [D.body, h || de()], au = o === 'auto';
-      if (au && !sn && !idEl) return;
-      if (!au && sn && dm === o && es[0] && clHas(es[0], 'theme-' + o) && (!es[1] || clHas(es[1], 'theme-' + o)) && (!idEl || clHas(idEl, 'dark') === (o === 'dark'))) return;
-      if (!au) { if (!sn) sn = [rdC(es[0]), rdC(es[1]), gp(es[0], CS), gp(es[1], CS), osD()]; dm = o; }
-      const co = au ? osD() : void 0, osF = au && sn && typeof co === 'boolean' && typeof sn[4] === 'boolean' && co !== sn[4], exC = au && sn && dm && es[0] && !clHas(es[0], 'theme-' + dm);
-      const ap = (e, u, k) => { e?.classList?.remove?.(...TC.filter((c) => k || c.includes('l') === (u === 'dark'))); e?.classList?.add?.('theme-' + u); sp(e, CS, u); };
-      if (sn && (!au || !exC)) {
-        if (osF) es.forEach((e) => ap(e, co ? 'dark' : 'light', 1));
-        else es.forEach((e, i) => {
-          if (!e) return;
-          if (!au) return ap(e, o);
-          e.classList?.remove?.(...TC); e.classList?.add?.(...sn[i]);
-          if (sn[i + 2]) sp(e, CS, sn[i + 2]); else e?.style?.removeProperty?.(CS);
-        });
+      const htmlEl = h || de();
+      if (hasHost()) {
+        htb().cleanHtmlLegacyClasses?.(D);
+        sn = null; dm = ''; idEl = null; idHad = false;
+        return;
       }
-      if (!au && (!idEl || idEl.isConnected === false)) { const e = qs('div.h-full.w-full.dark'); if (e && e !== D.body && e !== de()) { idEl = e; idHad = clHas(e, 'dark'); } }
+      htmlEl?.classList?.remove?.('theme-dark', 'theme-light');
+      const au = o === 'auto';
+      if (au && !sn && !idEl) return;
+      if (
+        !au &&
+        sn &&
+        dm === o &&
+        D.body &&
+        clHas(D.body, 'theme-' + o) &&
+        (o !== 'dark' || (clHas(D.body, 'dark') && clHas(D.body, 'dark-theme'))) &&
+        (!idEl || clHas(idEl, 'dark') === (o === 'dark'))
+      ) {
+        return;
+      }
+      if (!au) { if (!sn) sn = [rdC(D.body), rdC(htmlEl), gp(D.body, CS), gp(htmlEl, CS), osD()]; dm = o; }
+      const co = au ? osD() : void 0, osF = au && sn && typeof co === 'boolean' && typeof sn[4] === 'boolean' && co !== sn[4], exC = au && sn && dm && D.body && !clHas(D.body, 'theme-' + dm);
+      const apBody = (u, k) => {
+        if (!D.body) return;
+        D.body.classList?.remove?.(...TC.filter((c) => k || c.includes('l') === (u === 'dark')));
+        if (u === 'dark') D.body.classList?.add?.('theme-dark', 'dark', 'dark-theme');
+        else D.body.classList?.add?.('theme-light');
+        sp(D.body, CS, u);
+      };
+      const apHtml = (u) => {
+        if (!htmlEl) return;
+        htmlEl.classList?.remove?.('theme-dark', 'theme-light');
+        sp(htmlEl, CS, u);
+      };
+      if (sn && (!au || !exC)) {
+        if (osF) {
+          const t = co ? 'dark' : 'light';
+          apBody(t, 1);
+          apHtml(t);
+        } else if (!au) {
+          apBody(o);
+          apHtml(o);
+        } else {
+          if (D.body) {
+            D.body.classList?.remove?.(...TC);
+            D.body.classList?.add?.(...sn[0]);
+            if (sn[2]) sp(D.body, CS, sn[2]); else D.body.style?.removeProperty?.(CS);
+          }
+          if (htmlEl) {
+            htmlEl.classList?.remove?.('theme-dark', 'theme-light');
+            if (sn[3]) sp(htmlEl, CS, sn[3]); else htmlEl.style?.removeProperty?.(CS);
+          }
+        }
+      }
+      if (!au && (!idEl || idEl.isConnected === false)) {
+        const e = findInnerRoot();
+        if (e) { idEl = e; idHad = clHas(e, 'dark'); }
+      }
       if (idEl) {
         const w = au ? (osF ? co : idHad) : o === 'dark';
         if (!(au && exC) && clHas(idEl, 'dark') !== w) w ? idEl.classList?.add?.('dark') : idEl.classList?.remove?.('dark');
@@ -156,9 +215,15 @@
             e?.stopPropagation?.(); CT(tT); tT = 0; try { t.remove(); } catch {}
             if (isD()) return;
             ++gn; clrTr();
-            if (wpPrevOv && ov() !== wpPrevOv) { dom(wpPrevOv, de()); sO(wpPrevOv); eO(wpPrevOv); }
+            if (hasHost()) {
+              if (wpPrevOv) htb().setMode?.(wpPrevOv, { doc: D, win: W });
+              if ((gC().themeOverride || 'auto') !== 'auto') { sO('auto'); eO('auto'); }
+            } else if (wpPrevOv && ov() !== wpPrevOv) {
+              dom(wpPrevOv, de()); sO(wpPrevOv); eO(wpPrevOv);
+            }
             void wpSave(true, wpPrevOv); aR();
-            try { oT(); W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { mode: ov(), resolvedTheme: 'dark', themeOverride: ov(), effectiveTheme: 'dark' } })); } catch {}
+            const rt = dk() ? 'dark' : 'light';
+            try { oT(); W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { mode: ov(), resolvedTheme: rt, themeOverride: hasHost() ? 'auto' : ov(), effectiveTheme: rt, ...(hasHost() ? { hostMode: ov(), unifiedHostTheme: true } : null) } })); } catch {}
           };
           if (typeof rb.addEventListener === 'function') rb.addEventListener('click', onRestore); else rb.onclick = onRestore;
           t.appendChild(msg); t.appendChild(rb); CT(tT); tT = ST(() => { tT = 0; try { t.remove(); } catch {} }, 6000);
@@ -172,10 +237,15 @@
     const tg = (m = 'toggle', ox, oy) => {
       const h = de();
       if (isD() || !h) return { ok: false };
+      const useHost = hasHost();
       const nv = m === 'dark' || m === 'light' || m === 'auto' ? m : (pd ?? dk()) ? 'light' : 'dark';
-      const ed = nv === 'auto' ? (sn ? hd(sn[0], sn[1]) : hd(rdC(D.body), rdC(h))) : nv === 'dark';
+      const ed = useHost
+        ? (nv === 'dark' ? true : nv === 'light' ? false : Boolean(htb().getSystemDark?.(W, D)))
+        : (nv === 'auto' ? (sn ? hd(sn[0], sn[1]) : hd(rdC(D.body), rdC(h))) : nv === 'dark');
       const rt = ed ? 'dark' : 'light';
-      const d = { mode: nv, resolvedTheme: rt, themeOverride: nv, effectiveTheme: rt };
+      const d = useHost
+        ? { mode: nv, resolvedTheme: rt, themeOverride: 'auto', effectiveTheme: rt, hostMode: nv, unifiedHostTheme: true }
+        : { mode: nv, resolvedTheme: rt, themeOverride: nv, effectiveTheme: rt };
       const g = ++gn, r = bt?.isConnected ? bt.getBoundingClientRect?.() : null, iw = W.innerWidth || 1280, ih = W.innerHeight || 800;
       const x = ox > 0 || ox === 0 ? ox : r?.width ? (r.left + r.width / 2) | 0 : iw - 110;
       const y = oy > 0 || oy === 0 ? oy : r?.height ? (r.top + r.height / 2) | 0 : 48;
@@ -196,11 +266,30 @@
       }
 
       let pDone = 0;
-      const persistNow = () => { if (!pDone && ok()) { pDone = 1; try { eO(nv); } catch {} } };
+      const needUnlockPersist = useHost && (gC().themeOverride || 'auto') !== 'auto';
+      const persistNow = () => {
+        if (!pDone && ok()) {
+          pDone = 1;
+          try {
+            if (useHost) {
+              if (needUnlockPersist) eO('auto');
+            } else {
+              eO(nv);
+            }
+          } catch {}
+        }
+      };
       const cm = () => {
         if (!ok()) return;
-        dom(nv, h);
-        sO(nv); aR();
+        if (useHost) {
+          htb().cleanHtmlLegacyClasses?.(D);
+          htb().setMode?.(nv, { doc: D, win: W });
+          sO('auto');
+        } else {
+          dom(nv, h);
+          sO(nv);
+        }
+        aR();
         persistNow();
         try { W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { ...d, forceSlotSync: true, deferHeavy: Boolean(ext && (hadFrz || useVt)) } })); } catch {}
       };
@@ -268,7 +357,7 @@
         vfEl = null;
         try { bt?.remove?.(); qs('.ag-prism-theme-toast')?.remove?.(); } catch {}
         bt = null;
-        dom('auto');
+        if (!hasHost()) dom('auto');
         try { if (W.__agPrismToggleTheme === tg) delete W.__agPrismToggleTheme; } catch {}
       }
     };

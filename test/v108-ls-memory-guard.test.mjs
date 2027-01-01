@@ -6,6 +6,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { listCommonCsFiles, listWatcherCsFiles, readSetupCs } from './helpers/read-cs-sources.mjs';
 
 import * as arch from '../sidecars/daemon/conversation-archive.mjs';
 import {
@@ -1165,8 +1166,8 @@ test('Settings panel 8-locale Memory/DB Guard + GOMEMLIMIT controls and engineer
   ];
   for (const k of newKeys) {
     const row = i18nLocales.UI_TABLE[k];
-    assert.ok(Array.isArray(row) && row.length === 11, `Missing 11-locale row for ${k}`);
-    for (const idx of [2, 5, 6, 7, 8, 9, 10]) {
+    assert.ok(Array.isArray(row) && row.length === 12, `Missing 12-locale row for ${k}`);
+    for (const idx of [2, 5, 6, 7, 8, 9, 10, 11]) {
       assert.equal(CJK_RE.test(row[idx]), false, `CJK leak in ${k}[${idx}]: ${row[idx]}`);
     }
   }
@@ -1699,9 +1700,19 @@ test('Adversarial review regressions: stop/auto-exit Map.size flush, v2.34 searc
     assert.equal(CJK_RE.test(errDump), false, `EN restore HOST_BUSY must not leak Chinese: ${errDump}`);
 
     // Three-platform installer --purge-data alignment for obsidian-prism-storage-guard-state.json
-    for (const rel of ['tools/install-plugin.cjs', 'installer/setup/Program.cs', 'installer/macos/Setup/main.swift']) {
-      const txt = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-      assert.ok(txt.includes('obsidian-prism-storage-guard-state.json'), `${rel} must include obsidian-prism-storage-guard-state.json in --purge-data`);
+    const installPluginPurgeSrc = [
+      'tools/install-plugin.cjs',
+      'src/platform/install-plugin/uninstall-flow.cjs',
+      'src/platform/install-manifest.cjs',
+    ]
+      .map((rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8'))
+      .join('\n');
+    for (const [label, txt] of [
+      ['tools/install-plugin.cjs + uninstall-flow.cjs', installPluginPurgeSrc],
+      ['installer/setup/*.cs', readSetupCs()],
+      ['installer/macos/Setup/main.swift', fs.readFileSync(path.join(ROOT, 'installer/macos/Setup/main.swift'), 'utf8')],
+    ]) {
+      assert.ok(txt.includes('obsidian-prism-storage-guard-state.json'), `${label} must include obsidian-prism-storage-guard-state.json in --purge-data`);
     }
 
     await daemon.stop(false);
@@ -1891,12 +1902,27 @@ test('Follow-up 2: main.mjs statically imports conversation-archive.mjs, stop() 
     assert.equal(flushedIdx?.entries?.[mainId]?.protectedMain, true, 'stop() must synchronously flush visible main chat protection to catalog index');
     await stopPromise;
 
-    // Negative guards: cleanPageDom=true, _isUninstalling=true, autoArchiveOnExit=false, _sawLiveHost=false must NOT spawn
+    // OS shutdown signal calls stop(true) (cleanPageDom=true) -> MUST still spawn detached auto-exit-archive
+    {
+      const dClean = new PrismDaemon({ rootDir: ROOT, enableStorageGuardTimer: false, enableAutoUpdateTimer: false, silent: true });
+      dClean._sawLiveHost = true;
+      dClean._isUninstalling = false;
+      let called = false;
+      await dClean.stop(true, {
+        convDir,
+        archiveDir,
+        autoArchiveOnExit: true,
+        spawnHook: () => { called = true; return { spawned: true }; },
+      });
+      assert.equal(called, true, 'stop(true) from OS shutdown signal must NOT short-circuit auto-exit-archive');
+    }
+
+    // Negative guards: skipAutoArchive=true, _isUninstalling=true, autoArchiveOnExit=false, _sawLiveHost=false must NOT spawn
     for (const [label, opts] of [
-      ['cleanPageDom=true', { clean: true, saw: true, uninst: false, enabled: true }],
-      ['uninstalling', { clean: false, saw: true, uninst: true, enabled: true }],
-      ['disabled', { clean: false, saw: true, uninst: false, enabled: false }],
-      ['never-saw-host', { clean: false, saw: false, uninst: false, enabled: true }],
+      ['skipAutoArchive=true', { clean: true, skip: true, saw: true, uninst: false, enabled: true }],
+      ['uninstalling', { clean: false, skip: false, saw: true, uninst: true, enabled: true }],
+      ['disabled', { clean: false, skip: false, saw: true, uninst: false, enabled: false }],
+      ['never-saw-host', { clean: false, skip: false, saw: false, uninst: false, enabled: true }],
     ]) {
       const d = new PrismDaemon({ rootDir: ROOT, enableStorageGuardTimer: false, enableAutoUpdateTimer: false, silent: true });
       d._sawLiveHost = opts.saw;
@@ -1906,6 +1932,7 @@ test('Follow-up 2: main.mjs statically imports conversation-archive.mjs, stop() 
         convDir,
         archiveDir,
         autoArchiveOnExit: opts.enabled,
+        skipAutoArchive: opts.skip,
         spawnHook: () => { called = true; return { spawned: true }; },
       });
       assert.equal(called, false, `stop() must NOT spawn auto-exit-archive when ${label}`);
@@ -2375,13 +2402,8 @@ test('Adversarial follow-up fixes: langProbe auto/html[lang] precedence, collaps
             '/r:System.Windows.Forms.dll',
             '/r:System.Drawing.dll',
             `/out:${watcherDll}`,
-            path.join(ROOT, 'installer/common/MiniJson.cs'),
-            path.join(ROOT, 'installer/common/CdpClient.cs'),
-            path.join(ROOT, 'installer/common/WindowsShortcut.cs'),
-            path.join(ROOT, 'installer/common/RuntimeChannels.cs'),
-            path.join(ROOT, 'installer/watcher/Program.cs'),
-            path.join(ROOT, 'installer/watcher/OneShotRelaunch.cs'),
-            path.join(ROOT, 'installer/watcher/FilePicker.cs'),
+            ...listCommonCsFiles({ root: ROOT }),
+            ...listWatcherCsFiles({ root: ROOT }),
           ],
           { windowsHide: true, stdio: 'pipe' }
         );
@@ -3178,13 +3200,8 @@ test('Wave 5 P0: Watcher handoff (.archive-task-pending.json) escapes Job Object
             '/r:System.Windows.Forms.dll',
             '/r:System.Drawing.dll',
             `/out:${watcherDll}`,
-            path.join(ROOT, 'installer/common/MiniJson.cs'),
-            path.join(ROOT, 'installer/common/CdpClient.cs'),
-            path.join(ROOT, 'installer/common/WindowsShortcut.cs'),
-            path.join(ROOT, 'installer/common/RuntimeChannels.cs'),
-            path.join(ROOT, 'installer/watcher/Program.cs'),
-            path.join(ROOT, 'installer/watcher/OneShotRelaunch.cs'),
-            path.join(ROOT, 'installer/watcher/FilePicker.cs'),
+            ...listCommonCsFiles({ root: ROOT }),
+            ...listWatcherCsFiles({ root: ROOT }),
           ],
           { windowsHide: true, stdio: 'pipe' }
         );

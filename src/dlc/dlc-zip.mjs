@@ -10,6 +10,7 @@ export { MAX_DLC_FILE_COUNT, MAX_DLC_UNCOMPRESSED_BYTES } from './dlc-paradigm.m
 
 export const UA = 'Obsidian-Prism-DlcManager';
 export const MAX_DLC_ZIP_BYTES = 64 * 1024 * 1024;
+export const MAX_OUTER_ZIP_ENTRIES = 4096;
 export const MAX_DLC_MANIFEST_BYTES = 512 * 1024;
 export const DEFAULT_DLC_MANIFEST_TIMEOUT_MS = 6_000;
 export const DEFAULT_DLC_ZIP_TIMEOUT_MS = 90_000;
@@ -130,28 +131,54 @@ export function parseSafeZipBuffer(z, { maxBytes: requestedBytes, maxFiles: requ
   if (u16(eocd + 4) !== 0 || u16(eocd + 6) !== 0 || u16(eocd + 8) !== nEnt) return fail('unsupported_multipart_zip');
   if (nEnt === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) return fail('zip_size_limit_exceeded');
   if (nEnt === 0) return fail('empty_zip_archive');
-  if (nEnt > maxFiles) return fail('zip_too_many_entries');
+  if (nEnt > MAX_OUTER_ZIP_ENTRIES) return fail('zip_too_many_entries');
   if (cdOff + cdSize > eocd) return fail('corrupt_zip_central_dir');
 
-  const entries = [], seen = new Set();
-  let totU = 0, p = cdOff;
+  const rawHeaders = [];
+  let hasRootManifest = false;
+  let hasPrismDlcManifest = false;
+  let scanP = cdOff;
   for (let i = 0; i < nEnt; i += 1) {
-    if (p + 46 > cdOff + cdSize || u32(p) !== 0x02014b50) return fail('corrupt_zip_entry');
-    const fl = u16(p + 8), meth = u16(p + 10), crc = u32(p + 16), cSz = u32(p + 20), uSz = u32(p + 24);
-    const nLen = u16(p + 28), eLen = u16(p + 30), cLen = u16(p + 32), attr = u32(p + 38), lfh = u32(p + 42);
-    const nx = p + 46 + nLen + eLen + cLen;
+    if (scanP + 46 > cdOff + cdSize || u32(scanP) !== 0x02014b50) return fail('corrupt_zip_entry');
+    const fl = u16(scanP + 8), meth = u16(scanP + 10), crc = u32(scanP + 16), cSz = u32(scanP + 20), uSz = u32(scanP + 24);
+    const nLen = u16(scanP + 28), eLen = u16(scanP + 30), cLen = u16(scanP + 32), attr = u32(scanP + 38), lfh = u32(scanP + 42);
+    const nx = scanP + 46 + nLen + eLen + cLen;
     if (nx > cdOff + cdSize) return fail('corrupt_zip_entry');
-    const raw = z.subarray(p + 46, p + 46 + nLen).toString('utf8');
-    p = nx;
-    if (fl & 1) return fail('zip_encrypted_entry', { file: raw });
-    if (cSz === 0xffffffff || uSz === 0xffffffff || lfh === 0xffffffff) return fail('zip_size_limit_exceeded', { file: raw });
+    const raw = z.subarray(scanP + 46, scanP + 46 + nLen).toString('utf8');
+    scanP = nx;
     const um = (attr >>> 16) & 0o170000;
-    if (um === 0o120000) return fail('zip_symlink_not_allowed', { file: raw });
-    if (um !== 0 && um !== 0o100000 && um !== 0o040000) return fail('zip_special_file_not_allowed', { file: raw });
     const isDir = raw.endsWith('/') || um === 0o040000;
-    const pc = validateZipEntryPathInternal(raw, { isDir, checkExtension: false });
-    if (!pc.ok) return fail(pc.error, { file: raw });
-    if (isDir) continue;
+    if (!isDir) {
+      if (raw === 'dlc.manifest.json' || raw === 'manifest.json') hasRootManifest = true;
+      else if (raw === 'prism-dlc/dlc.manifest.json') hasPrismDlcManifest = true;
+    }
+    rawHeaders.push({ raw, fl, meth, crc, cSz, uSz, um, isDir, lfh });
+  }
+
+  const stripPrefix = !hasRootManifest && hasPrismDlcManifest ? 'prism-dlc/' : '';
+  if (!stripPrefix && nEnt > maxFiles) return fail('zip_too_many_entries');
+
+  const entries = [], seen = new Set();
+  let totU = 0, keptFiles = 0, keptDirs = 0;
+  for (let i = 0; i < rawHeaders.length; i += 1) {
+    const { raw, fl, meth, crc, cSz, uSz, um, isDir, lfh } = rawHeaders[i];
+    let entryName = raw;
+    if (stripPrefix) {
+      if (!raw.startsWith(stripPrefix)) continue;
+      entryName = raw.slice(stripPrefix.length);
+      if (!entryName && isDir) continue;
+    }
+    if (fl & 1) return fail('zip_encrypted_entry', { file: entryName });
+    if (cSz === 0xffffffff || uSz === 0xffffffff || lfh === 0xffffffff) return fail('zip_size_limit_exceeded', { file: entryName });
+    if (um === 0o120000) return fail('zip_symlink_not_allowed', { file: entryName });
+    if (um !== 0 && um !== 0o100000 && um !== 0o040000) return fail('zip_special_file_not_allowed', { file: entryName });
+    const pc = validateZipEntryPathInternal(entryName, { isDir, checkExtension: false });
+    if (!pc.ok) return fail(pc.error, { file: entryName });
+    if (isDir) {
+      if (stripPrefix && ++keptDirs > maxFiles * 4) return fail('zip_too_many_entries');
+      continue;
+    }
+    if (stripPrefix && ++keptFiles > maxFiles) return fail('zip_too_many_entries');
     const nm = pc.normalized, low = nm.toLowerCase();
     if (seen.has(low)) return fail('duplicate_zip_entry', { file: nm });
     seen.add(low);
@@ -255,15 +282,36 @@ export async function safeTrustedFetch(rawUrl, opts = {}, rc = 0) {
     : null;
   const proxyMode = opts.proxyMode
     || (!hasCustomFetch && typeof proxyFetch.resolveProxyMode === 'function' ? await proxyFetch.resolveProxyMode(rawUrl, sig) : undefined);
-  const sf = await verifyOutboundUrlSafety(rawUrl, {
-    dnsLookup: opts.dnsLookup,
-    skipDnsLookup: !!opts.skipDnsLookup,
-    allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || proxyInfo),
-    ...(!proxyInfo && proxyMode ? { proxyMode } : {}),
-    networkInterfacesFn: opts.networkInterfacesFn,
-    platform: opts.platform,
-  });
-  if (!sf?.ok || sf.loopback) throw new Error('blocked_outbound_url');
+  let sf;
+  try {
+    sf = await verifyOutboundUrlSafety(rawUrl, {
+      dnsLookup: opts.dnsLookup,
+      skipDnsLookup: !!opts.skipDnsLookup,
+      allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || proxyInfo),
+      ...(!proxyInfo && proxyMode ? { proxyMode } : {}),
+      networkInterfacesFn: opts.networkInterfacesFn,
+      platform: opts.platform,
+    });
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (/private\/loopback\/metadata IP/i.test(msg) && !/Fake-IP/i.test(msg)) {
+      const loopErr = new Error(
+        `blocked_loopback_hosts: ${msg} ` +
+        '(If Watt Toolkit / Steam++ or a local hosts/proxy accelerator redirects GitHub to 127.0.0.1 / ::1 / localhost, disable that entry and retry, or download the offline .zip from GitHub Releases and import it.)'
+      );
+      loopErr.code = 'dlc_loopback_blocked';
+      throw loopErr;
+    }
+    throw err;
+  }
+  if (!sf?.ok || sf.loopback) {
+    const loopErr = new Error(
+      'blocked_outbound_url: loopback redirect blocked ' +
+      '(If Watt Toolkit / Steam++ or a local hosts/proxy accelerator redirects GitHub to 127.0.0.1 / ::1 / localhost, disable that entry and retry, or download the offline .zip from GitHub Releases and import it.)'
+    );
+    loopErr.code = 'dlc_loopback_blocked';
+    throw loopErr;
+  }
   const res = await fetchFn(rawUrl, { method: 'GET', headers: opts.headers || { 'User-Agent': UA }, ...(sig ? { signal: sig } : {}), redirect: 'manual' });
   if ([301, 302, 303, 307, 308].includes(Number(res?.status || 0))) {
     await cancelRes(res);

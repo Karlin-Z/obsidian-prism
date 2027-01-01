@@ -8,6 +8,7 @@ import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { readCommonCs } from './helpers/read-cs-sources.mjs';
 import {
   parseHtmlToReadonlyDoc,
   runSnapshotProbe,
@@ -128,6 +129,24 @@ test('evaluateSelectorsInDoc 精准区分 OK / FALLBACK_ONLY / BROKEN_CRITICAL �
   const convRow = brReport.results.find((r) => r.id === 'conversationView');
   assert.equal(convRow.status, 'BROKEN_CRITICAL');
   assert.equal(convRow.matchedLayer, 'none');
+});
+
+test('2.43 home defers the absent overview despite aux-pane-split, conversations still report fallback', () => {
+  const conversation = buildFullPrimarySnapshotHtml().replace('overview-panel-host', 'aux-pane-split');
+  const home = conversation.replace('data-testid="conversation-view"', 'class="agy-home" data-cascade-id="sidebar"');
+  for (const [html, expected, overall] of [
+    [home, 'DEFERRED_DYNAMIC', 'OK'],
+    [conversation, 'FALLBACK_ONLY', 'FALLBACK_ONLY'],
+  ]) {
+    const document = parseHtmlToReadonlyDoc(html);
+    const live = vm.runInNewContext(selectorsMod.buildLiveProbeExpression(), { document, location: {} });
+    for (const report of [selectorsMod.evaluateSelectorsInDoc(document), live]) {
+      const row = report.results.find(r => r.id === 'overviewPanelHost');
+      assert.equal(row.status, expected);
+      assert.equal(row.scope, 'conversation');
+      assert.equal(report.overallStatus, overall);
+    }
+  }
 });
 
 test('buildLiveProbeExpression 语法合法且严格保持零写入/零点击/零副作用', () => {
@@ -535,7 +554,7 @@ test('Issue #500: Antigravity 2.42.0 custom schemes are rejected across all 5 ho
 
 test('Antigravity v2.42.0: native C#/Swift host guards reject custom schemes and titlebar-overlay syncs wcvBrowser.setThemeColor', () => {
   const v242Schemes = ['agy-mcp-app', 'agy-browser-stream', 'agy-favicon'];
-  const csharpSrc = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'common', 'CdpClient.cs'), 'utf8');
+  const csharpSrc = readCommonCs();
   const swiftSrc = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'macos', 'Common', 'CdpClient.swift'), 'utf8');
 
   for (const scheme of v242Schemes) {

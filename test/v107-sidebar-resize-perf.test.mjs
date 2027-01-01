@@ -994,7 +994,7 @@ test('style.css hygiene & PR #10 / P0-1 / P0-2 CSS contracts (0 :has(), 0 non-AS
   assert.equal(/[^\x00-\x7F]/.test(css), false, 'style.css must have 0 non-ASCII characters');
   assert.match(
     css,
-    /\.ag-cs-sidebar-glide-pill\[data-ag-cs-glide-running="1"\]::after\{background:var\(--_rb\);box-shadow:0 0 6px rgba\(49,134,255,\.35\);?\}/,
+    /\.ag-cs-sidebar-glide-pill\[data-ag-cs-glide-running="1"\]::after\{background:var\(--_rb\);box-shadow:0 0 6px (?:rgba\(49,134,255,\.35\)|#3186FF59);?\}/i,
     'style.css must style running glide pill accent bar with var(--_rb)'
   );
   assert.match(
@@ -1171,12 +1171,20 @@ test('Issue #491: virtualized sidebar wrappers preserve glide dy/scrollTop & bat
   );
   assert.ok(lightPill, 'flattened style.css must contain crystal/warm light-mode .ag-cs-sidebar-glide-pill override');
   assert.ok(alabasterPill, 'flattened style.css must contain alabaster light-mode .ag-cs-sidebar-glide-pill override');
+  const parseColorAlpha = (body, re) => {
+    const m = body.match(re);
+    if (!m) return null;
+    if (m[1]) return Number(m[1]);
+    if (m[2]) return parseInt(m[2], 16) / 255;
+    return null;
+  };
   for (const [label, rule] of [['crystal/warm', lightPill], ['alabaster', alabasterPill]]) {
-    assert.match(rule.body, /background-color:rgba\(\d+,\d+,\d+,0?\.\d+\)/, `${label} glide pill must use translucent rgba background-color (preserving running wash)`);
+    const bgAlpha = parseColorAlpha(rule.body, /background-color:(?:rgba\(\d+,\d+,\d+,(0?\.\d+)\)|#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2}))/);
+    assert.ok(bgAlpha !== null, `${label} glide pill must use translucent rgba/#RRGGBBAA background-color (preserving running wash)`);
     assert.equal(/#FFF(?:DF9)?\b/i.test(rule.body), false, `${label} glide pill must never use opaque #FFF/#FFFDF9`);
     assert.equal(rule.body.includes('var(--_ss)'), false, `${label} glide pill must not fall back to opaque var(--_ss)`);
-    const alphaM = rule.body.match(/background-color:rgba\(\d+,\d+,\d+,(0?\.\d+)\)/);
-    assert.ok(alphaM && Number(alphaM[1]) > 0 && Number(alphaM[1]) < 0.2, `${label} glide pill alpha must be softly translucent (<0.2)`);
-    assert.match(rule.body, /box-shadow:inset 0 0 0 1px rgba\(\d+,\d+,\d+,0?\.\d+\)/, `${label} glide pill must use translucent hairline inset border`);
+    assert.ok(bgAlpha > 0 && bgAlpha < 0.2, `${label} glide pill alpha must be softly translucent (<0.2), got ${bgAlpha}`);
+    const bdAlpha = parseColorAlpha(rule.body, /box-shadow:inset 0 0 0 1px (?:rgba\(\d+,\d+,\d+,(0?\.\d+)\)|#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2}))/);
+    assert.ok(bdAlpha !== null && bdAlpha > 0 && bdAlpha < 0.3, `${label} glide pill must use translucent hairline inset border`);
   }
 });

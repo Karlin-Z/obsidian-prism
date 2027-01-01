@@ -242,7 +242,8 @@ function makeFakeElement(tag, docRef, opts = {}) {
 
 // ── 1 & 2: Issue #97 主页闪烁修复 + 原地 resize 不销毁重建 WebGL2 + 0fps 休眠 ──
 test('Performance Fitness 1 & 2: home-ripple-host 120ms resize debounce, in-place WebGL2 resize (0 program rebuild), sync wake(true) anti-flicker, and strict 0fps sleep', () => {
-  const rippleCoreSrc = fs.readFileSync(path.join(ROOT, 'ripple-core.js'), 'utf8');
+const { assembleRippleCoreSource } = require(path.join(ROOT, 'src', 'utils', 'ripple-core-assembler.cjs'));
+  const rippleCoreSrc = assembleRippleCoreSource(ROOT);
   const hostSrc = fs.readFileSync(path.join(ROOT, 'home-ripple-host.js'), 'utf8');
   const workerSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'ripple-worker.js'), 'utf8');
   const clock = makeClock(1000);
@@ -789,7 +790,7 @@ test('Performance Fitness 5: ripple-core fbm3/mediump/ign, vial-core layered zer
   assert.ok(hFrag.includes('glow * topFeather < 0.0008'), 'Must include PR #103 transparent fragment early-out');
   assert.ok(hFrag.includes('dotMsk > 0.001 ? halftone('), 'Must guard halftone() with dotMsk > 0.001');
 
-  const rawRipple = fs.readFileSync(path.join(ROOT, 'ripple-core.js'), 'utf8');
+  const rawRipple = require(path.join(ROOT, 'src', 'utils', 'ripple-core-assembler.cjs')).assembleRippleCoreSource(ROOT);
   assert.ok(rawRipple.includes('const FRAGMENT_SHADER = `#version 300 es\nprecision mediump float;'), 'ASCII FRAGMENT_SHADER must use precision mediump float');
   assert.ok(rawRipple.includes('uniform highp vec2 size;'), 'ASCII FRAGMENT_SHADER must keep highp vec2 coords');
 
@@ -1038,10 +1039,12 @@ test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserv
     'src/runtime/ripple-worker.js',
     'crystal-prism-core.js',
     'vial-core.js',
-    'vendor/periodic-picker/keyboard-3d-gl.js',
+    'vendor/periodic-picker/gl/14-renderer-state-and-bounds.js',
   ];
   for (const rel of webglRuntimeFiles) {
-    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const src = rel === 'ripple-core.js'
+      ? require(path.join(ROOT, 'src', 'utils', 'ripple-core-assembler.cjs')).assembleRippleCoreSource(ROOT)
+      : fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.equal(/preserveDrawingBuffer\s*:\s*true/.test(src), false, `${rel} must NEVER use preserveDrawingBuffer: true`);
     assert.ok(/preserveDrawingBuffer\s*:\s*false/.test(src), `${rel} must explicitly specify preserveDrawingBuffer: false`);
   }

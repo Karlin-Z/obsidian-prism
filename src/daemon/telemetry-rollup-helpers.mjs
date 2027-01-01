@@ -1,24 +1,34 @@
 // Obsidian Prism 遥测账本汇总纯辅助模块（本地会话探测、子代理登记、摘要时间/工作区与父引用解析）
 import path from 'node:path';
-import { createReadStream } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { StringDecoder } from 'node:string_decoder';
 import fsSafe from '../utils/fs-safe.cjs';
 import { isEphemeralFork } from '../../vendor/pulse-dashboard/sidecars/panel/ephemeral-fork.mjs';
 import { GUID_RE, LOCAL_COLD_WAKEUP_CAP, USAGE_CACHE_MAX_SCOPES } from './constants.mjs';
 import { normalizeUsageScopeKey, hasRealUsageRecord, sanitizeUsageRecord } from './telemetry-scope.mjs';
+import { readTranscriptUsageIncremental } from './transcript-incremental-cursor.mjs';
 
 export const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 export const MAX_TRANSCRIPT_LINE_BYTES = 512 * 1024;
 
-const { resolveTrustedWindowsGeminiRootJunction } = fsSafe;
+const { resolveTrustedWindowsGeminiRootJunction, isTrustedWindowsGeminiRootJunction } = fsSafe;
 
 async function lstatSafe(targetPath, expectDir) {
   try {
     const stat = await lstat(targetPath);
     return !stat.isSymbolicLink() && (expectDir ? stat.isDirectory() : stat.isFile());
   } catch { return false; }
+}
+
+async function resolveVerifiedLocalAntigravityBase(homeDir) {
+  const geminiRoot = path.join(homeDir, '.gemini');
+  const rawBase = path.join(geminiRoot, 'antigravity');
+  const trustedBase = resolveTrustedWindowsGeminiRootJunction(rawBase, { homeDir });
+  const base = trustedBase || rawBase;
+  const rootOk = (await lstatSafe(geminiRoot, true))
+    || Boolean(trustedBase && isTrustedWindowsGeminiRootJunction(geminiRoot, { homeDir }));
+  if (!rootOk || !(await lstatSafe(base, true))) return null;
+  return base;
 }
 
 export async function hasAnyLocalConversationFile(ids, homeDir = homedir()) {
@@ -33,11 +43,10 @@ export async function hasAnyLocalConversationFile(ids, homeDir = homedir()) {
     if (candidates.length >= 16) break;
   }
   if (!candidates.length) return false;
-  const geminiRoot = path.join(homeDir, '.gemini');
-  const rawBase = path.join(geminiRoot, 'antigravity');
-  const base = resolveTrustedWindowsGeminiRootJunction(rawBase, { homeDir }) || rawBase;
+  const base = await resolveVerifiedLocalAntigravityBase(homeDir);
+  if (!base) return false;
   const convDir = path.join(base, 'conversations');
-  if (!(await lstatSafe(geminiRoot, true)) || !(await lstatSafe(base, true)) || !(await lstatSafe(convDir, true))) return false;
+  if (!(await lstatSafe(convDir, true))) return false;
   return (await Promise.all(
     candidates.flatMap((cid) => [lstatSafe(path.join(convDir, `${cid}.pb`), false), lstatSafe(path.join(convDir, `${cid}.db`), false)])
   )).some(Boolean);
@@ -246,32 +255,36 @@ export async function resolveHeavyTrajectoryRollupRecord({
   if (
     fetchedGms.length === 0 &&
     diskHit?.record?.days &&
+    !(isForkConv && !diskHit.forkSliced) &&
     diskSteps === heavySteps &&
     (diskSteps === 0 || hasRealUsageRecord(diskHit.record))
   ) {
     const cleanHeavyRec = sanitizeUsageRecord(id, diskHit.record);
     applyRecordMeta(cleanHeavyRec, workspace, effParentId, diskMeta);
+    const outRec = diskHit.forkSliced && !cleanHeavyRec.forkSliced ? { ...cleanHeavyRec, forkSliced: 1 } : cleanHeavyRec;
     return {
       id,
       mode: 'full',
       heavyCircuitOpen: true,
-      subagent: isForkConv ? false : Boolean(cleanHeavyRec.subagent || effSubagent),
+      subagent: isForkConv ? false : Boolean(outRec.subagent || effSubagent),
       ...(effParentId ? { parentId: effParentId } : {}),
       ...(workspace ? { workspace } : {}),
-      record: cleanHeavyRec,
+      record: outRec,
     };
   }
-  if (fetchedGms.length === 0 && scopeKey === 'local' && !isForkConv) {
+  if ((isForkConv || fetchedGms.length === 0) && scopeKey === 'local') {
     const txRec = await analyzeLocalTranscriptForUsage(id, {
       stepCount: heavySteps,
       lastModifiedSec,
-      subagent: effSubagent,
+      subagent: isForkConv ? false : effSubagent,
       workspace,
-      parentId: effParentId,
+      parentId: isForkConv ? '' : effParentId,
       homeDir: homeDir || tel?._localConversationHomeDir || undefined,
     }).catch(() => null);
     if (txRec && hasRealUsageRecord(txRec)) {
-      applyRecordMeta(txRec, workspace, effParentId, diskMeta);
+      applyRecordMeta(txRec, workspace, isForkConv ? '' : effParentId, diskMeta);
+      const nextWriteMeta = isForkConv ? { ...(writeMeta || {}), wsResolved: 1, forkSliced: 1 } : writeMeta;
+      if (isForkConv) txRec.forkSliced = 1;
       if (allowDiskCache && typeof putUsageDiskCache === 'function' && tel) {
         putUsageDiskCache(
           tel,
@@ -280,19 +293,27 @@ export async function resolveHeavyTrajectoryRollupRecord({
           Math.max(lastModifiedSec, txRec.lastModifiedSec),
           txRec,
           scopeKey,
-          writeMeta
+          nextWriteMeta
         );
       }
       return {
         id,
         mode: 'full',
         heavyCircuitOpen: true,
-        subagent: effSubagent,
-        ...(effParentId ? { parentId: effParentId } : {}),
+        subagent: isForkConv ? false : effSubagent,
+        ...(isForkConv || !effParentId ? {} : { parentId: effParentId }),
         ...(txRec.workspace ? { workspace: txRec.workspace } : {}),
         record: txRec,
       };
     }
+  }
+  if (isForkConv) {
+    return {
+      id,
+      mode: 'error',
+      heavyCircuitOpen: true,
+      error: 'fork_slice_unavailable',
+    };
   }
   const heavyRec = usageCore.analyzeTrajectoryForUsage(
     {
@@ -334,6 +355,7 @@ export async function fetchFullGeneratorMetadata(client, id) {
   let curOffset = 0;
   let totalGm = null;
   let totalSteps = 0;
+  let reachedEnd = false;
   while (true) {
     const page = await client.call('GetCascadeTrajectoryGeneratorMetadata', {
       cascadeId: id,
@@ -347,37 +369,35 @@ export async function fetchFullGeneratorMetadata(client, id) {
     if (page?.numTotalSteps !== undefined && page?.numTotalSteps !== null) {
       totalSteps = Math.max(totalSteps, Number(page.numTotalSteps) || 0);
     }
-    if (!chunk.length) break;
-    allItems.push(...chunk);
-    curOffset += chunk.length;
-    if (totalGm !== null && curOffset >= totalGm) break;
+    const rawStep = page?.rawCount !== undefined && page?.rawCount !== null ? Number(page.rawCount) : chunk.length;
+    if (!Number.isFinite(rawStep) || rawStep <= 0) {
+      if (totalGm === null || curOffset >= totalGm) reachedEnd = true;
+      break;
+    }
+    if (chunk.length) allItems.push(...chunk);
+    curOffset += rawStep;
+    if (totalGm !== null && curOffset >= totalGm) {
+      reachedEnd = true;
+      break;
+    }
   }
   return {
     numTotalSteps: totalSteps,
-    numTotalGeneratorMetadata: totalGm !== null ? totalGm : allItems.length,
+    numTotalGeneratorMetadata: reachedEnd ? allItems.length : (totalGm !== null ? totalGm : allItems.length),
     trajectory: { cascadeId: id, steps: [], generatorMetadata: allItems },
   };
 }
 
-const pad2 = (v) => (v < 10 ? `0${v}` : String(v));
-const toFinNum = (v) => {
-  const n = typeof v === 'number' || typeof v === 'bigint' || typeof v === 'string' ? Number(v) : 0;
-  return Number.isFinite(n) ? n : 0;
-};
-
 export async function resolveLocalTranscriptPath(id, homeDir = homedir()) {
   const cid = String(id || '').trim().toLowerCase();
   if (!homeDir || typeof homeDir !== 'string' || !GUID_RE.test(cid)) return null;
-  const geminiRoot = path.join(homeDir, '.gemini');
-  const rawBase = path.join(geminiRoot, 'antigravity');
-  const base = resolveTrustedWindowsGeminiRootJunction(rawBase, { homeDir }) || rawBase;
+  const base = await resolveVerifiedLocalAntigravityBase(homeDir);
+  if (!base) return null;
   const brainDir = path.join(base, 'brain');
   const convDir = path.join(brainDir, cid);
   const sysDir = path.join(convDir, '.system_generated');
   const logsDir = path.join(sysDir, 'logs');
   if (
-    !(await lstatSafe(geminiRoot, true)) ||
-    !(await lstatSafe(base, true)) ||
     !(await lstatSafe(brainDir, true)) ||
     !(await lstatSafe(convDir, true)) ||
     !(await lstatSafe(sysDir, true)) ||
@@ -408,110 +428,23 @@ export async function analyzeLocalTranscriptForUsage(id, opts = {}) {
     parentId = '',
     homeDir = homedir(),
     transcriptInfo = null,
+    effectiveStartIndex = 0,
   } = opts || {};
   const info = transcriptInfo || (await resolveLocalTranscriptPath(id, homeDir));
   if (!info || !info.path) return null;
   const maxFileBytes = Number.isFinite(Number(opts?.maxFileBytes)) && Number(opts.maxFileBytes) > 0 ? Number(opts.maxFileBytes) : MAX_TRANSCRIPT_BYTES;
   const maxLineBytes = Number.isFinite(Number(opts?.maxLineBytes)) && Number(opts.maxLineBytes) > 0 ? Number(opts.maxLineBytes) : MAX_TRANSCRIPT_LINE_BYTES;
-  if (Number(info.size || 0) > maxFileBytes) return null;
-
-  const days = {};
-  let calls = 0;
-  let maxStepIdx = -1;
-  let maxTsSec = 0;
-  const fallbackTsMs = lastModifiedSec > 0 ? lastModifiedSec * 1000 : info.mtimeMs;
-
-  const processLine = (rawLine) => {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (!line || line[0] !== '{') return;
-    if (!line.includes('input_tokens') && !line.includes('output_tokens')) return;
-    let o;
-    try { o = JSON.parse(line); } catch { return; }
-    if (!o || typeof o !== 'object') return;
-    const i0 = toFinNum(o.input_tokens);
-    const cr = toFinNum(o.cache_read_tokens);
-    const cw = toFinNum(o.cache_write_tokens);
-    const o0 = toFinNum(o.output_tokens);
-    const tot = i0 + cr + cw + o0;
-    if (tot <= 0 && !i0 && !o0) return;
-    if (Number.isSafeInteger(o.step_index) && o.step_index >= 0 && o.step_index > maxStepIdx) maxStepIdx = o.step_index;
-    const parsedTs = o.created_at ? Date.parse(o.created_at) : 0;
-    const tsMs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : fallbackTsMs;
-    if (!tsMs || !Number.isFinite(tsMs) || tsMs <= 0) return;
-    const d = new Date(tsMs);
-    const dk = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-    const model = o.model ? String(o.model).trim() || 'unknown' : 'unknown';
-    const day = (days[dk] ||= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0, hours: new Array(24).fill(0), models: {} });
-    const mod = (day.models[model] ||= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0 });
-    for (const bucket of [day, mod]) {
-      bucket.calls += 1;
-      bucket.input += i0;
-      bucket.output += o0;
-      bucket.cacheRead += cr;
-      bucket.cacheWrite += cw;
-      bucket.total += tot;
-    }
-    day.hours[d.getHours()] = (day.hours[d.getHours()] || 0) + 1;
-    calls += 1;
-    const tsSecVal = Math.floor(tsMs / 1000);
-    if (tsSecVal > maxTsSec) maxTsSec = tsSecVal;
-  };
-
-  const stream = createReadStream(info.path, { highWaterMark: 64 * 1024 });
-  const decoder = new StringDecoder('utf8');
-  let pendingParts = [];
-  let pendingBytes = 0;
-  let skippingLongLine = false;
-  let totalBytes = 0;
-  let abortedForSize = false;
-  try {
-    for await (const rawChunk of stream) {
-      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-      totalBytes += chunk.length;
-      if (totalBytes > maxFileBytes) { abortedForSize = true; break; }
-      let start = 0;
-      while (start < chunk.length) {
-        const nl = chunk.indexOf(0x0a, start);
-        if (nl === -1) {
-          if (!skippingLongLine) {
-            const tail = chunk.subarray(start);
-            if (pendingBytes + tail.length > maxLineBytes) { pendingParts = []; pendingBytes = 0; skippingLongLine = true; }
-            else { pendingParts.push(tail); pendingBytes += tail.length; }
-          }
-          break;
-        }
-        const seg = chunk.subarray(start, nl);
-        start = nl + 1;
-        if (skippingLongLine) { skippingLongLine = false; continue; }
-        if (pendingBytes + seg.length > maxLineBytes) { pendingParts = []; pendingBytes = 0; continue; }
-        const fullBuf = pendingParts.length ? (pendingParts.push(seg), Buffer.concat(pendingParts, pendingBytes + seg.length)) : seg;
-        pendingParts = [];
-        pendingBytes = 0;
-        processLine(decoder.write(fullBuf) + decoder.end());
-      }
-    }
-    if (!abortedForSize && !skippingLongLine && pendingBytes > 0 && pendingBytes <= maxLineBytes) {
-      const tailBuf = pendingParts.length > 1 ? Buffer.concat(pendingParts, pendingBytes) : pendingParts[0];
-      processLine(decoder.write(tailBuf) + decoder.end());
-    }
-  } finally {
-    pendingParts = [];
-    stream.destroy();
-  }
-  if (abortedForSize) return null;
-
-  if (calls === 0) return null;
-  return {
-    cascadeId: String(id),
-    stepCount: Math.max(Number(stepCount || 0), maxStepIdx + 1),
-    lastModifiedSec: Math.max(Number(lastModifiedSec || 0), maxTsSec, Math.floor((info.mtimeMs || 0) / 1000)),
-    gmCount: calls,
-    subagent: Boolean(subagent),
-    workspace: String(workspace || ''),
-    parentId: String(parentId || ''),
-    calls,
-    days,
-  };
+  return readTranscriptUsageIncremental(id, info.path, {
+    stepCount,
+    lastModifiedSec,
+    subagent,
+    workspace,
+    parentId,
+    fallbackMtimeMs: Number(info.mtimeMs || 0),
+    effectiveStartIndex,
+    maxFileBytes,
+    maxLineBytes,
+  });
 }
 
 export async function resolveLocalTranscriptRollupRecord(ctx, onlyIfLarge = false) {
@@ -521,6 +454,7 @@ export async function resolveLocalTranscriptRollupRecord(ctx, onlyIfLarge = fals
     stepCount = 0,
     lastModifiedSec = 0,
     isForkConv = false,
+    allowForkTranscript = false,
     effSubagent = false,
     effParentId = '',
     workspace = '',
@@ -530,7 +464,7 @@ export async function resolveLocalTranscriptRollupRecord(ctx, onlyIfLarge = fals
     writeMeta = null,
     putUsageDiskCache = null,
   } = ctx || {};
-  if (scopeKey !== 'local' || isForkConv) return null;
+  if (scopeKey !== 'local' || (isForkConv && !allowForkTranscript)) return null;
   const homeDir = tel?._localConversationHomeDir || undefined;
   const tInfo = await resolveLocalTranscriptPath(id, homeDir);
   if (!tInfo) return null;
@@ -538,14 +472,16 @@ export async function resolveLocalTranscriptRollupRecord(ctx, onlyIfLarge = fals
   const rec = await analyzeLocalTranscriptForUsage(id, {
     stepCount,
     lastModifiedSec,
-    subagent: effSubagent,
+    subagent: isForkConv ? false : effSubagent,
     workspace,
-    parentId: effParentId,
+    parentId: isForkConv ? '' : effParentId,
     homeDir,
     transcriptInfo: tInfo,
   });
   if (!rec || !hasRealUsageRecord(rec)) return null;
-  applyRecordMeta(rec, workspace, effParentId, diskMeta);
+  applyRecordMeta(rec, workspace, isForkConv ? '' : effParentId, diskMeta);
+  const nextWriteMeta = isForkConv ? { ...(writeMeta || {}), wsResolved: 1, forkSliced: 1 } : writeMeta;
+  if (isForkConv) rec.forkSliced = 1;
   if (allowDiskCache && typeof putUsageDiskCache === 'function' && tel) {
     putUsageDiskCache(
       tel,
@@ -554,14 +490,14 @@ export async function resolveLocalTranscriptRollupRecord(ctx, onlyIfLarge = fals
       Math.max(lastModifiedSec, rec.lastModifiedSec),
       rec,
       scopeKey,
-      writeMeta
+      nextWriteMeta
     );
   }
   return {
     id,
     mode: 'full',
-    subagent: effSubagent,
-    ...(effParentId ? { parentId: effParentId } : {}),
+    subagent: isForkConv ? false : effSubagent,
+    ...(isForkConv || !effParentId ? {} : { parentId: effParentId }),
     ...(rec.workspace ? { workspace: rec.workspace } : {}),
     record: rec,
   };

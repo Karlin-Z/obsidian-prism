@@ -60,19 +60,20 @@ export function extractCheckpointPayload(step) {
   const typeStr = String(step.type || '');
   const stepCase = step.stepCase || step.step?.case || '';
   const hasCpObj = step.checkpoint && typeof step.checkpoint === 'object';
-  if (!/CHECKPOINT|COMPACT/i.test(typeStr) && stepCase !== 'checkpoint' && !hasCpObj) return null;
+  if (!/CHECKPOINT|COMPACT/i.test(typeStr) && typeStr !== 'CORTEX_STEP_TYPE_23' && Number(step.type) !== 23 && stepCase !== 'checkpoint' && !hasCpObj) return null;
   return (hasCpObj ? step.checkpoint : null) || (stepCase === 'checkpoint' && step.step?.value && typeof step.step.value === 'object' ? step.step.value : null) || {};
 }
 
 export function findPostChatCompaction(response, trajectory, steps, lastChatInfo, lastActiveAt) {
-  const totalSteps = Number(steps?.length) || 0;
+  const stepCount = Array.isArray(steps) ? steps.length : 0;
+  const totalSteps = Math.max(stepCount, safeNonNegInt(response?.numTotalSteps) || 0);
   let latestCp = null;
-  if (totalSteps > 0) {
+  if (stepCount > 0) {
     const lowerBound =
       lastChatInfo?.anchorStepIndex !== null && lastChatInfo?.anchorStepIndex !== undefined
         ? Math.max(0, lastChatInfo.anchorStepIndex)
-        : Math.max(0, totalSteps - 64);
-    for (let i = totalSteps - 1; i >= lowerBound; i--) {
+        : Math.max(0, stepCount - 64);
+    for (let i = stepCount - 1; i >= lowerBound; i--) {
       const step = steps[i];
       const cp = extractCheckpointPayload(step);
       if (!cp) continue;
@@ -133,7 +134,7 @@ export function findPostChatCompaction(response, trajectory, steps, lastChatInfo
   }
 
   if (maxCompactedIdx !== null) {
-    const stepAt = maxCompactedIdx < totalSteps ? steps[maxCompactedIdx] : null;
+    const stepAt = maxCompactedIdx < stepCount ? steps[maxCompactedIdx] : null;
     const stepTimeIso = firstValidIso(stepAt?.metadata?.completedAt, stepAt?.metadata?.startedAt, stepAt?.metadata?.createdAt, lastActiveAt);
     const stepMs = stepTimeIso ? Date.parse(stepTimeIso) : NaN;
     let idxAfter = false;
@@ -231,7 +232,7 @@ function scanValidPromptFallback(trajectory, steps, tokenCountFn) {
     if (chat && typeof chat === 'object' && chatPromptTokens(chat, tokenCountFn) !== null) {
       const gSteps = Array.isArray(g.stepIndices) ? g.stepIndices.map(safeNonNegInt).filter((i) => i !== null) : [];
       const genStepObjs = gSteps.map((i) => (i < (steps?.length || 0) ? steps[i] : null)).filter(Boolean);
-      const isCp = genStepObjs.length > 0 && genStepObjs.every((s) => /CHECKPOINT|COMPACT/i.test(String(s.type || '')) || s.stepCase === 'checkpoint' || Boolean(s.checkpoint && typeof s.checkpoint === 'object'));
+      const isCp = genStepObjs.length > 0 && genStepObjs.every((s) => /CHECKPOINT|COMPACT/i.test(String(s.type || '')) || String(s.type || '') === 'CORTEX_STEP_TYPE_23' || Number(s.type) === 23 || s.stepCase === 'checkpoint' || Boolean(s.checkpoint && typeof s.checkpoint === 'object'));
       const isFail = genStepObjs.length > 0 && genStepObjs.every((s) => isStepFailedOrCanceled(s.status));
       if (!isCp && !isFail) {
         const maxStepIndex = gSteps.length ? Math.max(...gSteps) : null;
@@ -275,6 +276,9 @@ export function resolveContextMetrics(response, trajectory, steps, lastChatInfo,
     modelEnum: routingMeta.modelEnum ?? null,
     routeMismatch: routingMeta.routeMismatch === true,
   } : {};
+  const stepCount = Array.isArray(steps) ? steps.length : 0;
+  const totalSteps = Math.max(stepCount, safeNonNegInt(response?.numTotalSteps) || 0);
+  const stepsOmitted = stepCount === 0 && totalSteps > 0;
   const rawIndices =
     response?.compactedAtStepIndices ??
     response?.compactionInfo?.compactedAtStepIndices ??
@@ -314,7 +318,7 @@ export function resolveContextMetrics(response, trajectory, steps, lastChatInfo,
   const rawUsageTokens = chatUsageContextTokens(usageChat, tokenCountFn);
   const validAnchor = validPromptInfo?.anchorStepIndex ?? lastChatWithCw?.anchorStepIndex ?? lastChatInfo?.anchorStepIndex ?? -1;
   const hasTrailingFailedStep = Boolean(
-    Array.isArray(steps) && steps.some((s, i) => i > validAnchor && !/CHECKPOINT|COMPACT/i.test(String(s?.type || '')) && isStepFailedOrCanceled(s?.status))
+    Array.isArray(steps) && steps.some((s, i) => i > validAnchor && !/CHECKPOINT|COMPACT/i.test(String(s?.type || '')) && String(s?.type || '') !== 'CORTEX_STEP_TYPE_23' && Number(s?.type) !== 23 && isStepFailedOrCanceled(s?.status))
   );
   const hasUnrecoveredFailure = Boolean(
     (validPromptInfo || lastChatWithCw?.chat) && (
@@ -374,7 +378,7 @@ export function resolveContextMetrics(response, trajectory, steps, lastChatInfo,
       latestCompaction &&
       !cwuAfterCompact &&
       !cwuSharpDrop &&
-      (cwuLastStepIdx === null || cwuLastStepIdx < latestCompaction.stepIndex)
+      ((!stepsOmitted && cwuLastStepIdx === null) || (cwuLastStepIdx !== null && cwuLastStepIdx < latestCompaction.stepIndex))
     );
 
     if (!blockFailedCwu && !chatStrictlyNewer && !cwuBeforeCompaction && (cwuAfterCompact || !lastChatHasCw || latestCompaction !== null || cwuNewerStep || cwuSameStep || cwuSharpDrop)) {
@@ -415,7 +419,7 @@ export function resolveContextMetrics(response, trajectory, steps, lastChatInfo,
       );
     }
     const prevUsed = tokenCountFn(lastChatCw?.estimatedTokensUsed) ?? tokenCountFn(fallbackCw?.estimatedTokensUsed);
-    const est = estimatePostCompactionTokens(latestCompaction, Number(steps?.length) || 0, prevUsed, fallbackMax);
+    const est = estimatePostCompactionTokens(latestCompaction, totalSteps, prevUsed, fallbackMax);
     return buildCtx(
       { estimatedTokensUsed: est, maxContextTokens: hostFallbackMax },
       {

@@ -11,6 +11,7 @@ import {
   normalizeGeneratorMetadataList,
 } from './ephemeral-fork.mjs';
 
+import { ELEMENT_RE } from './context.mjs';
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const STEP_STATUS_NAMES = Object.freeze({
@@ -130,7 +131,7 @@ export function normalizeApiProvider(provider, meta = {}) {
   if (/\bgpt\b|openai|\bo[134]\b/.test(hint)) {
     return 'API_PROVIDER_OPENAI';
   }
-  if (/\bgemini\b|neon|carbon|argon|hydrogen|helium|orchestrator/.test(hint) || Number(provider) === 24) {
+  if (/\bgemini\b|orchestrator/.test(hint) || ELEMENT_RE.test(hint) || Number(provider) === 24) {
     return 'API_PROVIDER_GOOGLE_GEMINI';
   }
   return typeof provider === 'string' ? provider : '';
@@ -190,6 +191,9 @@ export function normalizeRendererUserStatus(raw) {
         label: typeof cfg?.label === 'string' ? cfg.label : '',
         modelId: typeof cfg?.modelId === 'string' ? cfg.modelId : '',
         modelOrAlias: cfg?.modelOrAlias || undefined,
+        ...(typeof cfg?.provider === 'string' && cfg.provider ? { provider: cfg.provider } : {}),
+        ...(typeof cfg?.apiProvider === 'string' && cfg.apiProvider ? { apiProvider: cfg.apiProvider } : {}),
+        ...(typeof cfg?.apiProvider === 'number' && Number.isFinite(cfg.apiProvider) ? { apiProvider: cfg.apiProvider } : {}),
         quotaInfo: cfg?.quotaInfo
           ? {
               remainingFraction: cfg.quotaInfo.remainingFraction,
@@ -211,6 +215,7 @@ export function normalizeRendererUserStatus(raw) {
       ...(typeof us.isUsingLocalGeminiApiKey === 'boolean' ? { isUsingLocalGeminiApiKey: us.isUsingLocalGeminiApiKey } : {}),
       cascadeModelConfigData: { clientModelConfigs: configs },
     },
+    ...(Number.isSafeInteger(raw?.quotaEpoch) ? { quotaEpoch: raw.quotaEpoch } : {}),
     ...(quotaSummary && Array.isArray(quotaSummary.groups) && quotaSummary.groups.length > 0
       ? {
           quotaSummary,
@@ -314,12 +319,28 @@ export function normalizeRendererSummaries(raw) {
   return { trajectorySummaries: out, ...extraFields };
 }
 
+// A quota update belongs to this response only. Never pin it to a cached trajectory.
+export function cacheableTrajectory(data) {
+  if (!data?._rxQuota) return data;
+  const { _rxQuota, ...trajectory } = data;
+  return trajectory;
+}
+
+export function reuseTrajectory(cached, response) {
+  return response?._rxQuota ? { ...cached, _rxQuota: response._rxQuota } : cached;
+}
+
 export function normalizeRendererTrajectory(raw, cascadeId, modelLabelMap = null) {
+  const rx = raw?._rxQuota;
+  const summary = Number.isSafeInteger(rx?.at) && rx.at > 0 && Number.isSafeInteger(rx.epoch) && rx.epoch > 0
+    ? normalizeRendererQuotaSummary(rx.summary).response : null;
+  const update = summary?.groups.length ? { _rxQuota: { at: rx.at, epoch: rx.epoch, summary } } : {};
   if (raw && raw.unchanged === true) {
     const rs = raw.status, st = typeof rs === 'string' && rs ? rs : rs != null ? `CASCADE_RUN_STATUS_${String(rs)}` : null;
     const ns = optNonNegInt(raw.numTotalSteps), ng = optNonNegInt(raw.numTotalGeneratorMetadata), rts = optNonNegInt(raw.rawTotalSteps);
     const cwu = normalizeContextWindowUsage(raw.contextWindowUsage), cmp = normalizeCompactedIndices(raw.compactedAtStepIndices ?? raw.compactionInfo);
     return {
+      ...update,
       unchanged: true, status: st, cascadeId: String(cascadeId || '').toLowerCase(),
       ...(ns !== undefined ? { numTotalSteps: ns } : {}),
       ...(ng !== undefined ? { numTotalGeneratorMetadata: ng } : {}),
@@ -353,6 +374,7 @@ export function normalizeRendererTrajectory(raw, cascadeId, modelLabelMap = null
   const metadata = normalizeTrajectoryMeta(traj.metadata, protoTimestampToIso);
   const parentReferences = normalizeParentReferences(traj.parentReferences);
   return {
+    ...update,
     status,
     numTotalSteps: forkBase > 0 ? steps.length : baseTotalSteps,
     numTotalGeneratorMetadata: forkBase > 0 ? generatorMetadata.length : (numGm ?? generatorMetadata.length),

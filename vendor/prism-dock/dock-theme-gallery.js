@@ -81,13 +81,14 @@
     const el = elFactory(ctx), win = ctx.win || G.window || G, doc = ctx.doc || hostEl.ownerDocument || G.document;
     const covers = getCovers(win), uS = helpers.uiState || (helpers.uiState = {});
     for (const k of ['busy','uninstalling','progress','error','zipOpen','zipValue','slotReq','slotErr','optInstalled']) uS[k + 'Map'] = uS[k + 'Map'] || {};
+    if (!(uS.coverBlobStore instanceof Map)) uS.coverBlobStore = new Map();
     const tL = (k, v) => lt(ctx, k, v);
     const dv = (cls, props, ...kids) => el('div', { class: cls, ...props }, ...kids);
     const sp = (cls, text, props) => el('span', { class: cls, ...(text != null ? { text } : null), ...props });
     const bt = (cls, text, onClick, props) => el('button', { type: 'button', class: cls, text, ...(onClick ? { onClick } : null), ...props });
-    const coverLoader = Fn(covers?.createCoverLoader) ? covers.createCoverLoader(ctx, win) : null;
+    const coverLoader = Fn(covers?.createCoverLoader) ? covers.createCoverLoader(ctx, win, { blobStore: uS.coverBlobStore, getEpoch: () => Number(ctx.state?.dlcEpoch || 0) }) : null;
     const pollTimers = new Map();
-    let destroyed = false, activeSlotEl = null, activeSlotApi = null, slotReadyBound = false;
+    let destroyed = false, renderGen = 0, activeSlotEl = null, activeSlotApi = null, slotReadyBound = false;
     const getCfg = () => ctx.state?.config || ctx.config || {};
     const getCurT = () => S(getCfg().themeId || 'classic').trim() || 'classic';
     const getDlc = () => ctx.state?.dlcState || helpers.dlcState || {};
@@ -130,7 +131,8 @@
     const unmountAll = () => {
       destroyed = true; stopPoll(); cleanupSlot();
       if (uS.liveView?.hostEl === hostEl) uS.liveView = null;
-      try { coverLoader?.revokeAll?.(); } catch {}
+      const purge = ctx.state?.open === false || ctx.state?.destroyed === true;
+      try { coverLoader?.revokeAll?.({ purgeCache: purge }); } catch {}
       if (slotReadyBound && Fn(win?.removeEventListener)) { win.removeEventListener('ag-prism-theme-slot-ready', onSlotReady); slotReadyBound = false; }
     };
     const applyOptInstalled = (pid, tid, pack, res) => {
@@ -279,6 +281,7 @@
       finally { stopPoll(pid); uS.busyMap[pid] = false; }
       if (res?.ok) {
         uS.zipOpenMap[pid] = false; uS.errorMap[pid] = '';
+        coverLoader?.invalidate?.(tid);
         applyOptInstalled(pid, tid, pack, res);
         await switchTheme(tid);
         fetchDlc(true);
@@ -297,6 +300,7 @@
           const r = await ctx.callDock('dlc-uninstall', { id: pid, packId: pid });
           if (r?.ok !== false) {
             delete uS.optInstalledMap[pid];
+            coverLoader?.invalidate?.(tid);
             if (uS.detailThemeId === tid) { uS.detailThemeId = ''; ctx.onSubtabChange?.(''); }
             if (ctx.state) { ctx.state.dlcState = null; if (isCur) ctx.state.themeManifest = null; }
             uS.dlcFetched = false;
@@ -327,9 +331,10 @@
       const svg = covers?.renderThemeCover?.(doc, { themeId: tid, isDark, ...opts }) || null;
       if (svg) box.appendChild(svg);
       if (coverLoader && hasPoster(tid, pack)) {
+        const myGen = renderGen;
         const img = el('img', { class: 'pd-cover-img', alt: '', decoding: 'async', draggable: 'false', 'aria-hidden': 'true', 'data-testid': `pd-theme-poster-${tid}` });
         box.appendChild(img);
-        coverLoader.bindImage(box, img, tid, polarity);
+        coverLoader.bindImage(box, img, tid, polarity, { isStale: () => destroyed || myGen !== renderGen });
       }
       if (pills.length) box.appendChild(dv('pd-cover-badges', null, ...pills));
       return box;
@@ -490,6 +495,7 @@
       wrap.appendChild(body);
     };
     const renderInto = (container) => {
+      renderGen += 1;
       isDark = resolveDark(ctx, getCfg()); polarity = isDark ? 'dark' : 'light';
       cleanupSlot();
       while (container.firstChild) container.removeChild(container.firstChild);

@@ -24,7 +24,7 @@ const {
 } = require('./host-guard.cjs');
 const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 
-const SIDEBAR_LOCALES_9 = new Set(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR']);
+const SIDEBAR_LOCALES_9 = new Set(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru']);
 function normalizeSidebarLocale9(raw, detectSystemUiLocale) {
   let s = String(raw || '').trim();
   if (!s || s.toLowerCase() === 'auto') {
@@ -41,6 +41,7 @@ function normalizeSidebarLocale9(raw, detectSystemUiLocale) {
   if (lo.startsWith('tr') || lo === 'turkish' || lo === 'türkçe') return 'tr';
   if (lo.startsWith('vi') || lo === 'vietnamese' || lo === 'tiếng việt' || lo === 'tieng viet') return 'vi';
   if (lo === 'pt' || lo.startsWith('pt-') || lo === 'portuguese' || lo === 'português' || lo === 'portugues') return 'pt-BR';
+  if (lo === 'ru' || lo.startsWith('ru-') || lo === 'russian' || lo === 'русский' || lo === 'russkiy') return 'ru';
   if (lo.startsWith('en')) return 'en';
   return SIDEBAR_LOCALES_9.has(s) ? s : 'en';
 }
@@ -131,8 +132,9 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
     const serverMeta = ${metaJson};
     window.__agPrismOmniServerMeta = serverMeta;
 
-    if (!window.__agPrismOmniBridge || !window.__agPrismOmniBridge.__prismBridgeReady) {
-      try { window.__agPrismOmniBridge?.dispose?.(); } catch {}
+    const prevBridge = window.__agPrismOmniBridge;
+    if (!prevBridge || !prevBridge.__prismBridgeReady || typeof prevBridge.healWindowFocus !== 'function') {
+      try { prevBridge?.dispose?.(); } catch {}
       const pending = new Map();
       let seq = 0;
       const sendOmniRpc = (reqObj, timeoutMs = 15000) => {
@@ -172,6 +174,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
         getServerInfo: () => sendOmniRpc({ action: 'getServerInfo' }, 6000),
         resolvePath: (opts) => sendOmniRpc({ ...(typeof opts === 'string' ? { rawPath: opts } : opts), action: 'resolvePath' }, 8000),
         revealInFolder: (opts) => sendOmniRpc({ ...(typeof opts === 'string' ? { path: opts } : opts), action: 'revealInFolder' }, 10000),
+        healWindowFocus: (opts) => sendOmniRpc({ ...(opts || {}), action: 'healWindowFocus' }, 3000),
         openExternal: (opts) => sendOmniRpc({ ...(typeof opts === 'string' ? { target: opts } : opts), action: 'openExternal' }, 10000),
         readTextSlice: (opts) => sendOmniRpc({ ...(typeof opts === 'string' ? { path: opts } : opts), action: 'readTextSlice' }, 15000),
         resolve: (id, res) => {
@@ -190,7 +193,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
         },
       };
       window.__agPrismOmniBridge = bridge;
-      if (typeof window.__agPrismOmniResolve !== 'function') {
+      if (typeof window.__agPrismOmniResolve !== 'function' || (prevBridge && window.__agPrismOmniResolve === prevBridge.resolve)) {
         window.__agPrismOmniResolve = bridge.resolve;
       }
     }
@@ -253,20 +256,51 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
     }
   }
 
+  const REQUIRED_SIDEBAR_MODULES = Object.freeze([
+    '01-assets-and-css.js',
+    '02-helpers.js',
+    '03-ui-i18n-and-models.js',
+    '04-chat-isolation.js',
+    '05-host-rpc-ops.js',
+    '06-slots-and-chat-chrome.js',
+    '07-policy-and-attachments.js',
+    '08-pane-dock.js',
+    '09-modals-and-menus.js',
+    '10-list-renderer.js',
+    '11-home-renderer.js',
+  ]);
+
   function readCompiledSidebarClient(opts = null, targetLang = 'en') {
-    const sidebarPath = path.join(rootDir, 'vendor', 'sidebar-studio', 'sidebar-client.js');
+    const sidebarDir = path.join(rootDir, 'vendor', 'sidebar-studio');
+    const sidebarPath = path.join(sidebarDir, 'sidebar-client.js');
     if (!fs.existsSync(sidebarPath)) {
       return { minCode: '', codeHash: '' };
     }
-    const i18nPath = path.join(rootDir, 'vendor', 'sidebar-studio', 'sidebar-i18n.json');
+    const modDir = path.join(sidebarDir, 'modules');
+    const missingParts = REQUIRED_SIDEBAR_MODULES.filter((name) => {
+      try {
+        return !fs.statSync(path.join(modDir, name)).isFile();
+      } catch {
+        return true;
+      }
+    });
+    if (missingParts.length > 0) {
+      return { minCode: '', codeHash: '', missingParts };
+    }
+    const moduleEntries = REQUIRED_SIDEBAR_MODULES.map((name) => ({
+      rel: `vendor/sidebar-studio/modules/${name}`,
+      fullPath: path.join(modDir, name),
+    }));
+    const i18nPath = path.join(sidebarDir, 'sidebar-i18n.json');
     const hasI18n = fs.existsSync(i18nPath);
-    const sig = `${getFileSig(sidebarPath)}|${hasI18n ? getFileSig(i18nPath) : ''}|${targetLang}`;
+    const sigParts = [...moduleEntries.map((e) => getFileSig(e.fullPath)), getFileSig(sidebarPath), hasI18n ? getFileSig(i18nPath) : '', targetLang];
+    const sig = sigParts.join('|');
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('sidebar');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
-    const fileEntries = [{ rel: 'vendor/sidebar-studio/sidebar-client.js', fullPath: sidebarPath }];
+    const fileEntries = [...moduleEntries, { rel: 'vendor/sidebar-studio/sidebar-client.js', fullPath: sidebarPath }];
     if (hasI18n) {
       fileEntries.push({ rel: 'vendor/sidebar-studio/sidebar-i18n.json', fullPath: i18nPath });
     }
@@ -277,7 +311,9 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
       extraTag: `v2safe-${targetLang}`,
       opts,
       compileFn: () => {
-        const rawText = fs.readFileSync(sidebarPath, 'utf8');
+        const rawParts = moduleEntries.map((e) => fs.readFileSync(e.fullPath, 'utf8'));
+        rawParts.push(fs.readFileSync(sidebarPath, 'utf8'));
+        const rawText = rawParts.join('\n');
         if (!isSafeV2SidebarClientSource(rawText)) {
           return { minCode: '', codeHash: '' };
         }
@@ -320,6 +356,10 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
       codeHash = minCode ? computeHash(minCode) : '';
     } else {
       const compiled = readCompiledSidebarClient(resolvedOpts, targetLang);
+      if (compiled.missingParts && compiled.missingParts.length > 0) {
+        const errJson = serializeJsonForEval(`missing_sidebar_modules: ${compiled.missingParts.join(', ')}`);
+        return `(() => ({ ok: false, status: 'error', channel: 'sidebar', error: ${errJson} }))()`;
+      }
       minCode = compiled.minCode;
       codeHash = compiled.codeHash;
     }
@@ -401,6 +441,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
     const cleanupSidebarDom = (preserveRuntimeState = false) => {
       try { window.__agPrismSidebar?.destroy?.({ preserveRuntimeState: Boolean(preserveRuntimeState) }); } catch {}
       try { delete window.__agPrismSidebar; } catch {}
+      try { delete window.__agPrismSidebarParts; delete globalThis.__agPrismSidebarParts; } catch {}
       if (!preserveRuntimeState) { try { delete window.__agPrismSidebarI18n; } catch {} }
       try {
         document.getElementById('ag-prism-sidebar-studio-css')?.remove();
@@ -624,7 +665,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 }
 
 module.exports = {
-  normalizeCanonicalLocale: normalizeSidebarLocale9,
   isSafeV2SidebarClientSource,
   createCoreChannelBuilders,
 };

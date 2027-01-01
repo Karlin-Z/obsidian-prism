@@ -398,9 +398,12 @@
     return;
    }
 
+   const shownItems = [];
    const syncEmpty = () => {
-    const left = items.filter((it) => !it.failed);
-    if (!left.length && items.every((it) => it.hydrated)) card.hidden = true;
+    if (!shownItems.length) return;
+    if (shownItems.every((it) => it.hydrated) && !shownItems.some((it) => !it.failed && (it.thumbUrl || it.fullUrl))) {
+     card.hidden = true;
+    }
    };
    const openItem = (targetItem) => {
     Promise.all(items.map((it) => gallery.hydrateItem(it, it.cascadeId || cid))).then(() => {
@@ -458,6 +461,7 @@
 
    if (alive.length === 1) {
     const it = alive[0];
+    shownItems.push(it);
     const btn = mk('button', 'ag-cf-inline-single');
     btn.type = 'button'; btn.title = it.displayName || 'image';
     btn.style.aspectRatio = '16 / 9';
@@ -472,6 +476,7 @@
    const grid = mk('div', `ag-cf-inline-grid ${gridCls}`);
    for (let i = 0; i < showN; i++) {
     const it = alive[i];
+    shownItems.push(it);
     const cell = mk('button', 'ag-cf-inline-cell' + (showN === 3 && i === 0 ? ' is-hero' : ''));
     cell.type = 'button'; cell.title = it.displayName || 'image';
     cell.addEventListener('click', (ev) => { stopEv(ev); openItem(it); });
@@ -482,6 +487,7 @@
     grid.appendChild(cell);
    }
    card.appendChild(grid);
+   syncEmpty();
   }
 
   function syncStepMiniThumbs(steps, turnEl, cid, wsRoot, eager = true, nodeItemsMap = null, candPush = null) {
@@ -601,7 +607,12 @@
    if (dead || !Array.isArray(turns)) return excludeMap;
    pruneMountedCards(); ensureHoverDelegation();
    const lK = String(getLang() || 'en'), act = resolveActiveTurn(turns, opts), dirty = opts?.dirtyTurns || null, br = win?.__agPrismHostLsBridge;
-   const sameT = Boolean(dirty && prevTurns.length === turns.length && turns.every((el, idx) => el === prevTurns[idx]));
+   const forceFull = Boolean(opts?.forceFull), prevLen = prevTurns.length;
+   let prefixSame = Boolean(dirty && !forceFull && prevLen > 0 && turns.length >= prevLen);
+   if (prefixSame) {
+    for (let i = 0; i < prevLen; i++) if (turns[i] !== prevTurns[i]) { prefixSame = false; break; }
+   }
+   const sameT = prefixSame && turns.length === prevLen;
    prevTurns = turns.slice();
    const ga = (e, k) => String(e.getAttribute?.(k) || '').trim(), lc = (s) => (s ? String(s).toLowerCase() : '');
    for (let t = 0; t < turns.length; t++) {
@@ -609,9 +620,9 @@
     if (!turnEl || turnEl.closest?.(USER_EXCL)) continue;
     const isS = Boolean(turnEl === act || ga(turnEl, 'data-ag-turn-running') === '1'), isD = Boolean(dirty && dirty.has(turnEl));
     if (isS) settledTurns.delete(turnEl);
-    else {
-     const sd = settledTurns.get(turnEl);
-     if (sd && ((sameT && !isD && sd.lK === lK && sd.ea === eager) || (!isD && sd.key === turnCacheKey(turnEl, lK, eager)))) {
+    else if (!forceFull) {
+     const sd = settledTurns.get(turnEl), canReuse = sameT || (prefixSame && t < prevLen - 1);
+     if (sd && ((canReuse && !isD && sd.lK === lK && sd.ea === eager) || (!isD && sd.key === turnCacheKey(turnEl, lK, eager)))) {
       excludeMap.set(turnEl, sd.ex); if (sd.ps) preMap.set(turnEl, sd.ps); continue;
      }
     }

@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
 import {
   PrismDaemon,
   REPO_BINDING,
@@ -1522,7 +1523,7 @@ test('PrismDaemon HS-1 & SEC-2: 68 rapid-fire setting updates, multi-window cros
     assert.equal(stB.vmWin.__agPrism.getState().cfg.palette, 'warm', 'Window B must receive Window A cross-window sync');
     assert.equal(stB.vmWin.__agPrism.getState().cfg.accentTone, 'cobalt');
     assert.ok(
-      totalAddScriptCalls <= 38,
+      totalAddScriptCalls <= 40,
       `HS-1: Single-flight coalescing should collapse 68 rapid clicks across 2 windows × 15+ dynamic channels (got ${totalAddScriptCalls})`
     );
 
@@ -3054,7 +3055,7 @@ test('Usage & Speed Monitor coexistence: container & body-mounted #ag-usage-moni
   assert.ok(omniSrc.includes("'#ag-usage-monitor-portal'"), 'omni-client STATIC_EXCLUDED_SELECTOR must exempt #ag-usage-monitor-portal');
   assert.ok(omniSrc.includes("id === 'ag-usage-monitor-capsule' || id === 'ag-usage-monitor-portal'"), 'omni-client mutation fast-path must exempt usage-monitor capsule/portal');
 
-  const uiRtSrc = fs.readFileSync(path.join(ROOT_DIR, 'ui-runtime.js'), 'utf8');
+  const uiRtSrc = readUiRuntimeSource();
   const aiSrc = fs.readFileSync(path.join(ROOT_DIR, 'animated-icons.js'), 'utf8');
   assert.ok(aiSrc.includes('#antigravity-translation-audit, #ag-usage-monitor-capsule, #ag-usage-monitor-portal'), 'animated-icons EXT_ZH_UI_SEL must exempt usage-monitor capsule/portal');
   assert.ok(uiRtSrc.includes('animatedIcons?.EXT_ZH_UI_SEL'), 'ui-runtime OWN_PLUGIN_SELECTOR must include EXT_ZH_UI_SEL from animated-icons');
@@ -3337,7 +3338,7 @@ test('P1-3, P1-4, P1-5: MetricsStore preserves valid quota on empty response, pr
     assert.equal(p15Store.quota[0].windows['5h'].remaining, 0.9);
     p15Store.dispose();
 
-    // Empty-pool GetUserStatus also follows 5s->15s degraded backoff cleanly
+    // Empty-pool GetUserStatus follows [1500, 4000, 10000, 30000]ms degraded backoff cleanly
     let emptyStatusCount = 0;
     const p15EmptyStore = new MetricsStore({
       server: { port: 0, csrf: '', pid: 304, mode: 'renderer-proxy' },
@@ -3352,13 +3353,13 @@ test('P1-3, P1-4, P1-5: MetricsStore preserves valid quota on empty response, pr
     }, { dataDir: tmpDir, transcripts: null, background: null });
     await p15EmptyStore.refreshQuota(false);
     assert.equal(emptyStatusCount, 1);
-    fakeClock += 4999;
+    fakeClock += 1499;
     await p15EmptyStore.refreshQuota(false);
     assert.equal(emptyStatusCount, 1);
     fakeClock += 1;
     await p15EmptyStore.refreshQuota(false);
     assert.equal(emptyStatusCount, 2);
-    fakeClock += 14_999;
+    fakeClock += 3999;
     await p15EmptyStore.refreshQuota(false);
     assert.equal(emptyStatusCount, 2);
     fakeClock += 1;

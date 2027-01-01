@@ -8,6 +8,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { PURGE_DATA_FILES as MANIFEST_PURGE_DATA_FILES } from '../src/platform/install-manifest.cjs';
 import { collectNativePluginEntries, createInstallManifestPayload } from '../scripts/build-common.mjs';
+import { readCommonCs } from './helpers/read-cs-sources.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -119,13 +120,13 @@ test('CONFIG_SCHEMA is the single source of truth for DEFAULT_CONFIG, VALIDATORS
     'VALIDATORS derived from CONFIG_SCHEMA must match all inValidators !== false keys'
   );
   for (const key of requiredSchemaKeys) {
-    assert.equal(exampleCfg[key], schema[key].default, `config.example.json.${key} must match CONFIG_SCHEMA.${key}.default`);
+    assert.deepEqual(exampleCfg[key], schema[key].default, `config.example.json.${key} must match CONFIG_SCHEMA.${key}.default`);
   }
 
   // Every required entry in CONFIG_SCHEMA appears in DEFAULT_CONFIG with matching default
   for (const [key, def] of Object.entries(schema)) {
     if (!def.optional) {
-      assert.equal(cdp.DEFAULT_CONFIG[key], def.default, `DEFAULT_CONFIG.${key} must match CONFIG_SCHEMA.${key}.default`);
+      assert.deepEqual(cdp.DEFAULT_CONFIG[key], def.default, `DEFAULT_CONFIG.${key} must match CONFIG_SCHEMA.${key}.default`);
     } else {
       assert.equal(Object.prototype.hasOwnProperty.call(cdp.DEFAULT_CONFIG, key), false);
     }
@@ -236,6 +237,8 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'sideStage',
     'nativeSkin',
     'themePack',
+    'convReorder',
+    'holidaySnow',
   ];
 
   const descriptors = cdp.getChannelDescriptors();
@@ -593,9 +596,21 @@ test('Phase 4D: schema.cjs, settings-panel bridge, cdp.js zombie pruning, instal
   assert.equal(typeof processProbe.isPidAlive, 'function');
   assert.equal(processProbe.isPidAlive(process.pid), true);
   assert.equal(processProbe.isPidAlive(-1), false);
-  const installPluginSrc = fs.readFileSync(path.join(ROOT, 'tools', 'install-plugin.cjs'), 'utf8');
-  assert.equal(installPluginSrc.includes('patch-asar.cjs'), false, 'tools/install-plugin.cjs must not require patch-asar.cjs');
-  assert.ok(installPluginSrc.includes('src/platform/process-probe.cjs'));
+  const installPluginDir = path.join(ROOT, 'src', 'platform', 'install-plugin');
+  const installPluginModules = fs
+    .readdirSync(installPluginDir)
+    .filter((f) => f.endsWith('.cjs'))
+    .sort()
+    .map((f) => fs.readFileSync(path.join(installPluginDir, f), 'utf8'));
+  const installPluginSrc = [
+    fs.readFileSync(path.join(ROOT, 'tools', 'install-plugin.cjs'), 'utf8'),
+    ...installPluginModules,
+  ].join('\n');
+  assert.equal(installPluginSrc.includes('patch-asar.cjs'), false, 'install-plugin modules must not require patch-asar.cjs');
+  assert.ok(
+    installPluginSrc.includes('process-probe.cjs'),
+    'install-plugin modules must decouple via src/platform/process-probe.cjs'
+  );
 
   // 5) REMOVE_EXPRESSION cleans all 16 audited globals + data-ag-prism-lang, preserves host data-theme, and drops 5 zombie deletes
   for (const zombieDel of ['__agCsCrabAssets', '__agCsEffortCore', '__agCsMascotCore', '__agCsPerfAssets', '__opChromaGatesSession']) {
@@ -653,10 +668,10 @@ test('Phase 4D: schema.cjs, settings-panel bridge, cdp.js zombie pruning, instal
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 93 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 100 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 93, 'CONFIG_SCHEMA expected 93 keys');
+  assert.equal(allSchemaKeys.length, 100, 'CONFIG_SCHEMA expected 100 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -706,6 +721,8 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
     assert.match(src, patterns.configVersionDefault, `${label} must set default configVersion = 1`);
     defaults.pollIntervalMs = 2500;
     defaults.configVersion = 1;
+    defaults.effortMemoryMap = {};
+    defaults.themePrefs = {};
 
     // Bidirectional 1:1 parity for all non-optional keys & defaults and validators
     assert.deepEqual(Object.keys(defaults).sort(), Object.keys(cdp.DEFAULT_CONFIG).sort(), `${label} default keys must match DEFAULT_CONFIG 1:1`);
@@ -730,8 +747,8 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
     assert.deepEqual(boolToOnOff, expectedBoolToOnOff, `${label} coerceBoolToOnOff keys must match schema.cjs 100%`);
   };
 
-  const cdpCs = fs.readFileSync(path.join(ROOT, 'installer', 'common', 'CdpClient.cs'), 'utf8');
-  verifyNativeSchema('CdpClient.cs', cdpCs, {
+  const cdpCs = readCommonCs();
+  verifyNativeSchema('installer/common/*.cs', cdpCs, {
     enumBlock: /EnumSchemaSpecs\s*=\s*new\s+string\[,\]\s*\{([\s\S]*?)\n\s*\};/,
     enumRow: /\{\s*"([^"]+)",\s*"([^"]*)",\s*"([^"]+)"\s*\}/g,
     boolTrue: /BoolSchemaDefaultTrueKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
@@ -822,13 +839,13 @@ test('CONFIG_SCHEMA exclusion metadata stays 100% consistent and Ch9 + Prism Doc
   const cfgSchema = cdp.CONFIG_SCHEMA;
 
   const INTERNAL_ALIASES = new Set(['lang', 'homeMode', 'ripple', 'composer', 'promptStyle', 'sidebar']);
-  const DAEMON_ONLY_KEYS = new Set(['pollIntervalMs', 'configVersion', 'autoPromptCdpRelaunch', 'autoRelaunchOnBareLaunch', 'compatSeeded']);
+  const DAEMON_ONLY_KEYS = new Set(['pollIntervalMs', 'configVersion', 'autoPromptCdpRelaunch', 'autoRelaunchOnBareLaunch', 'compatSeeded', 'effortMemoryMap', 'themePrefs']);
   const RUNTIME_TOGGLE_KEYS = new Set(['themeOverride', 'themeId', 'showDownloadableContent', 'hiddenDockTabs', 'prismDockPinned']);
   const DOCK_ONLY_KEYS = new Set([
-    'userBubbleStyle', 'permissionIconTone', 'uiFontSize',
+    'userBubbleStyle', 'permissionIconTone', 'uiFontSize', 'chatFontWeight',
     'sidePanelVerticalTabs', 'customCss', 'uiFont', 'uiFontCustom',
     'terminalFont', 'terminalFontCustom', 'promptEnhancer', 'contextGuard',
-    'compactThreshold', 'telemetryMetrics', 'telemetryPassiveQuotaOnly', 'telemetrySpeedCard', 'telemetryCardOrder', 'telemetryVialMode', 'storageGuard', 'hostPerf', 'composerDrafts', 'inlineDiff', 'strictInputFocus', 'batterySaver', 'codexFlow', 'sideStage', 'sideStageMiniPod', 'nativeSkin', 'borealisHomePreset', 'themeAutoUpdate',
+    'compactThreshold', 'telemetryMetrics', 'telemetryPassiveQuotaOnly', 'telemetrySpeedCard', 'telemetryCardOrder', 'telemetryVialMode', 'storageGuard', 'hostPerf', 'composerDrafts', 'composerPrismRim', 'spinnerTone', 'titlebarIconBlend', 'inlineDiff', 'strictInputFocus', 'batterySaver', 'codexFlow', 'sideStage', 'sideStageMiniPod', 'nativeSkin', 'convReorder', 'borealisHomePreset', 'themeAutoUpdate', 'effortMemoryMap', 'themePrefs',
   ]);
 
   // Verify visualAccents channel tracks themeOverride for hot theme switching

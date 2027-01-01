@@ -11,6 +11,7 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 // Adding new ad-hoc files to the repository root fails this gate.
 const ALLOWED_ROOT_FILES = new Set([
   // Repository & package metadata
+  '.editorconfig',
   '.gitattributes',
   '.gitignore',
   'AGENTS.md',
@@ -21,7 +22,10 @@ const ALLOWED_ROOT_FILES = new Set([
   'README.md',
   'README.en.md',
   'THIRD_PARTY_NOTICES.md',
+  'biome.json',
   'config.example.json',
+  'jsconfig.json',
+  'package-lock.json',
   'package.json',
   'plugin.json',
   // Legacy runtime modules pending Phase 2 src/ consolidation
@@ -125,6 +129,7 @@ const ADR_FILES = [
   'docs/adr/ADR-009-ch25-ch26-gate-admission.md',
   'docs/adr/ADR-010-11-locales-gate-admission.md',
   'docs/adr/ADR-013-theme-pack-channel-and-borealis.md',
+  'docs/adr/ADR-014-12-locales-russian-gate-admission.md',
 ];
 
 test('Phase 1 directory hygiene: community docs live in .github/, multilingual docs in docs/, Windows bat scripts in scripts/win/, and root stays within allowlist', () => {

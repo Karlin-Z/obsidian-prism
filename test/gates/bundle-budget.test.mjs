@@ -9,10 +9,10 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const cdp = require(path.join(ROOT, 'cdp.js'));
 
-const CH1_HARD_LIMIT = 450000;
+const CH1_HARD_LIMIT = 512000;
 const BRIDGE_HARD_LIMIT = 36864;
 const CONFIG_REFRESH_HARD_LIMIT = 6144;
-const TARGET_LOCALES = ['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR'];
+const TARGET_LOCALES = ['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru'];
 
 function listTrackedFiles() {
   try {
@@ -46,7 +46,7 @@ function listTrackedFiles() {
   }
 }
 
-test('Law 4: Channel 1 (auto + 11 locales) < 450,000 B, pulse-vial-bridge.js < 36,864 B, incremental configRefresh < 6,144 B', () => {
+test('Law 4: Channel 1 (auto + 11 locales) < 512,000 B (500 KiB), pulse-vial-bridge.js < 36,864 B, incremental configRefresh < 6,144 B', () => {
   const summary = [];
   for (const locale of TARGET_LOCALES) {
     const expr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: locale });
@@ -124,12 +124,12 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
   const classicReport = cdp.getChannelBudgetReport({ ...allEnabledCfg, themeId: 'classic' }, { noDiskCache: true });
   assert.equal(classicReport.ok, true, `Classic over-budget channels: ${classicReport.overBudgetChannels.join(', ')}`);
   const classicById = new Map(classicReport.channels.map((c) => [c.id, c]));
-  const borealisUnsupportedMascot = new Set(['mascot', 'mascotBond']);
+  const extThemeUnsupported = new Set(['mascot', 'mascotBond', 'homeStudio', 'holidaySnow']);
   const lines = [];
   for (const ch of report.channels) {
-    if (borealisUnsupportedMascot.has(ch.id)) {
-      assert.equal(ch.enabled, false, `Channel ${ch.id} must be disabled (0 B) under Borealis (supportsMascot: false)`);
-      assert.equal(ch.bytes, 0, `Channel ${ch.id} must compile to 0 B under Borealis`);
+    if (extThemeUnsupported.has(ch.id)) {
+      assert.equal(ch.enabled, false, `Channel ${ch.id} must be disabled (0 B) under external theme`);
+      assert.equal(ch.bytes, 0, `Channel ${ch.id} must compile to 0 B under external theme`);
       const classicCh = classicById.get(ch.id);
       assert.ok(classicCh && classicCh.enabled && classicCh.bytes > 0, `Channel ${ch.id} expected enabled under classic theme`);
       assert.ok(
@@ -190,7 +190,7 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
     assert.equal(row.enabled, false);
     assert.equal(row.bytes, 0);
   }
-  for (const hostLoc of ['tr', 'vi', 'pt-BR']) {
+  for (const hostLoc of ['tr', 'vi', 'pt-BR', 'ru']) {
     const locI18nCfg = { ...allEnabledCfg, language: hostLoc, hostLocalization: 'on' };
     for (const id of ['hostI18n', 'swarmI18n']) {
       const ch = cdp.findChannel(id);

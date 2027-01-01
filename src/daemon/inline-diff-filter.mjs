@@ -108,11 +108,61 @@ function isAllowedGeminiSubpath(segs, geminiIdx) {
     return !isBlockedGeminiPluginSubpath(segs, geminiIdx);
   }
   if (s1 === 'config' && (s2 === 'skills' || s2 === 'rules')) return true;
-  if (s1 === 'antigravity' && (s2 === 'worktrees' || s2 === 'brain')) return true;
+  if (s1 === 'antigravity' && (s2 === 'worktrees' || s2 === 'workspace' || s2 === 'brain')) return true;
   if (s1 === 'antigravity' && s2 === 'conversations_archive' && segs.length === geminiIdx + 4) {
     const leaf = String(segs[geminiIdx + 3] || '').replace(/[. ]+$/, '');
     const ext = path.posix.extname(leaf);
     if (ext && ARCHIVE_TOPLEVEL_SCRIPT_EXTS.has(ext)) return true;
+  }
+  return false;
+}
+
+const AGENT_SKILL_DENIED_BASENAMES = new Set(['settings.json', 'settings.local.json', 'config.toml']);
+
+function hasCleanTailSegments(segs, segPairs, startIdx) {
+  if (startIdx >= segs.length) return false;
+  for (let k = startIdx; k < segs.length; k += 1) {
+    if (!segPairs[k].clean || segPairs[k].raw !== segPairs[k].clean) return false;
+  }
+  return true;
+}
+
+function hasNonDriveColonSegment(rawSegs) {
+  return rawSegs.some((seg, idx) => seg.includes(':') && !(idx === 0 && /^[a-z]:$/.test(seg)));
+}
+
+function hasCleanNonHiddenTail(segs, segPairs, startIdx) {
+  if (startIdx >= segs.length) return false;
+  for (let k = startIdx; k < segs.length; k += 1) {
+    if (!segPairs[k].clean || segPairs[k].raw !== segPairs[k].clean || segs[k].startsWith('.') || segPairs[k].raw.includes(':')) return false;
+  }
+  return true;
+}
+
+function isAllowedAgentDocSubpath(segs, segPairs, idx, seg) {
+  if (
+    segPairs[idx].raw !== seg ||
+    !hasCleanTailSegments(segs, segPairs, idx + 1)
+  ) {
+    return false;
+  }
+  const s1 = segs[idx + 1];
+  if (!s1) return false;
+  if (seg === '.gemini') {
+    if (s1 === 'gemini.md' && segs.length === idx + 2) return true;
+    if (s1 === 'plans') {
+      return hasCleanNonHiddenTail(segs, segPairs, idx + 2) && !AGENT_SKILL_DENIED_BASENAMES.has(segs[segs.length - 1]);
+    }
+    if (s1 === 'antigravity' && segs[idx + 2] === 'scratch') {
+      return hasCleanNonHiddenTail(segs, segPairs, idx + 3) && !AGENT_SKILL_DENIED_BASENAMES.has(segs[segs.length - 1]);
+    }
+    return isAllowedGeminiSubpath(segs, idx);
+  }
+  if (seg === '.codex' || seg === '.claude') {
+    const rootDoc = seg === '.codex' ? 'agents.md' : 'claude.md';
+    if (s1 === rootDoc && segs.length === idx + 2) return true;
+    if (s1 !== 'skills') return false;
+    return hasCleanNonHiddenTail(segs, segPairs, idx + 2) && !AGENT_SKILL_DENIED_BASENAMES.has(segs[segs.length - 1]);
   }
   return false;
 }
@@ -150,10 +200,11 @@ export function isSensitiveInlineDiffPath(filePath) {
     return true;
   }
   const rawSegs = lower.split('/').filter(Boolean);
-  const segPairs = rawSegs
-    .map((raw) => ({ raw, clean: raw.replace(/[. ]+$/, '') }))
-    .filter((p) => p.clean);
-  const segs = segPairs.map((p) => p.clean);
+  const segPairs = rawSegs.map((raw) => ({ raw, clean: raw.replace(/[. ]+$/, '') }));
+  // 严禁静默丢弃纯点/纯空格段（如 ... / .... / .. ）与非盘符段冒号（NTFS ADS :stream），防止绕过白名单与隐藏文件拦截
+  const colonSegs = lower.startsWith('file:///') ? lower.slice(8).split('/').filter(Boolean) : rawSegs;
+  if (hasNonDriveColonSegment(colonSegs) || segPairs.some((p) => !p.clean && p.raw !== '.')) return true;
+  const segs = segPairs.map((p) => p.clean || p.raw);
   const cleanRelPath = (lower.startsWith('/') ? '/' : '') + segs.join('/');
   if (
     cleanRelPath !== lower &&
@@ -164,15 +215,8 @@ export function isSensitiveInlineDiffPath(filePath) {
   }
   for (let i = 0; i < segs.length; i += 1) {
     const seg = segs[i];
-    if (seg === '.gemini') {
-      if (
-        segPairs[i].raw !== '.gemini' ||
-        (segPairs[i + 1] && segPairs[i + 1].raw !== segPairs[i + 1].clean) ||
-        (segPairs[i + 2] && segPairs[i + 2].raw !== segPairs[i + 2].clean) ||
-        !isAllowedGeminiSubpath(segs, i)
-      ) {
-        return true;
-      }
+    if (seg === '.gemini' || seg === '.codex' || seg === '.claude') {
+      if (!isAllowedAgentDocSubpath(segs, segPairs, i, seg)) return true;
       continue;
     }
     if (INLINE_DIFF_SENSITIVE_DIRS.has(seg)) return true;
@@ -283,15 +327,15 @@ export function resolveInlineDiffCandidatePath(rawUri) {
   if (hasBlockedInlineDiffUnc(candidatePath)) {
     return { ok: false, error: 'blocked_unc' };
   }
+  // 拦截 Windows NTFS 备用数据流（ADS，如 file.txt::$DATA），保持 invalid_uri 错误码契约
+  if (process.platform === 'win32' && /^[A-Za-z]:[\\/]/.test(candidatePath) && candidatePath.slice(2).includes(':')) {
+    return { ok: false, error: 'invalid_uri' };
+  }
   if (isSensitiveInlineDiffPath(candidatePath)) {
     return { ok: false, error: 'blocked_sensitive' };
   }
   if (process.platform === 'win32') {
     if (!/^[A-Za-z]:[\\/]/.test(candidatePath)) {
-      return { ok: false, error: 'invalid_uri' };
-    }
-    // 拦截 Windows NTFS 备用数据流（ADS，如 file.txt::$DATA）
-    if (candidatePath.slice(2).includes(':')) {
       return { ok: false, error: 'invalid_uri' };
     }
   } else {

@@ -20,6 +20,7 @@ import { MetricsStore } from '../vendor/pulse-dashboard/sidecars/panel/store.mjs
 import { TrajectoryReader } from '../vendor/pulse-dashboard/sidecars/panel/trajectory-reader.mjs';
 import { UsageLedger, DesktopUsage, LOCAL_SCOPE } from '../vendor/pulse-dashboard/sidecars/panel/usage.mjs';
 import { BackgroundStatistics } from '../vendor/pulse-dashboard/sidecars/panel/background-statistics.mjs';
+import { readSidebarClientSource } from './helpers/read-bundle-sources.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,7 +38,7 @@ function createSidebarClientHarness({
   wrapperSendImpl = null,
   rawSendImpl = null,
 } = {}) {
-  const clientCode = fs.readFileSync(SIDEBAR_CLIENT_FILE, 'utf8');
+  const clientCode = readSidebarClientSource(ROOT_DIR);
   const docListeners = new Map();
   const winListeners = new Map();
   const timers = new Map();
@@ -318,7 +319,7 @@ test('P1 sidebar-client: off-mode module self-protection mounts 0 listeners/time
   await Promise.resolve();
   assert.ok(h.win.__agPrismSidebarHostOps, '开启态应注册 window.__agPrismSidebarHostOps');
   assert.equal(h.getCounts().docListeners, 8, '开启态应挂载 8 个 document 监听');
-  assert.equal(h.getCounts().winListeners, 1, '开启态应挂载 1 个 window resize 监听');
+  assert.equal(h.getCounts().winListeners, 2, '开启态应挂载 2 个 window 监听 (resize + conv-state-change)');
   assert.equal(h.getCounts().storeSubCount, 1, '开启态应订阅 host.store');
   assert.equal(h.getCounts().routerSubCount, 1, '开启态应订阅 host.router');
   assert.notEqual(h.fakeLsWrapper.sendUserCascadeMessage, h.origWrapperSend, '开启态应挂载 wrapper sendGuard');
@@ -327,7 +328,7 @@ test('P1 sidebar-client: off-mode module self-protection mounts 0 listeners/time
   // 重复 sync('on') 必须幂等，不得重复注册监听或订阅
   h.win.__agPrismSidebar.sync({ sidebarStudio: 'on' });
   assert.equal(h.getCounts().docListeners, 8);
-  assert.equal(h.getCounts().winListeners, 1);
+  assert.equal(h.getCounts().winListeners, 2);
   assert.equal(h.getCounts().storeSubCount, 1);
   assert.equal(h.getCounts().routerSubCount, 1);
 

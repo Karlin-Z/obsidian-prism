@@ -6,6 +6,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -397,7 +398,7 @@ test('Issue #149 9-locale i18n copy (0 CJK in non-CJK) and settings-ext-beta4 ho
   const { CONFIG_SCHEMA } = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
   assert.equal(CONFIG_SCHEMA.homeGlow.default, true);
   assert.ok(/eco:F\(\{[^}]*homeGlow:!1/.test(fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-tab-appearance.js'), 'utf8')));
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const uiSrc = readUiRuntimeSource();
   assert.ok(uiSrc.includes("'homeGlow'"), 'ui-runtime.js must include homeGlow in BT_KEYS');
   assert.ok(uiSrc.includes('isGlowAllowed:'), 'ui-runtime.js must pass isGlowAllowed to home-ripple-host');
 

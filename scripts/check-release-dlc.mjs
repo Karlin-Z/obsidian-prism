@@ -2,12 +2,13 @@ import { DLC_MANIFEST_URL } from '../src/dlc/dlc-manager.mjs';
 import { sha256Hex, validateDlcPackManifest } from '../src/dlc/dlc-integrity.mjs';
 import { prepareDlcZipInstall } from '../src/dlc/dlc-paradigm.mjs';
 import {
+  DEFAULT_DLC_ZIP_TIMEOUT_MS,
   MAX_DLC_MANIFEST_BYTES, MAX_DLC_ZIP_BYTES, cancelRes, parseSafeZipBuffer,
   readResWithLimit, safeTrustedFetch, validateZipEntryPath,
 } from '../src/dlc/dlc-zip.mjs';
 
-async function readPublicAsset(url, cap) {
-  const response = await safeTrustedFetch(url);
+async function readPublicAsset(url, cap, timeoutMs = DEFAULT_DLC_ZIP_TIMEOUT_MS) {
+  const response = await safeTrustedFetch(url, { timeoutMs });
   if (!response.ok) {
     await cancelRes(response);
     throw new Error('HTTP ' + response.status);

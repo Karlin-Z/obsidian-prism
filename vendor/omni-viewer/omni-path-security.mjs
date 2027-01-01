@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const MAX_TEXT_SLICE_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_HEAD_BYTES = 262144;
 
-export const SUPPORTED_VIEWER_LANGS = Object.freeze(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR']);
+export const SUPPORTED_VIEWER_LANGS = Object.freeze(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr', 'vi', 'pt-BR', 'ru']);
 export function normalizeViewerLang(raw) {
   const s = String(raw || '').trim();
   if (!s) return 'zh-CN';
@@ -19,6 +19,7 @@ export function normalizeViewerLang(raw) {
   if (lo === 'tr' || lo.startsWith('tr-') || lo === 'turkish' || lo === 'türkçe') return 'tr';
   if (lo === 'vi' || lo.startsWith('vi-') || lo === 'vietnamese' || lo === 'tiếng việt' || lo === 'tieng viet') return 'vi';
   if (lo === 'pt' || lo.startsWith('pt-') || lo === 'portuguese' || lo === 'português' || lo === 'portugues') return 'pt-BR';
+  if (lo === 'ru' || lo.startsWith('ru-') || lo === 'russian' || lo === 'русский') return 'ru';
   return SUPPORTED_VIEWER_LANGS.includes(s) ? s : 'zh-CN';
 }
 
@@ -169,6 +170,7 @@ const SENSITIVE_SYS_SUFFIXES = Array.isArray(SENSITIVE_PATH_RULES.sysSuffixes)
   : [];
 
 const ARCHIVE_TOPLEVEL_SCRIPT_EXTS = new Set(['.mjs', '.js', '.cmd', '.sh', '.md']);
+const SCRATCH_DENIED_BASENAMES = new Set(['settings.json', 'settings.local.json', 'config.toml']);
 const BLOCKED_GEMINI_PLUGIN_SEGMENTS = new Set([
   'dlc',
   'wallpapers',
@@ -202,7 +204,7 @@ export function hasWindowsShortNameSegment(candidatePath) {
   return false;
 }
 
-function hasUserShortNameOutsideOsTmp(candidatePath) {
+export function hasUserShortNameOutsideOsTmp(candidatePath) {
   const s = String(candidatePath || '');
   if (!hasWindowsShortNameSegment(s)) return false;
   if (process.platform === 'win32') {
@@ -232,7 +234,22 @@ function isBlockedGeminiPluginSubpath(segs, geminiIdx) {
   return false;
 }
 
-function isAllowedGeminiSubpath(segs, geminiIdx) {
+export function hasNonDriveColonSegment(rawPathOrSegs) {
+  const segs = Array.isArray(rawPathOrSegs)
+    ? rawPathOrSegs
+    : String(rawPathOrSegs || '').replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean);
+  return segs.some((seg, idx) => seg.includes(':') && !(idx === 0 && /^[a-z]:$/.test(seg)));
+}
+
+function hasCleanNonHiddenTail(segs, segPairs, startIdx) {
+  if (startIdx >= segs.length) return false;
+  for (let k = startIdx; k < segs.length; k += 1) {
+    if (!segPairs[k].clean || segPairs[k].raw !== segPairs[k].clean || segs[k].startsWith('.') || segPairs[k].raw.includes(':')) return false;
+  }
+  return true;
+}
+
+function isAllowedGeminiSubpath(segs, geminiIdx, segPairs) {
   if (geminiIdx + 3 >= segs.length) return false;
   const s1 = segs[geminiIdx + 1];
   const s2 = segs[geminiIdx + 2];
@@ -240,7 +257,10 @@ function isAllowedGeminiSubpath(segs, geminiIdx) {
     return !isBlockedGeminiPluginSubpath(segs, geminiIdx);
   }
   if (s1 === 'config' && (s2 === 'skills' || s2 === 'rules')) return true;
-  if (s1 === 'antigravity' && (s2 === 'worktrees' || s2 === 'brain')) return true;
+  if (s1 === 'antigravity' && (s2 === 'worktrees' || s2 === 'workspace' || s2 === 'brain')) return true;
+  if (s1 === 'antigravity' && s2 === 'scratch') {
+    return hasCleanNonHiddenTail(segs, segPairs, geminiIdx + 3) && !SCRATCH_DENIED_BASENAMES.has(segs[segs.length - 1]);
+  }
   if (s1 === 'antigravity' && s2 === 'conversations_archive' && segs.length === geminiIdx + 4) {
     const leaf = String(segs[geminiIdx + 3] || '').replace(/[. ]+$/, '');
     const ext = path.posix.extname(leaf);
@@ -301,6 +321,16 @@ export function isBlockedUncPath(rawInput) {
     }
     return true;
   }
+  // 拦截单斜杠变体 NT 设备/对象管理器前缀（/?/、/./、\??\、/GLOBALROOT/Device/...），与 inline-diff-filter.mjs 对齐
+  if (/^[\\/](?:[?.]+[\\/])+/.test(s)) return true;
+  if (/^[\\/]globalroot[\\/]/i.test(s)) return true;
+  if (
+    /^[\\/](?:global(?:root)?[\\/]+)*(?:unc|device[\\/]+(?:mup|lanmanredirector|webdavredirector|hgfs|vmhgfs|vboxsvr))(?:[\\/]|$)/i.test(
+      s
+    )
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -342,10 +372,10 @@ export function isSensitiveFilePath(filePath) {
     return true;
   }
   const rawSegs = lower.split('/').filter(Boolean);
-  const segPairs = rawSegs
-    .map((raw) => ({ raw, clean: raw.replace(/[. ]+$/, '') }))
-    .filter((p) => p.clean);
-  const segs = segPairs.map((p) => p.clean);
+  const segPairs = rawSegs.map((raw) => ({ raw, clean: raw.replace(/[. ]+$/, '') }));
+  // 严禁静默丢弃纯点/纯空格段（如 ... / ....）与非盘符段冒号（NTFS ADS :stream），防绕过 .gemini 白名单与后缀检查
+  if (hasNonDriveColonSegment(lower.startsWith('file:///') ? lower.slice(8) : rawSegs) || segPairs.some((p) => !p.clean && p.raw !== '.')) return true;
+  const segs = segPairs.map((p) => p.clean || p.raw);
   const cleanRelPath = (lower.startsWith('/') ? '/' : '') + segs.join('/');
   if (
     cleanRelPath !== lower &&
@@ -356,17 +386,17 @@ export function isSensitiveFilePath(filePath) {
   for (let i = 0; i < segs.length; i += 1) {
     const seg = segs[i];
     if (seg === '.gemini') {
-      if (
-        segPairs[i].raw !== '.gemini' ||
-        (segPairs[i + 1] && segPairs[i + 1].raw !== segPairs[i + 1].clean) ||
-        (segPairs[i + 2] && segPairs[i + 2].raw !== segPairs[i + 2].clean) ||
-        !isAllowedGeminiSubpath(segs, i)
-      ) {
+      if (segPairs[i].raw !== '.gemini' || i + 1 >= segPairs.length) return true;
+      for (let k = i + 1; k < segPairs.length; k += 1) {
+        if (!segPairs[k].clean || segPairs[k].raw !== segPairs[k].clean) return true;
+      }
+      if (!isAllowedGeminiSubpath(segs, i, segPairs)) {
         return true;
       }
       continue;
     }
     if (SENSITIVE_DIR_SEGMENTS.has(seg)) return true;
+    if (seg === '.git') return true;
     if (seg === 'thought-translator' && basesToCheck.some((b) => b.endsWith('.json'))) return true;
   }
   for (const suffix of SENSITIVE_SYS_SUFFIXES) {
@@ -406,10 +436,19 @@ export function lookupMimeType(filePath, isBinary = false) {
   return isBinary ? 'application/octet-stream' : 'text/plain; charset=utf-8';
 }
 
+export const OMNI_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+export const OMNI_OPEN_NOFOLLOW_RDONLY =
+  fs.constants.O_RDONLY | (typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0);
+
+function hasDotDotSegment(rawPath) {
+  if (typeof rawPath !== 'string') return true;
+  return rawPath.split(/[\\/]+/).some((seg) => seg === '..');
+}
+
 // 解析本地路径、file:// URI 以及 #L10-L20 / :10:5 / (10,5) 行号定位
 export function parseRawPathInput(rawInput, workspaceHint = '') {
   let raw = String(rawInput || '').trim();
-  if (!raw || raw.includes('\0')) {
+  if (!raw || OMNI_CONTROL_CHAR_RE.test(raw) || /%00/i.test(raw)) {
     return { cleanPath: '', blockedUnc: false, lineStart: null, lineEnd: null, col: null };
   }
   if (isBlockedUncPath(raw)) {
@@ -432,25 +471,46 @@ export function parseRawPathInput(rawInput, workspaceHint = '') {
   }
 
   if (/^file:\/\//i.test(raw)) {
+    const afterScheme = raw.slice(7);
+    const rawPathPart = afterScheme.split(/[?#]/, 1)[0];
+    if (hasDotDotSegment(rawPathPart)) {
+      return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col: null };
+    }
+    let decodedPart;
+    try {
+      decodedPart = decodeURIComponent(rawPathPart);
+    } catch {
+      return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col: null };
+    }
+    if (!decodedPart || OMNI_CONTROL_CHAR_RE.test(decodedPart) || hasDotDotSegment(decodedPart)) {
+      return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col: null };
+    }
+    if (isBlockedUncPath(decodedPart) || (decodedPart.startsWith('/') && isBlockedUncPath(decodedPart.slice(1)))) {
+      return { cleanPath: '', blockedUnc: true, lineStart, lineEnd, col: null };
+    }
     try {
       const u = new URL(raw);
       raw = fileURLToPath(u);
     } catch {
-      try {
-        raw = decodeURIComponent(raw.replace(/^file:\/\/\/?/i, ''));
-      } catch {
-        return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col: null };
-      }
+      raw = decodedPart;
       if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(raw)) {
         raw = raw.slice(1);
       }
     }
   } else {
-    try {
-      if (/%[0-9A-Fa-f]{2}/.test(raw)) raw = decodeURIComponent(raw);
-    } catch {}
+    if (hasDotDotSegment(raw)) {
+      return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col: null };
+    }
+    // Native paths arrive already decoded by the caller. Preserve literal percent
+    // sequences in filenames while still rejecting ambiguous structural escapes.
+    if (/%(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)/i.test(raw) || hasDotDotSegment(raw.replace(/%2e/ig, '.'))) {
+      return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col: null };
+    }
   }
 
+  if (!raw || OMNI_CONTROL_CHAR_RE.test(raw) || hasDotDotSegment(raw)) {
+    return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col: null };
+  }
   if (isBlockedUncPath(raw)) {
     return { cleanPath: '', blockedUnc: true, lineStart, lineEnd, col: null };
   }
@@ -475,7 +535,9 @@ export function parseRawPathInput(rawInput, workspaceHint = '') {
   }
 
   raw = raw.trim();
-  if (!raw) return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col };
+  if (!raw || OMNI_CONTROL_CHAR_RE.test(raw) || hasDotDotSegment(raw)) {
+    return { cleanPath: '', blockedUnc: false, lineStart, lineEnd, col };
+  }
   if (isBlockedUncPath(raw)) {
     return { cleanPath: '', blockedUnc: true, lineStart, lineEnd, col };
   }
@@ -485,7 +547,9 @@ export function parseRawPathInput(rawInput, workspaceHint = '') {
     const parsedWs = /^file:\/\//i.test(workspaceHint.trim())
       ? parseRawPathInput(workspaceHint.trim(), '').cleanPath
       : workspaceHint.trim();
-    if (parsedWs && !isBlockedUncPath(parsedWs)) wsRoot = path.resolve(parsedWs);
+    if (parsedWs && !OMNI_CONTROL_CHAR_RE.test(parsedWs) && !hasDotDotSegment(parsedWs) && !isBlockedUncPath(parsedWs)) {
+      wsRoot = path.resolve(parsedWs);
+    }
   }
 
   let absPath;
@@ -550,37 +614,74 @@ export function trimIncompleteUtf8Tail(buf) {
   return len;
 }
 
+export function stripExtendedWinPrefix(p) {
+  const s = String(p || '');
+  if (/^\\\\\?\\[a-zA-Z]:\\/.test(s)) {
+    return s.slice(4);
+  }
+  return s;
+}
+
+export function canonicalizeRealPathSync(targetPath) {
+  const raw = String(targetPath || '');
+  if (!raw) return raw;
+  const fn = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native : fs.realpathSync;
+  try {
+    return stripExtendedWinPrefix(fn(raw));
+  } catch {
+    return path.resolve(raw);
+  }
+}
+
+export async function realpathNativeCleanAsync(targetPath) {
+  return stripExtendedWinPrefix(await fs.promises.realpath(targetPath));
+}
+
+export function etagMatchesHeader(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  const raw = String(ifNoneMatch).trim();
+  if (!raw) return false;
+  if (raw === '*') return true;
+  if (raw === etag) return true;
+  const normTarget = etag.startsWith('W/') ? etag.slice(2) : etag;
+  for (const part of raw.split(',')) {
+    const tok = part.trim();
+    if (!tok) continue;
+    const normTok = tok.startsWith('W/') ? tok.slice(2) : tok;
+    if (normTok === normTarget) return true;
+  }
+  return false;
+}
+
+function makeHttpError(statusCode, message, code = '') {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  if (code) err.code = code;
+  return err;
+}
+
 export async function resolveSafeFileRealPath(absPath, { allowDir = false } = {}) {
-  if (!absPath || isBlockedUncPath(absPath)) {
-    const err = new Error('Blocked unsafe or remote UNC path');
-    err.statusCode = 403;
-    throw err;
+  if (!absPath || isBlockedUncPath(absPath)) throw makeHttpError(403, 'Blocked unsafe or remote UNC path');
+  if (hasUserShortNameOutsideOsTmp(absPath) || hasNonDriveColonSegment(absPath) || isSensitiveFilePath(absPath)) throw makeHttpError(403, 'Access to sensitive file blocked');
+  let leafLstat;
+  try {
+    leafLstat = await fs.promises.lstat(absPath);
+  } catch (e) {
+    throw makeHttpError(404, 'Target file not found', e?.code || 'ENOENT');
   }
-  if (hasUserShortNameOutsideOsTmp(absPath) || isSensitiveFilePath(absPath)) {
-    const err = new Error('Access to sensitive file blocked');
-    err.statusCode = 403;
-    throw err;
-  }
+  if (leafLstat.isSymbolicLink()) throw makeHttpError(403, 'Access to symbolic link blocked');
   let realTarget;
   try {
-    realTarget = await fs.promises.realpath(absPath);
+    realTarget = await realpathNativeCleanAsync(absPath);
   } catch (e) {
-    const err = new Error('Target file not found');
-    err.code = e?.code || 'ENOENT';
-    err.statusCode = 404;
-    throw err;
+    throw makeHttpError(404, 'Target file not found', e?.code || 'ENOENT');
   }
-  if (isBlockedUncPath(realTarget) || hasWindowsShortNameSegment(realTarget) || isSensitiveFilePath(realTarget)) {
-    const err = new Error('Access to sensitive target blocked');
-    err.statusCode = 403;
-    throw err;
+  if (isBlockedUncPath(realTarget) || hasWindowsShortNameSegment(realTarget) || hasNonDriveColonSegment(realTarget) || isSensitiveFilePath(realTarget)) {
+    throw makeHttpError(403, 'Access to sensitive target blocked');
   }
-  const st = await fs.promises.stat(realTarget);
-  if (!st.isFile() && !(allowDir && st.isDirectory())) {
-    const err = new Error('Target is not a regular file');
-    err.statusCode = 400;
-    throw err;
-  }
+  const st = await fs.promises.lstat(realTarget);
+  if (st.isSymbolicLink()) throw makeHttpError(403, 'Access to symbolic link blocked');
+  if (!st.isFile() && !(allowDir && st.isDirectory())) throw makeHttpError(400, 'Target is not a regular file');
   return { realTarget, stat: st };
 }
 
@@ -600,7 +701,7 @@ export async function readSafeFileSlice(absPath, offset = 0, maxBytes = DEFAULT_
   let fh = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      fh = await fs.promises.open(realTarget, 'r');
+      fh = await fs.promises.open(realTarget, OMNI_OPEN_NOFOLLOW_RDONLY);
       break;
     } catch (e) {
       if (attempt < 2 && (e?.code === 'EBUSY' || e?.code === 'EPERM')) {
@@ -612,6 +713,12 @@ export async function readSafeFileSlice(absPath, offset = 0, maxBytes = DEFAULT_
   }
   let bytesRead = 0;
   try {
+    const fdStat = await fh.stat();
+    if (!fdStat.isFile() || (st.ino && fdStat.ino && (fdStat.ino !== st.ino || fdStat.dev !== st.dev))) {
+      const err = new Error('Target changed during read');
+      err.statusCode = 403;
+      throw err;
+    }
     if (toRead > 0) {
       const res = await fh.read(buf, 0, toRead, safeOffset);
       bytesRead = res.bytesRead;

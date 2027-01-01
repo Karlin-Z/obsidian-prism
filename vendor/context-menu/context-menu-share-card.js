@@ -4,40 +4,18 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
-  const LOGICAL_WIDTH = 780;
-  const DPR = 2;
-  const MAX_LOGICAL_HEIGHT = 8000;
-  const PORTAL_ID = 'ag-prism-overlay-portal';
-  const STYLE_ID = 'ag-prism-share-card-css';
-  const NO_TR_ATTRS = [
-    ['translate', 'no'], ['data-no-translate', 'true'], ['data-ag-localization-skip', 'true'],
-    ['data-agy-no-translate', 'true'], ['data-antigravity-zh-skip', '1'],
-    ['data-ag-no-i18n', ''], ['data-agi18n-ignore', 'true'], ['data-ag-owned', '1'],
-  ];
-
+  const LW = 780, DPR = 2, MH = 8000, PORTAL_ID = 'ag-prism-overlay-portal', STYLE_ID = 'ag-prism-share-card-css';
+  const NO_TR_ATTRS = 'translate:no,data-no-translate:true,data-ag-localization-skip:true,data-agy-no-translate:true,data-antigravity-zh-skip:1,data-ag-no-i18n:,data-agi18n-ignore:true,data-ag-owned:1,data-ag-prism-theme-pack-owned:1'.split(',').map((s) => s.split(':'));
   const SHARE_THEMES = Object.freeze({
-    obsidian: Object.freeze({
-      outerBg: '#0E0E11', cardBg: '#141418', cardBorder: 'rgba(255,255,255,0.09)',
-      headerText: '#F4F4F6', bodyText: '#D6D7DE', mutedText: '#8B8E9B',
-      userPillBg: 'rgba(255,255,255,0.06)', codeBg: '#0A0A0D', codeBorder: 'rgba(255,255,255,0.07)',
-      divider: 'rgba(255,255,255,0.07)', kw: '#C4B5FD', str: '#86EFAC', num: '#FCD34D', cmt: '#6B7280',
-    }),
-    porcelain: Object.freeze({
-      outerBg: '#F6F8FC', cardBg: '#FFFFFF', cardBorder: 'rgba(15,23,42,0.08)',
-      headerText: '#0F172A', bodyText: '#334155', mutedText: '#64748B',
-      userPillBg: '#EEF2F7', codeBg: '#F1F5F9', codeBorder: 'rgba(15,23,42,0.08)',
-      divider: 'rgba(15,23,42,0.07)', kw: '#6D28D9', str: '#15803D', num: '#B45309', cmt: '#94A3B8',
-    }),
+    obsidian: Object.freeze({ outerBg: '#0E0E11', cardBg: '#141418', cardBorder: 'rgba(255,255,255,0.09)', headerText: '#F4F4F6', bodyText: '#D6D7DE', mutedText: '#8B8E9B', userPillBg: 'rgba(255,255,255,0.06)', codeBg: '#0A0A0D', codeBorder: 'rgba(255,255,255,0.07)', divider: 'rgba(255,255,255,0.07)', kw: '#C4B5FD', str: '#86EFAC', num: '#FCD34D', cmt: '#6B7280' }),
+    porcelain: Object.freeze({ outerBg: '#F6F8FC', cardBg: '#FFFFFF', cardBorder: 'rgba(15,23,42,0.08)', headerText: '#0F172A', bodyText: '#334155', mutedText: '#64748B', userPillBg: '#EEF2F7', codeBg: '#F1F5F9', codeBorder: 'rgba(15,23,42,0.08)', divider: 'rgba(15,23,42,0.07)', kw: '#6D28D9', str: '#15803D', num: '#B45309', cmt: '#94A3B8' }),
   });
-
-  const KEYWORDS = new Set([
-    'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'import', 'from', 'export',
-    'default', 'class', 'extends', 'async', 'await', 'try', 'catch', 'finally', 'throw', 'new', 'true', 'false',
-    'null', 'undefined', 'def', 'fn', 'pub', 'struct', 'impl', 'match', 'type', 'interface',
-  ]);
+  const KEYWORDS = new Set('const,let,var,function,return,if,else,for,while,import,from,export,default,class,extends,async,await,try,catch,finally,throw,new,true,false,null,undefined,def,fn,pub,struct,impl,match,type,interface'.split(','));
 
   const SHARE_CSS = [
     '.ag-prism-share-backdrop{position:fixed;inset:0;z-index:9994;display:flex;align-items:center;justify-content:center;padding:24px;background:color-mix(in srgb,var(--ag-prism-bg-canvas,#0e0e11) 62%,transparent);backdrop-filter:blur(10px);pointer-events:auto;}',
+    'html[data-ag-cs-style]:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-perf-mode="eco"],[data-ag-cs-motion="off"]) .ag-prism-share-backdrop{backdrop-filter:none!important;}',
+    'html[data-ag-theme-id]:not([data-ag-theme-id="classic"]) .ag-prism-share-backdrop{background:var(--ag-prism-bg-scrim,var(--scrim,rgba(8,9,12,.62)));backdrop-filter:var(--ag-prism-scrim-backdrop,none);}',
     '.ag-prism-share-dialog{position:relative;width:min(880px,94vw);max-height:88vh;display:flex;flex-direction:column;border-radius:16px;background:var(--ag-prism-bg-elevated,#16161b);border:1px solid var(--ag-prism-border-default,rgba(255,255,255,0.12));box-shadow:var(--ag-prism-shadow-popover,0 18px 48px rgba(0,0,0,0.45)),inset 0 1px 0 var(--ag-prism-glass-sheen,rgba(255,255,255,0.08));color:var(--ag-prism-text-primary,#f4f4f6);font-family:var(--ag-prism-font-sans,system-ui,sans-serif);}',
     '.ag-prism-share-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--ag-prism-border-subtle,rgba(255,255,255,0.07));}',
     '.ag-prism-share-title{font-size:14px;font-weight:600;line-height:1.3;}',
@@ -217,111 +195,62 @@
   }
 
   function renderShareCardCanvas(turns, opts = {}) {
-    const doc = opts.doc || G.document;
-    const themeName = opts.theme === 'porcelain' ? 'porcelain' : 'obsidian';
-    const pal = SHARE_THEMES[themeName];
-    const lang = opts.lang || 'en';
-    const list = Array.isArray(turns) ? turns : [];
-    const padOuter = 28, padCard = 28, contentW = LOGICAL_WIDTH - (padOuter + padCard) * 2;
-    const probeCtx = doc?.createElement?.('canvas')?.getContext?.('2d') || null;
-    const layout = [];
-    let y = padOuter + padCard, truncated = false;
-
-    for (let ti = 0; ti < list.length && !truncated; ti += 1) {
-      const turn = list[ti];
-      if (!turn) continue;
-      if (ti > 0) { layout.push({ kind: 'divider', y: y + 6 }); y += 22; }
-      const role = turn.role === 'user' ? t(lang, 'userRole') : t(lang, 'assistantRole');
-      layout.push({ kind: 'role', y, role, title: turn.title || '' });
+    const doc = opts.doc || G.document, tn = opts.theme === 'porcelain' ? 'porcelain' : 'obsidian', pal = SHARE_THEMES[tn], lang = opts.lang || 'en', list = Array.isArray(turns) ? turns : [];
+    const pO = 28, pC = 28, cW = LW - (pO + pC) * 2, pCtx = doc?.createElement?.('canvas')?.getContext?.('2d') || null, lay = [];
+    let y = pO + pC, trunc = false;
+    for (let ti = 0; ti < list.length && !trunc; ti += 1) {
+      const turn = list[ti]; if (!turn) continue;
+      if (ti > 0) { lay.push({ k: 'div', y: y + 6 }); y += 22; }
+      lay.push({ k: 'role', y, role: turn.role === 'user' ? t(lang, 'userRole') : t(lang, 'assistantRole'), title: turn.title || '' });
       y += 30;
       for (const blk of parseTurnBlocks(turn)) {
-        if (y > MAX_LOGICAL_HEIGHT - 120) { truncated = true; break; }
+        if (y > MH - 120) { trunc = true; break; }
         if (blk.kind === 'text') {
-          if (probeCtx) probeCtx.font = '14px system-ui, -apple-system, sans-serif';
-          for (const rawLine of blk.lines) {
-            for (const wl of wrapLine(probeCtx, rawLine, contentW)) {
-              if (y > MAX_LOGICAL_HEIGHT - 100) { truncated = true; break; }
-              layout.push({ kind: 'textLine', y, text: wl });
-              y += 22;
-            }
-            if (truncated) break;
-          }
+          if (pCtx) pCtx.font = '14px system-ui,-apple-system,sans-serif';
+          for (const rl of blk.lines) { for (const wl of wrapLine(pCtx, rl, cW)) { if (y > MH - 100) { trunc = true; break; } lay.push({ k: 'txt', y, text: wl }); y += 22; } if (trunc) break; }
           y += 6;
         } else {
-          const codeLines = [];
-          if (probeCtx) probeCtx.font = '12.5px ui-monospace, Consolas, monospace';
-          for (const cl of blk.lines.slice(0, 80)) for (const wl of wrapLine(probeCtx, cl, contentW - 24)) codeLines.push(wl);
-          const boxH = 20 + codeLines.length * 19;
-          if (y + boxH > MAX_LOGICAL_HEIGHT - 80) { truncated = true; break; }
-          layout.push({ kind: 'codeBox', y, h: boxH, lines: codeLines });
-          y += boxH + 12;
+          const cl = []; if (pCtx) pCtx.font = '12.5px ui-monospace,Consolas,monospace';
+          for (const l of blk.lines.slice(0, 80)) for (const wl of wrapLine(pCtx, l, cW - 24)) cl.push(wl);
+          const bH = 20 + cl.length * 19;
+          if (y + bH > MH - 80) { trunc = true; break; }
+          lay.push({ k: 'code', y, h: bH, lines: cl }); y += bH + 12;
         }
       }
       const imgs = Array.isArray(turn.images) ? turn.images.filter((im) => im && (im.bitmap || im.canvas || im.img)) : [];
-      if (!truncated && imgs.length > 0 && y + 116 <= MAX_LOGICAL_HEIGHT - 80) {
-        layout.push({ kind: 'thumbs', y, imgs: imgs.slice(0, 6) });
-        y += 108;
-      }
+      if (!trunc && imgs.length && y + 116 <= MH - 80) { lay.push({ k: 'thm', y, imgs: imgs.slice(0, 6) }); y += 108; }
     }
-
-    const logicalH = Math.min(MAX_LOGICAL_HEIGHT, Math.max(180, y + 22 + padOuter));
-    const canvas = doc.createElement('canvas');
-    canvas.width = LOGICAL_WIDTH * DPR;
-    canvas.height = logicalH * DPR;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return { canvas, logicalWidth: LOGICAL_WIDTH, logicalHeight: logicalH, truncated };
-
-    ctx.scale(DPR, DPR);
-    ctx.fillStyle = pal.outerBg;
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, logicalH);
-    drawRoundedRect(ctx, padOuter, padOuter, LOGICAL_WIDTH - padOuter * 2, logicalH - padOuter * 2, 16);
-    ctx.fillStyle = pal.cardBg; ctx.fill();
-    ctx.strokeStyle = pal.cardBorder; ctx.lineWidth = 1; ctx.stroke();
-
-    const baseX = padOuter + padCard;
-    for (const item of layout) {
-      if (item.kind === 'divider') {
-        ctx.fillStyle = pal.divider;
-        ctx.fillRect(baseX, item.y, contentW, 1);
-      } else if (item.kind === 'role') {
-        ctx.font = '600 12px system-ui, -apple-system, sans-serif';
-        const label = item.title ? `${item.role} - ${item.title}` : item.role;
-        const w = Math.min(contentW, (ctx.measureText ? ctx.measureText(label).width : label.length * 8) + 18);
-        drawRoundedRect(ctx, baseX, item.y, w, 22, 6);
-        ctx.fillStyle = pal.userPillBg; ctx.fill();
-        ctx.fillStyle = pal.headerText; ctx.fillText(label, baseX + 9, item.y + 15);
-      } else if (item.kind === 'textLine') {
-        ctx.font = '14px system-ui, -apple-system, sans-serif';
-        ctx.fillStyle = pal.bodyText; ctx.fillText(item.text, baseX, item.y + 15);
-      } else if (item.kind === 'codeBox') {
-        drawRoundedRect(ctx, baseX, item.y, contentW, item.h, 10);
-        ctx.fillStyle = pal.codeBg; ctx.fill();
-        ctx.strokeStyle = pal.codeBorder; ctx.stroke();
-        ctx.font = '12.5px ui-monospace, Consolas, monospace';
-        for (let li = 0; li < item.lines.length; li += 1) {
-          let tx = baseX + 12;
-          const ty = item.y + 22 + li * 19;
-          for (const tk of tokenizeCodeLine(item.lines[li])) {
-            ctx.fillStyle = pal[tk.kind] || pal.bodyText;
-            ctx.fillText(tk.text, tx, ty);
-            tx += ctx.measureText ? ctx.measureText(tk.text).width : tk.text.length * 7.2;
-          }
+    const lH = Math.min(MH, Math.max(180, y + 22 + pO)), cv = doc.createElement('canvas');
+    cv.width = LW * DPR; cv.height = lH * DPR;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return { canvas: cv, logicalWidth: LW, logicalHeight: lH, truncated: trunc };
+    ctx.scale(DPR, DPR); ctx.fillStyle = pal.outerBg; ctx.fillRect(0, 0, LW, lH);
+    drawRoundedRect(ctx, pO, pO, LW - pO * 2, lH - pO * 2, 16);
+    ctx.fillStyle = pal.cardBg; ctx.fill(); ctx.strokeStyle = pal.cardBorder; ctx.lineWidth = 1; ctx.stroke();
+    const bX = pO + pC;
+    for (const it of lay) {
+      if (it.k === 'div') { ctx.fillStyle = pal.divider; ctx.fillRect(bX, it.y, cW, 1); }
+      else if (it.k === 'role') {
+        ctx.font = '600 12px system-ui,-apple-system,sans-serif';
+        const lbl = it.title ? `${it.role} - ${it.title}` : it.role, w = Math.min(cW, (ctx.measureText ? ctx.measureText(lbl).width : lbl.length * 8) + 18);
+        drawRoundedRect(ctx, bX, it.y, w, 22, 6); ctx.fillStyle = pal.userPillBg; ctx.fill(); ctx.fillStyle = pal.headerText; ctx.fillText(lbl, bX + 9, it.y + 15);
+      } else if (it.k === 'txt') { ctx.font = '14px system-ui,-apple-system,sans-serif'; ctx.fillStyle = pal.bodyText; ctx.fillText(it.text, bX, it.y + 15); }
+      else if (it.k === 'code') {
+        drawRoundedRect(ctx, bX, it.y, cW, it.h, 10); ctx.fillStyle = pal.codeBg; ctx.fill(); ctx.strokeStyle = pal.codeBorder; ctx.stroke();
+        ctx.font = '12.5px ui-monospace,Consolas,monospace';
+        for (let li = 0; li < it.lines.length; li++) {
+          let tx = bX + 12, ty = it.y + 22 + li * 19;
+          for (const tk of tokenizeCodeLine(it.lines[li])) { ctx.fillStyle = pal[tk.kind] || pal.bodyText; ctx.fillText(tk.text, tx, ty); tx += ctx.measureText ? ctx.measureText(tk.text).width : tk.text.length * 7.2; }
         }
-      } else if (item.kind === 'thumbs') {
-        for (let ii = 0; ii < item.imgs.length; ii += 1) {
-          const src = item.imgs[ii].bitmap || item.imgs[ii].canvas || item.imgs[ii].img;
-          const tx = baseX + ii * 100;
-          ctx.save();
-          drawRoundedRect(ctx, tx, item.y, 92, 92, 10);
-          ctx.clip();
-          try { ctx.drawImage(src, tx, item.y, 92, 92); } catch {}
-          ctx.restore();
+      } else if (it.k === 'thm') {
+        for (let ii = 0; ii < it.imgs.length; ii++) {
+          const src = it.imgs[ii].bitmap || it.imgs[ii].canvas || it.imgs[ii].img, tx = bX + ii * 100;
+          ctx.save(); drawRoundedRect(ctx, tx, it.y, 92, 92, 10); ctx.clip(); try { ctx.drawImage(src, tx, it.y, 92, 92); } catch {} ctx.restore();
         }
       }
     }
-
-    if (truncated) { ctx.font = '12px system-ui, sans-serif'; ctx.fillStyle = pal.mutedText; ctx.fillText('...', baseX, logicalH - padOuter - 28); }
-    return { canvas, logicalWidth: LOGICAL_WIDTH, logicalHeight: logicalH, truncated, theme: themeName };
+    if (trunc) { ctx.font = '12px system-ui,sans-serif'; ctx.fillStyle = pal.mutedText; ctx.fillText('...', bX, lH - pO - 28); }
+    return { canvas: cv, logicalWidth: LW, logicalHeight: lH, truncated: trunc, theme: tn };
   }
 
   function computeClipboardLineDiff(blockText, clipText) {
@@ -500,7 +429,8 @@
     ensureShareStyles(doc);
     const { bd, dlg, destroy: rm } = makeModalShell(doc, alt || 'Image', '', t(lang, 'close'));
     dlg.style.width = 'auto';
-    bd.setAttribute('role', 'dialog'); bd.setAttribute('aria-modal', 'true');
+    bd.setAttribute('data-ag-ext-plugin', '1');
+    dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true');
     const img = mk(doc, 'img', '');
     img.src = src; img.alt = alt || 'image';
     img.style.cssText = 'max-width:88vw;max-height:78vh;object-fit:contain;border-radius:12px;display:block;';
@@ -630,7 +560,7 @@
   }
 
   const api = {
-    SHARE_THEMES, LOGICAL_WIDTH, DPR, MAX_LOGICAL_HEIGHT,
+    SHARE_THEMES, LOGICAL_WIDTH: LW, DPR, MAX_LOGICAL_HEIGHT: MH,
     cleanExportText, exportTurnsToMarkdown, tokenizeCodeLine, renderShareCardCanvas,
     computeClipboardLineDiff, saveCodeBlockToFile, copyShareCardToClipboard, saveShareCardPng,
     copyImageToClipboard, saveImageToFile, openImageLightboxFallback,

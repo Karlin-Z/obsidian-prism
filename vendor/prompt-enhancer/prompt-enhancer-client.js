@@ -171,7 +171,7 @@ if (isFn(lex.update)) lex.update(run, { discrete: true }); else run();
 return handled !== false && sameEditorText(panelApi().readEditor(ed), text);
 })) return true;
 if (T(() => isFn(doc?.execCommand) && selAll() && (T(() => doc.execCommand('selectAll', false)), doc.execCommand('insertText', false, text)))) return true;
-return Boolean(T(() => { ed.textContent = text; if ('__lexicalTextContent' in ed) T(() => { ed.__lexicalTextContent = text; }); dispatchInput(win, ed, text); return true; }));
+return Boolean(T(() => { ed.textContent = text; if (!ed.__lexicalEditor && '__lexicalTextContent' in ed) T(() => { ed.__lexicalTextContent = text; }); dispatchInput(win, ed, text); return true; }));
 }
 function createRuntime(env = {}) {
 const win = env.window || env.win || G, doc = env.document || env.doc || win?.document || null, panel = panelApi();

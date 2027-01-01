@@ -444,8 +444,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
       ? await runLiveProbe({ port: args.port, shellOnly: args.shellOnly })
       : runSnapshotProbe(args.snapshot, { strictAll: args.strictAll, shellOnly: args.shellOnly });
     console.log(args.json ? JSON.stringify(report, null, 2) : formatCompatReport(report));
-    if (report.overallStatus === PROBE_STATUSES.BROKEN_CRITICAL) process.exit(2);
-    if (args.failOnFallback && report.overallStatus === PROBE_STATUSES.FALLBACK_ONLY) process.exit(1);
+    if (report.overallStatus === PROBE_STATUSES.BROKEN_CRITICAL) process.exitCode = 2;
+    else if (args.failOnFallback && report.overallStatus === PROBE_STATUSES.FALLBACK_ONLY) process.exitCode = 1;
   })().catch((err) => {
     console.error(`[compat:probe] ${err.message}`);
     process.exit(1);

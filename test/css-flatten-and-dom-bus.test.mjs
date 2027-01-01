@@ -7,6 +7,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
+import { readUiRuntimeSource } from './helpers/read-ui-runtime.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -635,7 +636,7 @@ test('Issue #97 flexible model selector width, Blink CSS pruning, scoped motion=
   assert.equal(css.includes('data-ag-cs-stream-active="1"'), false, 'style.css must not toggle backdrop-filter on transient stream-active');
 
   // ui-runtime.js motion="off" has ZERO universal * wildcard injection
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const uiSrc = readUiRuntimeSource();
   assert.equal(uiSrc.includes('& *::before,& *::after'), false, 'ui-runtime.js must not inject full-tree * wildcard CSS for motion="off"');
   assert.equal(domBusMod.MOTION_OFF_SCOPED_CSS.includes('*'), false, 'dom-bus MOTION_OFF_SCOPED_CSS must contain 0 universal * selectors');
 
@@ -661,7 +662,7 @@ test('Issue #97 flexible model selector width, Blink CSS pruning, scoped motion=
   // Budgets check
   const ch1Bytes = Buffer.byteLength(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }, { noDiskCache: true }), 'utf8');
   const refBytes = Buffer.byteLength(cdp.buildConfigRefreshExpression({ performanceMode: 'performance' }), 'utf8');
-  assert.ok(ch1Bytes < 450000, `Ch1 auto ${ch1Bytes} B must stay < 450,000 B`);
+  assert.ok(ch1Bytes < 512000, `Ch1 auto ${ch1Bytes} B must stay < 512,000 B`);
   assert.ok(refBytes < 6144, `configRefresh ${refBytes} B must stay < 6,144 B`);
 });
 
@@ -780,8 +781,8 @@ test('Wave P3-B (Refs #151): two-tier top-level :is() expansion eliminates runti
   );
 
   // 3) 真实 Ch1 VM 沙盒验证：加载期一次性展开进 adoptedStyleSheets，universal-via-:is 降至 0，总 universal 降幅 >= 85%
-  const tokenCss = fs.readFileSync(path.join(ROOT, 'src', 'theme', 'prism-theme-tokens.css'), 'utf8');
-  const rawStyleCss = tokenCss + '\n' + fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const rawStyleCss = ['src/theme/prism-theme-tokens.css', 'style.css', 'src/theme/step-expand.css']
+    .map(rel => fs.readFileSync(path.join(ROOT, rel), 'utf8')).join('\n');
   const flatMin = cssPack.minifyCss(flattenNestedCss(cssPack.minifyCss(rawStyleCss)));
   const countBuckets = (css) => {
     const counts = { id: 0, class: 0, attr: 0, tag: 0, 'universal-via-:is': 0, 'universal-other': 0 };
@@ -820,7 +821,7 @@ test('Wave P3-B (Refs #151): two-tier top-level :is() expansion eliminates runti
   assert.ok(staticBuckets['universal-via-:is'] >= 150, `Static flatMin keeps compact :is() (${staticBuckets['universal-via-:is']}) for 0 Ch1 bloat`);
 
   const exprAuto = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }, { noDiskCache: true });
-  assert.ok(Buffer.byteLength(exprAuto, 'utf8') <= 450000, `Ch1[auto] (${Buffer.byteLength(exprAuto, 'utf8')} B) must stay <= 450,000 B`);
+  assert.ok(Buffer.byteLength(exprAuto, 'utf8') <= 512000, `Ch1[auto] (${Buffer.byteLength(exprAuto, 'utf8')} B) must stay <= 512,000 B`);
 
   const sheets = [];
   class MockCSSStyleSheet { replaceSync(txt) { this.cssText = txt; } }

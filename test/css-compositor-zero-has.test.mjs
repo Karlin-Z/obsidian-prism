@@ -4,17 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import { readSidebarClientSource } from './helpers/read-bundle-sources.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
 const STYLE_PATH = path.join(ROOT, 'style.css');
 const UPSTREAM_PATH = path.join(ROOT, 'vendor', 'effort-slider', 'upstream-client.js');
-const SIDEBAR_PATH = path.join(ROOT, 'vendor', 'sidebar-studio', 'sidebar-client.js');
 
 const styleBuf = fs.readFileSync(STYLE_PATH);
 const styleCss = styleBuf.toString('utf8');
 const upstreamSrc = fs.readFileSync(UPSTREAM_PATH, 'utf8');
-const sidebarSrc = fs.readFileSync(SIDEBAR_PATH, 'utf8');
+const sidebarSrc = readSidebarClientSource(ROOT);
 const upstreamMod = require(UPSTREAM_PATH);
 const cdp = require(path.join(ROOT, 'cdp.js'));
 const { minifyCss, flattenNestedCss } = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
@@ -228,7 +228,7 @@ test('2. All target animations use pure GPU compositor transform/opacity while p
 
   // Overview shell stays free of static idle will-change; running-only ::after promotes opacity to compositor
   const ovShellLine = styleCss.split('\n').find((l) => l.includes('& [data-ag-cs-overview-shell="1"]{')) || '';
-  const ovBrLine = styleCss.split('\n').find((l) => l.includes('[data-ag-overview-running="1"]::after') && l.includes('ag-ov-br 4s ease-in-out infinite')) || '';
+  const ovBrLine = styleCss.split('\n').find((l) => l.includes('ag-ov-br 4s ease-in-out infinite') && l.includes('[data-ag-overview-running="1"]')) || '';
   assert.ok(ovShellLine.includes('isolation:isolate;'), 'overview shell must set isolation:isolate');
   assert.equal(ovShellLine.includes('will-change'), false, 'idle overview shell must not declare static will-change');
   assert.ok(ovBrLine.includes('contain:paint;transform:translateZ(0);'), 'ag-ov-br::after must isolate paint & promote compositor layer');
@@ -881,7 +881,9 @@ test('MRI Top 3 & PR #193 CSS decoupling: 0 universal * selectors in style.css &
   assert.equal(styleCss.includes('data-ag-cs-win-blur'), false, 'style.css must contain 0 data-ag-cs-win-blur selectors');
   assert.equal(styleCss.includes('data-ag-cs-resizing'), false, 'style.css must contain 0 data-ag-cs-resizing selectors');
   assert.ok(
-    flatStyleCss.includes('html[data-ag-cs-style][data-ag-cs-blur-p="1"] [data-testid="status-loading-spinner"]::before'),
+    flatStyleCss.includes('html[data-ag-cs-style][data-ag-cs-blur-p="1"]') &&
+      flatStyleCss.includes('[data-testid="status-loading-spinner"]::before') &&
+      flatStyleCss.includes('animation-play-state:paused!important'),
     'flattened style.css must pause performance-mode animations via decoupled data-ag-cs-blur-p="1"'
   );
   assert.ok(

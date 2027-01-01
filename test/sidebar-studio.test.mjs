@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { listJsFilesSorted, readSidebarClientSource } from './helpers/read-bundle-sources.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2039,7 +2040,7 @@ test('a rejected host reservation is resumable without wedging the service queue
 });
 
 test('sidebar-studio modules enforce local source hygiene, zero global writes, and 7 performance CSS laws', () => {
-  const files = [SERVICE_FILE, STATE_MACHINE_FILE, LIVE_ADAPTER_FILE, CLIENT_FILE];
+  const files = [SERVICE_FILE, STATE_MACHINE_FILE, LIVE_ADAPTER_FILE, ...listJsFilesSorted(path.resolve(__dirname, '../vendor/sidebar-studio/modules')), CLIENT_FILE];
   const banned = [
     new RegExp(['work', 'space_', 'program'].join(''), 'i'),
     new RegExp(['Users', 'Administrator'].join('\\\\'), 'i'),
@@ -2056,7 +2057,7 @@ test('sidebar-studio modules enforce local source hygiene, zero global writes, a
       assert.equal(re.test(src), false, `${path.basename(filePath)} 不得包含本机隐私路径或凭据 (${re})`);
     }
   }
-  const clientSrc = fs.readFileSync(CLIENT_FILE, 'utf8');
+  const clientSrc = readSidebarClientSource(path.resolve(__dirname, '..'));
   assert.ok(clientSrc.includes('SIDEBAR_STUDIO_CLIENT_V2'), 'v2 客户端必须携带 SIDEBAR_STUDIO_CLIENT_V2 标记');
   assert.equal(/\bsetPrefValues?\s*\(/.test(clientSrc), false, 'v2 客户端严禁出现 setPrefValue/setPrefValues');
   assert.equal(/:has\s*\(/.test(clientSrc), false, 'v2 客户端 CSS 严禁使用 :has()');
@@ -2250,7 +2251,7 @@ test('sidebar-service rejects v2-shaped persisted JSON missing explicit schemaVe
 });
 
 test('v2 sidebar-client enforces zero-empty-screen circuit breaker, honest non-fake session reservation, PSP proxy, and clean destroy', async () => {
-  const clientSrc = fs.readFileSync(CLIENT_FILE, 'utf8');
+  const clientSrc = readSidebarClientSource(path.resolve(__dirname, '..'));
   assert.doesNotThrow(() => new vm.Script(clientSrc));
 
   // 最小化 DOM 模拟环境以验证熔断器、PSP 代理与原子 destroy()
@@ -2582,7 +2583,7 @@ test('cdp.buildSidebarStudioExpression builds clean v2 bridge without legacy v1 
 });
 
 test('v2 sidebar-client bridges real native 4-getter PSP protobuf enums and lsClient startCascade/sendUserCascadeMessage', async () => {
-  const clientCode = fs.readFileSync(CLIENT_FILE, 'utf8');
+  const clientCode = readSidebarClientSource(path.resolve(__dirname, '..'));
   const startCalls = [];
   const sendCalls = [];
   const dispatched = [];
@@ -2940,7 +2941,7 @@ test('Chat sidebar full CRUD: pin/rename/archive/restore/delete sessions and fol
 });
 
 test('v2 sidebar-client enforces web-like Knowledge/Spark MCP+hooks+tools isolation and guards follow-up Chat sends without touching Code', async () => {
-  const clientCode = fs.readFileSync(CLIENT_FILE, 'utf8');
+  const clientCode = readSidebarClientSource(path.resolve(__dirname, '..'));
   const startCalls = [];
   const rawSendCalls = [];
   const wrapperSendCalls = [];
@@ -3199,7 +3200,7 @@ test('prefs.chatPolicy persists Pure/Spark whitelist toggles atomically with san
 });
 
 test('v2 sidebar-client dynamically resolves plugin/MCP whitelists and honors Pure zeroTools without hardcoded private names', async () => {
-  const clientCode = fs.readFileSync(CLIENT_FILE, 'utf8');
+  const clientCode = readSidebarClientSource(path.resolve(__dirname, '..'));
   const startCalls = [];
   const fakeLsClient = {
     getAllPlugins: async () => ({
@@ -3971,7 +3972,7 @@ test('live-host-adapter enforces isScopeIsolated shared-path linkage, UNC/drive-
 });
 
 test('Issue #78 + PR #77: sidebar-client matches data-ag-cs-theme=light, body.theme-light, alabaster lightPreset & offloads heavy GPU blur', async () => {
-  const clientSrc = fs.readFileSync(CLIENT_FILE, 'utf8');
+  const clientSrc = readSidebarClientSource(path.resolve(__dirname, '..'));
 
   // 1) PR #77 GPU blur offload invariants
   assert.equal(clientSrc.includes('feGaussianBlur'), false, 'sidebar-client.js must not ship 11-filter feGaussianBlur SVG');
@@ -3991,16 +3992,15 @@ test('Issue #78 + PR #77: sidebar-client matches data-ag-cs-theme=light, body.th
 
   const baseLightRule = rules.find((r) => r.includes('--ag-sb-canvas:#ffffff'));
   assert.ok(baseLightRule, 'light base token rule must exist');
-  for (const sel of ['html.light', 'html[data-theme="light"]', 'html[data-ag-cs-theme="light"]', 'body:is(.theme-light,.light-theme,.light)']) {
-    assert.ok(baseLightRule.includes(sel), `light base tokens must match ${sel}`);
-  }
+  assert.ok(baseLightRule.startsWith('html[data-ag-cs-theme="light"]{'), 'light base tokens must use html[data-ag-cs-theme="light"] single source');
+  assert.equal(baseLightRule.includes('body:is(.theme-light'), false, 'light base tokens must not use body OR tear selector');
   assert.ok(baseLightRule.includes('--ag-sb-focus-shadow:'), 'light base tokens must override focus shadow');
 
   const warmLightRule = rules.find((r) => r.includes('--ag-sb-canvas:#faf8f5'));
   assert.ok(warmLightRule, 'warm/alabaster light token rule must exist');
-  assert.ok(warmLightRule.includes('[data-ag-cs-theme="light"]'), 'warm/alabaster rule must match data-ag-cs-theme="light"');
+  assert.ok(warmLightRule.includes('html[data-ag-cs-theme="light"]'), 'warm/alabaster rule must match html[data-ag-cs-theme="light"]');
   assert.ok(warmLightRule.includes('[data-ag-cs-palette="obsidian"][data-ag-cs-light-preset="alabaster"]'), 'warm/alabaster rule must cover obsidian + alabaster lightPreset');
-  assert.ok(warmLightRule.includes('body:is(.theme-light,.light-theme,.light)'), 'warm/alabaster rule must also cover body.theme-light');
+  assert.equal(warmLightRule.includes('body:is(.theme-light'), false, 'warm/alabaster rule must not use body OR tear selector');
 
   const lightOnlyFragments = [
     '.ag-prism-chat-aura[data-kind="knowledge"] .ag-prism-orb-a',
@@ -4014,10 +4014,10 @@ test('Issue #78 + PR #77: sidebar-client matches data-ag-cs-theme=light, body.th
     '.ag-prism-switch[data-checked="1"]::after',
   ];
   for (const frag of lightOnlyFragments) {
-    const line = rules.find((r) => r.includes(frag) && (r.includes('html.light') || r.includes('[data-ag-cs-theme="light"]')));
+    const line = rules.find((r) => r.includes(frag) && r.includes('html[data-ag-cs-theme="light"]'));
     assert.ok(line, `light override rule for ${frag} must exist`);
     assert.ok(line.includes('html[data-ag-cs-theme="light"]'), `${frag} light rule must match html[data-ag-cs-theme="light"]`);
-    assert.ok(line.includes('body:is(.theme-light,.light-theme,.light)'), `${frag} light rule must match body.theme-light`);
+    assert.equal(line.includes('body:is(.theme-light'), false, `${frag} light rule must not use body OR tear selector`);
   }
 
   const focusRule = rules.find((r) => r.includes('.surface-composer-card:focus-within'));
@@ -4211,7 +4211,7 @@ test('Issue #78 + PR #77: sidebar-client matches data-ag-cs-theme=light, body.th
 });
 
 test('PR #154: lock unavailable/zero-quota models, auto-pick first available, toggle model menu closed on second click, locale toast & stopPropagation on sidebar contextmenu', async () => {
-  const clientSrc = fs.readFileSync(CLIENT_FILE, 'utf8');
+  const clientSrc = readSidebarClientSource(path.resolve(__dirname, '..'));
 
   const makeInteractiveNode = (tagName = 'DIV') => {
     const attrs = new Map();
@@ -4563,5 +4563,342 @@ test('PR #154: lock unavailable/zero-quota models, auto-pick first available, to
     }
   } finally {
     sandbox.__agPrismSidebar.destroy();
+  }
+});
+
+test('[TH-003] sidebar-client discovers agentMgr via Fiber and overrides stale cloud notFullyIdle to idle when live agent is IDLE', async () => {
+  const clientSrc = readSidebarClientSource(path.resolve(__dirname, '..'));
+  let storeSub = null;
+  const rootEl = {
+    id: 'root',
+    __reactFiber$test: {
+      tag: 10,
+      memoizedProps: {
+        value: {
+          store: {
+            getState: () => ({
+              trajectorySummaries: {
+                summaries: {
+                  'cloud-stale-1': { summary: 'Cloud Stale', cloud: true, notFullyIdle: true, status: 1, lastModifiedTime: Date.now() },
+                  'cloud-live-2': { summary: 'Cloud Live', cloud: true, notFullyIdle: true, status: 2, lastModifiedTime: Date.now() },
+                },
+              },
+              models: { visibleModelConfigs: [] },
+            }),
+            subscribe: (fn) => { storeSub = fn; return () => {}; },
+          },
+        },
+      },
+      child: {
+        tag: 10,
+        memoizedProps: {
+          value: {
+            peek: (cid) => ({
+              getState: () => (cid === 'cloud-stale-1' ? { status: 1, fullyIdle: true } : { status: 2, fullyIdle: false }),
+            }),
+          },
+        },
+      },
+    },
+  };
+  const syncedCatalogs = [];
+  const doc = {
+    hidden: false,
+    documentElement: { getAttribute: () => null, setAttribute: () => {}, removeAttribute: () => {}, classList: { contains: () => false, add: () => {}, remove: () => {} } },
+    body: { classList: { contains: () => false }, appendChild: () => {} },
+    head: { appendChild: () => {} },
+    getElementById: (id) => (id === 'root' ? rootEl : null),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: () => ({ style: {}, setAttribute: () => {}, appendChild: () => {}, remove: () => {} }),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const sandbox = {
+    window: null, globalThis: null, document: doc, navigator: { language: 'en' },
+    location: { href: 'http://127.0.0.1:8686/', pathname: '/' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setTimeout, clearTimeout, requestAnimationFrame: (fn) => setTimeout(fn, 0), cancelAnimationFrame: (t) => clearTimeout(t),
+    __agPrismSidebarBridge: {
+      isOnline: () => true,
+      call: async (req) => {
+        if (req?.action === 'sync-catalog' && Array.isArray(req.payload?.catalog?.items)) syncedCatalogs.push(req.payload.catalog.items);
+        return { ok: true, snapshot: { schemaVersion: 2, activeMode: 'code', catalogHealth: 'loading', assignments: {}, knowledgeFolders: [], sparkProjects: [], chatSidebar: { knowledge: { rootItems: [], folders: [] }, spark: { projects: [] }, archived: [] } } };
+      },
+    },
+    __agPrism: { getState: () => ({ cfg: { sidebarStudio: 'on' } }) },
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  vm.runInNewContext(clientSrc, sandbox);
+  try {
+    await new Promise((r) => setTimeout(r, 80));
+    storeSub?.();
+    await new Promise((r) => setTimeout(r, 200));
+    const latest = syncedCatalogs[syncedCatalogs.length - 1] || [];
+    const staleItem = latest.find((x) => x.cascadeId === 'cloud-stale-1');
+    const liveItem = latest.find((x) => x.cascadeId === 'cloud-live-2');
+    assert.ok(staleItem && liveItem, 'Both cloud summaries must be synced to catalog');
+    assert.equal(staleItem.status, 'idle', 'Stale notFullyIdle cloud chat must resolve to idle when agentMgr.peek reports IDLE');
+    assert.equal(liveItem.status, 'running', 'Actively running cloud chat must remain running');
+  } finally {
+    sandbox.__agPrismSidebar?.destroy?.();
+  }
+});
+
+test('Issue #585: passive host-route tolerates brand-new draft chats, flushes live catalog ahead of navigate, and silences spurious NOT_FOUND/STALE toasts while preserving strict explicit navigate', async () => {
+  // 1) Service + state-machine contract: explicit navigate stays strict NOT_FOUND, passive host-route tolerates unindexed draft (unless hidden/wrong-mode)
+  const env = makeTempEnv('ag-prism-i585-');
+  const service = new SidebarStudioService({
+    statePath: env.statePath,
+    sparkRoot: env.sparkRoot,
+    knowledgeRoot: env.knowledgeRoot,
+    hostAdapter: createLiveHostAdapter(),
+  });
+  try {
+    const syncRes = await service.handleRpc({
+      version: 2,
+      action: 'sync-catalog',
+      payload: {
+        catalog: {
+          health: 'ready',
+          items: [
+            { cascadeId: 'code-existing-1', title: 'Existing Code', updatedAt: 1000 },
+            { cascadeId: 'code-hidden-1', title: 'Hidden Code', hidden: true, updatedAt: 900 },
+          ],
+        },
+      },
+    });
+    assert.equal(syncRes.ok, true);
+    const st0 = await service.handleRpc({ version: 2, action: 'get-state', payload: {} });
+    assert.equal(st0.ok, true);
+    assert.equal(st0.snapshot.activeMode, 'code');
+
+    // Explicit navigate to unindexed conversation MUST still reject NOT_FOUND
+    const explicitMiss = await service.handleRpc({
+      version: 2,
+      action: 'navigate',
+      payload: { mode: 'code', view: '/c/brand-new-draft', navRev: st0.snapshot.navRev },
+    });
+    assert.equal(explicitMiss.ok, false);
+    assert.equal(explicitMiss.error.code, ERROR_CODES.NOT_FOUND);
+    assert.equal(explicitMiss.error.message, 'Conversation not found in host catalog');
+
+    // Passive host-route navigate to unindexed brand-new draft MUST succeed with pendingCatalog=true
+    const passiveDraft = await service.handleRpc({
+      version: 2,
+      action: 'navigate',
+      payload: { mode: 'code', view: '/c/brand-new-draft', navRev: st0.snapshot.navRev, source: 'host-route' },
+    });
+    assert.equal(passiveDraft.ok, true);
+    assert.equal(passiveDraft.result.pendingCatalog, true);
+    assert.equal(passiveDraft.result.view, '/c/brand-new-draft');
+    assert.equal(passiveDraft.snapshot.modeLastView.code, '/c/brand-new-draft');
+
+    // Once the draft appears in host catalog, currentView resolves cleanly to /c/brand-new-draft
+    const syncAfter = await service.handleRpc({
+      version: 2,
+      action: 'sync-catalog',
+      payload: {
+        catalog: {
+          health: 'ready',
+          items: [
+            { cascadeId: 'code-existing-1', title: 'Existing Code', updatedAt: 1000 },
+            { cascadeId: 'code-hidden-1', title: 'Hidden Code', hidden: true, updatedAt: 900 },
+            { cascadeId: 'brand-new-draft', title: 'New Draft', updatedAt: 1100 },
+          ],
+        },
+      },
+    });
+    assert.equal(syncAfter.ok, true);
+    assert.equal(syncAfter.snapshot.currentView, '/c/brand-new-draft');
+
+    // Passive host-route navigate to explicitly hidden conversation MUST still reject NOT_FOUND
+    const passiveHidden = await service.handleRpc({
+      version: 2,
+      action: 'navigate',
+      payload: { mode: 'code', view: '/c/code-hidden-1', navRev: passiveDraft.snapshot.navRev, source: 'host-route' },
+    });
+    assert.equal(passiveHidden.ok, false);
+    assert.equal(passiveHidden.error.code, ERROR_CODES.NOT_FOUND);
+  } finally {
+    service.dispose?.();
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+
+  // 2) Client-side race elimination (sync-catalog before navigate when live store has cid) & 0 white toast on passive host-route NOT_FOUND/STALE_NAVIGATION
+  const clientSrc = readSidebarClientSource(path.resolve(__dirname, '..'));
+  let summariesState = {
+    'code-old-1': { cascadeId: 'code-old-1', summary: 'Old Chat', lastModifiedTime: { seconds: 1700000100 } },
+  };
+  let routerPathname = '/';
+  let onResolvedCb = null;
+  const rootEl = {
+    id: 'root',
+    __reactFiber$i585: {
+      tag: 10,
+      memoizedProps: {
+        value: {
+          store: {
+            getState: () => ({ trajectorySummaries: { summaries: summariesState } }),
+            subscribe: () => () => {},
+          },
+        },
+      },
+      child: {
+        tag: 10,
+        memoizedProps: {
+          value: {
+            navigate: () => {},
+            state: { get location() { return { pathname: routerPathname }; } },
+            subscribe: (ev, cb) => {
+              if (ev === 'onResolved') onResolvedCb = cb;
+              return () => { onResolvedCb = null; };
+            },
+          },
+        },
+      },
+    },
+  };
+
+  const rpcCalls = [];
+  const toastNodes = [];
+  let forceHostRouteReject = null;
+  const makeEl = (tag) => {
+    const node = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      className: '',
+      textContent: '',
+      style: {},
+      children: [],
+      setAttribute() {},
+      getAttribute() { return null; },
+      removeAttribute() {},
+      appendChild(c) { this.children.push(c); return c; },
+      remove() {},
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      classList: { contains: () => false, add: () => {}, remove: () => {} },
+    };
+    return node;
+  };
+  const bodyNode = makeEl('body');
+  bodyNode.appendChild = (c) => {
+    bodyNode.children.push(c);
+    if (String(c.className || '').includes('ag-prism-sidebar-toast')) toastNodes.push(c);
+    return c;
+  };
+  const doc = {
+    hidden: false,
+    documentElement: makeEl('html'),
+    body: bodyNode,
+    head: makeEl('head'),
+    getElementById: (id) => (id === 'root' ? rootEl : null),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: makeEl,
+    createElementNS: (_ns, tag) => makeEl(tag),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  let curNavRev = 1;
+  let curView = '/';
+  const baseSnap = () => ({
+    schemaVersion: 2,
+    storeId: 's585',
+    rev: curNavRev,
+    navRev: curNavRev,
+    draftRev: 1,
+    activeMode: 'code',
+    currentView: curView === '/c/draft-pending' ? '/' : curView,
+    modeLastView: { code: curView, chat: '/' },
+    catalogHealth: 'ready',
+    capabilities: { projectPermissions: false, perCascadeIsolation: false },
+    assignments: {},
+    knowledgeFolders: [],
+    sparkProjects: [],
+    chatSidebar: { knowledge: { rootItems: [], folders: [] }, spark: { projects: [] }, archived: { items: [], totalCount: 0 } },
+  });
+  const sandbox = {
+    window: null,
+    globalThis: null,
+    document: doc,
+    navigator: { language: 'en' },
+    location: { href: 'http://127.0.0.1:8686/', pathname: '/' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    cancelAnimationFrame: (t) => clearTimeout(t),
+    __agPrismSidebarBridge: {
+      isOnline: () => true,
+      call: async (req) => {
+        rpcCalls.push({ action: req.action, payload: req.payload });
+        if (req.action === 'navigate' && forceHostRouteReject) {
+          return { ok: false, error: forceHostRouteReject, snapshot: baseSnap() };
+        }
+        if (req.action === 'navigate') {
+          curView = req.payload.view;
+          curNavRev += 1;
+        }
+        return { ok: true, snapshot: baseSnap() };
+      },
+    },
+    __agPrism: { getState: () => ({ cfg: { sidebarStudio: 'on' } }) },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(clientSrc, sandbox);
+  try {
+    for (let i = 0; i < 40 && !onResolvedCb; i += 1) await new Promise((r) => setTimeout(r, 15));
+    assert.ok(typeof onResolvedCb === 'function', 'sidebar-client must subscribe to router onResolved');
+    await new Promise((r) => setTimeout(r, 40));
+    rpcCalls.length = 0;
+
+    // Case A: new conversation is already in live Redux store before 280ms debounce -> sync-catalog MUST queue before navigate
+    summariesState = {
+      ...summariesState,
+      'code-fresh-1': { cascadeId: 'code-fresh-1', summary: 'Fresh Chat', lastModifiedTime: { seconds: 1700000200 } },
+    };
+    routerPathname = '/c/code-fresh-1';
+    onResolvedCb();
+    for (let i = 0; i < 40 && rpcCalls.length < 2; i += 1) await new Promise((r) => setTimeout(r, 15));
+    assert.equal(rpcCalls[0]?.action, 'sync-catalog', 'sync-catalog must flush ahead of navigate when live catalog already has the new cid');
+    assert.equal(rpcCalls[1]?.action, 'navigate');
+    assert.equal(rpcCalls[1]?.payload?.source, 'host-route');
+    assert.equal(toastNodes.length, 0);
+
+    // Return home before the host indexes a draft. The pending view must be cleared.
+    rpcCalls.length = 0;
+    routerPathname = '/c/draft-pending';
+    onResolvedCb();
+    for (let i = 0; i < 40 && curView !== routerPathname; i++) await new Promise(r => setTimeout(r, 10));
+    assert.equal(curView, routerPathname);
+    routerPathname = '/';
+    onResolvedCb();
+    for (let i = 0; i < 40 && curView !== '/'; i++) await new Promise(r => setTimeout(r, 10));
+    assert.equal(curView, '/');
+
+    // Case B: empty draft route not yet in live store AND daemon returns NOT_FOUND / STALE_NAVIGATION -> 0 white toast
+    rpcCalls.length = 0;
+    forceHostRouteReject = { code: 'NOT_FOUND', message: 'Conversation not found in host catalog' };
+    routerPathname = '/c/code-draft-2';
+    onResolvedCb();
+    for (let i = 0; i < 40 && rpcCalls.length < 1; i += 1) await new Promise((r) => setTimeout(r, 15));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(rpcCalls[0]?.action, 'navigate');
+    assert.equal(rpcCalls[0]?.payload?.source, 'host-route');
+    assert.equal(toastNodes.length, 0, 'Passive host-route NOT_FOUND must NOT pop white toast');
+
+    rpcCalls.length = 0;
+    forceHostRouteReject = { code: 'STALE_NAVIGATION', message: 'Stale navRev on navigate' };
+    routerPathname = '/c/code-draft-3';
+    onResolvedCb();
+    for (let i = 0; i < 40 && rpcCalls.length < 1; i += 1) await new Promise((r) => setTimeout(r, 15));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(toastNodes.length, 0, 'Passive host-route STALE_NAVIGATION must NOT pop white toast');
+  } finally {
+    sandbox.__agPrismSidebar?.destroy?.();
   }
 });

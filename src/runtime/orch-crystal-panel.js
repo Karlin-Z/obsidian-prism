@@ -15,7 +15,7 @@
     let mPanel = null, mBar = null, mTrk = null, mCv = null, mInst = null,
       mPoolCv = null, mPoolInst = null, mPoolDoc = null, mLifecycle = 'disposed',
       mRaf = 0, mMountRaf = 0, mLastMs = 0, mWasOrch = false, mHideLock = false,
-      mWakeTrk = null, mWakeFn = null, mMountedAt = 0, mKnob = null, mKnobRect = null,
+      mWakeTrk = null, mWakeFn = null, mFillObs = null, mMountedAt = 0, mKnob = null, mKnobRect = null,
       mKnobRectAt = 0, mKnobFillSig = '', mTrkWidth = 0, mStepFillRatio = null;
 
     const K_IC = 'isConnected', K_PE = 'parentElement', K_CL = 'classList', A_AH = 'aria-hidden', A_OW = 'data-ag-owned',
@@ -72,6 +72,7 @@
 
     const detachSliderWake = () => {
       if (mWakeTrk && mWakeFn) try { mWakeTrk.removeEventListener('pointerdown', mWakeFn); } catch {}
+      if (mFillObs) { try { mFillObs.disconnect(); } catch {} mFillObs = null; }
       mWakeTrk = mWakeFn = null;
     };
 
@@ -269,6 +270,16 @@
           detachSliderWake();
           const onW = (ev) => { mKnobRect = null; if (ev && typeof ev.clientX === 'number') syncKnobPrismPointer(ev.clientX, ev.clientY); if (!mRaf && mInst && !isHid()) { mLastMs = nowMs(); mRaf = rAF(stepCrystalLoop); } };
           try { sT.addEventListener('pointerdown', onW, { passive: true }); } catch {}
+          if (typeof MutationObserver === 'function') {
+            try {
+              let lastFill = sT.style?.getPropertyValue?.('--ces-fill') || '';
+              mFillObs = new MutationObserver(() => {
+                const nextFill = sT.style?.getPropertyValue?.('--ces-fill') || '';
+                if (nextFill !== lastFill) { lastFill = nextFill; onW(); }
+              });
+              mFillObs.observe(sT, { attributes: true, attributeFilter: ['style'] });
+            } catch { mFillObs = null; }
+          }
           mWakeTrk = sT; mWakeFn = onW;
         }
       } else {

@@ -67,44 +67,46 @@ function resolveLocalSpecifier(fromRel, spec) {
   return null;
 }
 
-// Legacy monolith ratchet (Constitution Law 2):
-// Any file NOT in this table MUST stay <= 800 lines AND <= 40,960 bytes (40 KB).
-// Legacy files listed here may shrink or stay flat, NEVER grow above baseline.
-// (+16 B byte-tolerance solely accommodates future SemVer string length variance like beta.10; line counts are strictly 0-growth.)
+// Legacy monolith ratchet (Constitution Law 2 — readability-first reform):
+// Structural cohesion is governed by line count (<= 800 lines for new/normal modules; legacy monoliths
+// may shrink or stay flat in lines, NEVER grow). Raw-source byte ceilings are set strictly as generous
+// anti-blob/anti-binary guards (128 KiB for normal modules; >=160 B/line allowance on legacy monoliths)
+// so readable formatting, descriptive identifiers, and JSDoc are NEVER penalized.
+// Compiled/injected CDP payload byte limits remain strictly enforced by Law 4 (bundle-budget.test.mjs).
 const NEW_FILE_MAX_LINES = 800;
-const NEW_FILE_MAX_BYTES = 40960;
+const NEW_FILE_MAX_BYTES = 131072; // 128 KiB anti-blob ceiling (~160 B/line, never forces hand-golfing)
+const LEGACY_READABILITY_BYTES_PER_LINE = 160;
 const VERSION_LEN_SLACK_BYTES = 16;
 
 const LEGACY_SIZE_RATCHET = Object.freeze({
   'cdp.js': { maxLines: 300, maxBytes: 15360 },
   'conv-aura.js': { maxLines: 1269, maxBytes: 49696 },
   'crystal-prism-core.js': { maxLines: 1203, maxBytes: 46570 },
-  'dual-mascot-rig.js': { maxLines: 5460, maxBytes: 230380 },
+  'dual-mascot-rig.js': { maxLines: 260, maxBytes: 22528 },
   'home-ripple-host.js': { maxLines: 851, maxBytes: 40960 },
   'home-studio-panel.js': { maxLines: 1112, maxBytes: 63268 },
   'host-workbench-enhancer.js': { maxLines: 2136, maxBytes: 92160 },
   'i18n-locales.js': { maxLines: 1890, maxBytes: 125941 },
-  'inject.js': { maxLines: 1359, maxBytes: 63566 },
-  'installer/common/CdpClient.cs': { maxLines: 4819, maxBytes: 230283 },
+  'inject.js': { maxLines: 200, maxBytes: 8192 },
+  'installer/common/CdpClient.cs': { maxLines: 140, maxBytes: 8192 },
   'installer/macos/Common/CdpClient.swift': { maxLines: 2418, maxBytes: 121111 },
   'installer/macos/Setup/main.swift': { maxLines: 3216, maxBytes: 154603 },
   'installer/macos/Watcher/main.swift': { maxLines: 1556, maxBytes: 73129 },
-  'installer/setup/Program.cs': { maxLines: 3787, maxBytes: 185248 },
+  'installer/setup/Program.cs': { maxLines: 430, maxBytes: 26624 },
   'installer/watcher/Program.cs': { maxLines: 1843, maxBytes: 99905 },
-  'ripple-core.js': { maxLines: 2540, maxBytes: 110141 },
+  'ripple-core.js': { maxLines: 40, maxBytes: 2048 },
   'settings-panel.js': { maxLines: 3709, maxBytes: 187138 },
-  'sidecars/daemon/addon-registry.mjs': { maxLines: 1247, maxBytes: 44160 },
-  'sidecars/daemon/conversation-archive.mjs': { maxLines: 3618, maxBytes: 139431 },
+  'sidecars/daemon/addon-registry.mjs': { maxLines: 250, maxBytes: 10240 },
+  'sidecars/daemon/conversation-archive.mjs': { maxLines: 200, maxBytes: 8192 },
   'sidecars/daemon/main.mjs': { maxLines: 180, maxBytes: 10240 },
   'sidecars/daemon/update-service.mjs': { maxLines: 821, maxBytes: 27675 },
   'stream-choreography.js': { maxLines: 1775, maxBytes: 73728 },
   'style.css': { maxLines: 960, maxBytes: 221184 },
-  'tools/install-plugin.cjs': { maxLines: 2395, maxBytes: 91058 },
+  'tools/install-plugin.cjs': { maxLines: 220, maxBytes: 12288 },
   'tools/patch-asar.cjs': { maxLines: 1402, maxBytes: 44329 },
-  'ui-runtime.js': { maxLines: 3125, maxBytes: 163840 },
+  'ui-runtime.js': { maxLines: 250, maxBytes: 10240 },
   'usage-core.js': { maxLines: 832, maxBytes: 38862 },
   'vendor/clawd-mascot/octopath-stage-webgl.js': { maxLines: 1920, maxBytes: 83926 },
-  'vendor/clawd-mascot/tavern-atlas-data.js': { maxLines: 39, maxBytes: 236452 },
   'vendor/effort-slider/upstream-client.js': { maxLines: 2525, maxBytes: 147456 },
   'vendor/host-i18n/host-i18n-runtime.js': { maxLines: 4060, maxBytes: 149504 },
   'vendor/host-i18n/swarm-i18n-runtime.js': { maxLines: 1117, maxBytes: 35924 },
@@ -114,11 +116,11 @@ const LEGACY_SIZE_RATCHET = Object.freeze({
   'vendor/omni-viewer/workbench-page.mjs': { maxLines: 2937, maxBytes: 117057 },
   'vendor/periodic-picker/bento-ui.js': { maxLines: 3138, maxBytes: 194699 },
   'vendor/periodic-picker/host-bridge.js': { maxLines: 1761, maxBytes: 72885 },
-  'vendor/periodic-picker/keyboard-3d-gl.js': { maxLines: 12818, maxBytes: 578998 },
+  'vendor/periodic-picker/keyboard-3d-gl.js': { maxLines: 120, maxBytes: 6144 },
   'vendor/periodic-picker/model-catalog.js': { maxLines: 1796, maxBytes: 70612 },
   'vendor/periodic-picker/oled-cyber-screen.js': { maxLines: 3174, maxBytes: 124737 },
-  'vendor/periodic-picker/pbr-grain-assets.js': { maxLines: 138, maxBytes: 304988 },
-  'vendor/periodic-picker/periodic-picker.js': { maxLines: 6914, maxBytes: 317665 },
+  'vendor/periodic-picker/pbr-grain-assets.js': { maxLines: 120, maxBytes: 4096 },
+  'vendor/periodic-picker/periodic-picker.js': { maxLines: 160, maxBytes: 7168 },
   'vendor/prompt-suggester/suggester-client.js': { maxLines: 1409, maxBytes: 53927 },
   'vendor/prompt-suggester/suggester-service.mjs': { maxLines: 1005, maxBytes: 36688 },
   'vendor/prompt-suggester/suggester-settings-ui.js': { maxLines: 1062, maxBytes: 50170 },
@@ -127,7 +129,7 @@ const LEGACY_SIZE_RATCHET = Object.freeze({
   'vendor/pulse-dashboard/inline-fallback.js': { maxLines: 1317, maxBytes: 59912 },
   'vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs': { maxLines: 1495, maxBytes: 75285 },
   'vendor/pulse-dashboard/sidecars/panel/usage.mjs': { maxLines: 806, maxBytes: 62178 },
-  'vendor/sidebar-studio/sidebar-client.js': { maxLines: 5620, maxBytes: 290544 },
+  'vendor/sidebar-studio/sidebar-client.js': { maxLines: 400, maxBytes: 16384 },
   'vendor/sidebar-studio/sidebar-service.mjs': { maxLines: 4294, maxBytes: 168999 },
   'vendor/sidebar-studio/state-machine.mjs': { maxLines: 2896, maxBytes: 104931 },
   'vendor/thought-translator/thought-client.js': { maxLines: 4314, maxBytes: 172032 },
@@ -189,9 +191,21 @@ function isBrowserOnlyModule(rel) {
 const ALL_FILES = listRepoFiles();
 
 test('Law 1: Zero external runtime node_modules dependencies, 0 static/Worker cycles, and strict L0->L4 DAG layering', () => {
-  // 1) Zero runtime dependencies in package.json
+  // 1) Zero runtime dependencies in package.json (dev-only build/lint tooling is permitted in devDependencies
+  //    strictly outside end-user synced/shipped plugin payloads)
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.equal(Object.keys(pkg.dependencies || {}).length, 0, 'package.json must declare 0 runtime dependencies');
+  const declaredDevDeps = new Set(Object.keys(pkg.devDependencies || {}));
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+  const shippedRootFiles = new Set(Array.isArray(cdp.SYNC_ROOT_FILES) ? cdp.SYNC_ROOT_FILES : []);
+  const shippedSubdirs = new Set(Array.isArray(cdp.SYNC_SUBDIRS) ? cdp.SYNC_SUBDIRS : []);
+  for (const devOnlyFile of ['biome.json', 'package-lock.json', 'node_modules']) {
+    assert.equal(shippedRootFiles.has(devOnlyFile), false, `Dev-only artifact "${devOnlyFile}" must never be synced to end-user plugin`);
+    assert.equal(shippedSubdirs.has(devOnlyFile), false, `Dev-only directory "${devOnlyFile}" must never be synced to end-user plugin`);
+  }
+  const DEV_ONLY_BUILD_IMPORTS = Object.freeze({
+    'scripts/build-channels.mjs': new Set(['esbuild']),
+  });
 
   // 2) Build full static dependency graph (import / export-from / require / dynamic import / new Worker(new URL(...)))
   const codeFiles = ALL_FILES.filter((f) => /\.(?:mjs|cjs|js)$/.test(f) && !f.startsWith('test/'));
@@ -255,9 +269,12 @@ test('Law 1: Zero external runtime node_modules dependencies, 0 static/Worker cy
       } else if (spec === 'electron' && f === 'tools/patch-asar.cjs') {
         // Legacy Electron host-internal snippet string inside tools/patch-asar.cjs --clean-legacy
       } else if (!spec.includes('${') && !spec.startsWith('http://') && !spec.startsWith('https://')) {
-        // Guard against real third-party npm imports
-        const barePkg = spec.split('/')[0];
-        if (!isNodeBuiltin(barePkg) && !spec.startsWith('file:')) {
+        // Guard against real third-party npm imports (allowlisted build-time scripts may dynamically import declared devDependencies)
+        const barePkg = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0];
+        const allowedDevSet = DEV_ONLY_BUILD_IMPORTS[f];
+        if (allowedDevSet && allowedDevSet.has(barePkg) && declaredDevDeps.has(barePkg)) {
+          // Permitted build-time-only optional devDependency (never bundled into shipped runtime payloads)
+        } else if (!isNodeBuiltin(barePkg) && !spec.startsWith('file:')) {
           externalDeps.push(`${f} -> "${spec}"`);
         }
       }
@@ -302,7 +319,7 @@ test('Law 1: Zero external runtime node_modules dependencies, 0 static/Worker cy
   assert.deepEqual(cycles, [], `Static/Worker circular dependencies detected:\n${cycles.join('\n')}`);
 });
 
-test('Law 2: Module size & monolith ratchet (new files <= 800 lines / 40 KB; legacy monoliths non-growing)', () => {
+test('Law 2: Module structural cohesion & monolith line ratchet (new files <= 800 lines / 128 KiB anti-blob; legacy monoliths non-growing in lines)', () => {
   const violations = [];
   for (const f of ALL_FILES) {
     if (!/\.(?:mjs|cjs|js|css|cs|swift)$/.test(f) || f.startsWith('test/')) continue;
@@ -315,13 +332,17 @@ test('Law 2: Module size & monolith ratchet (new files <= 800 lines / 40 KB; leg
       if (lines > baseline.maxLines) {
         violations.push(`${f}: grew from ${baseline.maxLines} -> ${lines} lines (legacy monolith must not grow)`);
       }
-      if (bytes > baseline.maxBytes + VERSION_LEN_SLACK_BYTES) {
-        violations.push(`${f}: grew from ${baseline.maxBytes} -> ${bytes} bytes (legacy monolith must not grow)`);
+      const legacyBlobCeiling = Math.max(
+        baseline.maxBytes + VERSION_LEN_SLACK_BYTES,
+        baseline.maxLines * LEGACY_READABILITY_BYTES_PER_LINE
+      );
+      if (bytes > legacyBlobCeiling) {
+        violations.push(`${f}: grew to ${bytes} bytes exceeding anti-blob ceiling ${legacyBlobCeiling} B`);
       }
     } else {
       if (lines > NEW_FILE_MAX_LINES || bytes > NEW_FILE_MAX_BYTES) {
         violations.push(
-          `${f}: ${lines} lines / ${bytes} B exceeds new-module cap (${NEW_FILE_MAX_LINES} lines / ${NEW_FILE_MAX_BYTES} B)`
+          `${f}: ${lines} lines / ${bytes} B exceeds module cap (${NEW_FILE_MAX_LINES} lines / ${NEW_FILE_MAX_BYTES} B anti-blob)`
         );
       }
     }
@@ -329,10 +350,16 @@ test('Law 2: Module size & monolith ratchet (new files <= 800 lines / 40 KB; leg
   assert.deepEqual(violations, [], `File size ratchet violations:\n${violations.join('\n')}`);
 });
 
-test('Law 6a: style.css anti-rot gate (0 :has(, 100% ASCII, balanced delimiters, non-growing --_* / short CSS vars)', () => {
+test('Law 6a: style.css, src/theme/*.css, and vendor/**/*.css anti-rot gate (0 :has(, 100% ASCII, balanced delimiters, non-growing --_* / short CSS vars)', () => {
   const cssPath = path.join(ROOT, 'style.css');
   const cssText = fs.readFileSync(cssPath, 'utf8');
   assertCssHygiene(cssText, 'style.css');
+  for (const rel of ALL_FILES) {
+    if (!rel.endsWith('.css')) continue;
+    if (rel.startsWith('src/theme/') || rel.startsWith('vendor/')) {
+      assertCssHygiene(fs.readFileSync(path.join(ROOT, rel), 'utf8'), rel);
+    }
+  }
   const declaredVars = new Set([...cssText.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)].map((m) => m[1]));
   const badNewVars = [];
   for (const v of declaredVars) {
