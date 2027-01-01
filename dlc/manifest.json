@@ -47,6 +47,18 @@
         "bin/obsidian-prism-wgc-bridge.exe"
       ],
       "releaseTag": "v1.0.9"
+    },
+    {
+      "id": "theme-borealis",
+      "kind": "theme",
+      "themeId": "borealis",
+      "name": "Borealis",
+      "version": "0.2.6",
+      "minPrismVersion": "1.1.2",
+      "url": "https://github.com/RMvdesi/prism-borealis-console/releases/download/v0.2.6/borealis-v0.2.6.zip",
+      "sha256": "7838eda2c4c3e948ce57944ea641a79ef3f972ce9cbdf8f6b38c8cd33a780064",
+      "sizeBytes": 3458147
     }
-  ]
+  ],
+  "updatedAt": "2027-01-01T16:46:09.794Z"
 }
